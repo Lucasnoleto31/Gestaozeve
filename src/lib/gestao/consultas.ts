@@ -9,6 +9,8 @@ import { equipe, equipeLeads, falha, linhas, num, str, type Admin } from './guar
 import { porAssessor, porResponsavel, resumoClientes, type GrupoClientes } from './derivados'
 import { grupoCorretagem, nivel as nivelDe, nivelPelaMedia, risco as riscoDe } from './tipos'
 import { contarPorMomento, type ClienteDoMomento, type ContagemDaBase } from './momentoCliente'
+import type { ClienteDoEstado } from './estados'
+import type { ClienteComParceiro } from './parceiroDoCliente'
 import { casaBusca, contaCasa, digitosTelefone, indexarBusca, lerBusca, regexDoTexto } from '@/lib/busca'
 import { mesmaPessoa, normTexto } from '@/lib/texto'
 import type { ClienteEncontrado, GanhoDia } from './tipos'
@@ -99,6 +101,36 @@ export async function gruposDaBase(corretora: Corretora, mesRef: string | null):
     if (rows.length < PAGINA) break
   }
   return contarPorMomento(clientes)
+}
+
+// De que estado é cada cliente, se operou no mês, a receita do mês e de quem ele é (o parceiro da ficha e
+// o código do assessor): seis colunas da mesma função da lista, para a aba Mapa da tela Clientes contar
+// por estado e filtrar por parceiro sem carregar a lista inteira.
+export async function clientesPorUf(corretora: Corretora, mesRef: string | null): Promise<(ClienteDoEstado & ClienteComParceiro)[]> {
+  const { db } = await equipe()
+  const clientes: (ClienteDoEstado & ClienteComParceiro)[] = []
+  for (let offset = 0; ; offset += PAGINA) {
+    const { data, error } = await db.rpc('clientes_lista', { p_corretora: corretora, p_mes_ref: mesRef }).select('cliente_id, uf, situacao, receita_mes, parceiro, assessor_nome').range(offset, offset + PAGINA - 1)
+    if (error) falha(error, 'clientes_lista')
+    const rows = (data ?? []) as Row[]
+    for (const r of rows) clientes.push({
+      cliente_id: String(r.cliente_id), uf: str(r.uf), situacao: str(r.situacao) ?? 'Em processamento', receita_mes: num(r.receita_mes),
+      parceiro: str(r.parceiro), assessor_nome: str(r.assessor_nome),
+    })
+    if (rows.length < PAGINA) break
+  }
+  return clientes
+}
+
+// O parceiro de cada código de assessor da corretora (assessores.parceiro, S40): o nome do assessor sem
+// acento nem caixa → o parceiro. É a mesma ligação que a carteira de Comissões usa (comissao_base).
+export async function parceirosDosCodigos(corretora: Corretora): Promise<Map<string, string>> {
+  const { db } = await equipe()
+  const { data, error } = await db.from('assessores').select('nome, parceiro').eq('corretora', corretora).not('parceiro', 'is', null)
+  if (error) falha(error, 'assessores')
+  const out = new Map<string, string>()
+  for (const r of (data ?? []) as Row[]) { const nome = normTexto(str(r.nome)), parceiro = (str(r.parceiro) ?? '').trim(); if (nome && parceiro) out.set(nome, parceiro) }
+  return out
 }
 
 // Por qual assessor cada cliente entrou, quando migrou e se já operou: quatro colunas da mesma função da

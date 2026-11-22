@@ -74,11 +74,12 @@ export function PeriodoPicker({ inicio, fim, className }: { inicio: string; fim:
   )
 }
 
-export function SelectParam({ param, valor, opcoes, label, todos = 'Todos', className }: {
+export function SelectParam({ param, valor, opcoes, label, rotulo, todos = 'Todos', className }: {
   param: string
   valor: string
   opcoes: { valor: string; label: string }[]
   label?: string
+  rotulo?: string   // o nome do campo para o leitor de tela, quando não há `label` à vista
   todos?: string | null
   className?: string
 }) {
@@ -86,7 +87,7 @@ export function SelectParam({ param, valor, opcoes, label, todos = 'Todos', clas
   return (
     <label className={cn('flex flex-wrap items-center gap-2', className)}>
       {label && <span className="label whitespace-nowrap">{label}</span>}
-      <select className="field-sm max-w-[240px]" value={valor} onChange={e => set({ [param]: e.target.value })}>
+      <select className="field-sm max-w-[240px]" value={valor} onChange={e => set({ [param]: e.target.value })} aria-label={label ? undefined : rotulo}>
         {todos != null && <option value="">{todos}</option>}
         {opcoes.map(o => <option key={o.valor} value={o.valor}>{o.label}</option>)}
       </select>

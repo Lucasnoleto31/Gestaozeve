@@ -133,6 +133,17 @@ Fora da escala só por exceção documentada aqui.
   (0,95 → 0,32) sobre um trilho a 4 %; grade pontilhada só horizontal; verde/vermelho nunca em série. Sem animação de entrada. Um gráfico
   "herói" por página; os demais menores e sem card próprio.
 - Página inteira sem rolagem horizontal; dentro de tabela é permitido só acima de 768 px.
+- **Mapa 3D (Clientes › Mapa)**, o único desenho em WebGL do sistema. A three.js e o contorno dos estados
+  (IBGE, `lib/geo/contornoUf.ts`) só são baixados quando a aba abre (`import()` em `MapaEstados.tsx`; a
+  cena fica em `cenaMapa.ts`). Sem luzes e sem paleta própria: a cor de cada face sai dos tokens (`--fg`,
+  `--surface`, `--surface-3`) e é gravada nos vértices; o topo leva o tom do valor (raiz quadrada) e a
+  parede, o mesmo tom puxado para a cor do cartão. O país inteiro é uma placa; o que passa dela é
+  proporcional ao valor. **Abre de frente, com o norte para cima** (a primeira versão abria girada e o
+  Lucas devolveu: "O nosso mapa está torto"); girar é opção de quem olha, e um botão volta para o começo.
+  Desenha só quando algo muda (sem laço de animação); transição de 180 ms na troca de medida e nos botões,
+  nenhuma com `prefers-reduced-motion`. No toque, arrastar para os lados gira e para cima ou para baixo
+  rola a página. O mapa nunca é a única fonte do número: a tabela ao lado traz a mesma conta, e sem WebGL
+  fica só ela.
 
 ### 4.1 Telas refeitas em nov/26 (pedido do Lucas: "virou tabelão")
 

@@ -10,7 +10,9 @@ export type ValoresFiltro = Record<string, string>
 
 // 'n' = quantas linhas estão à mostra ("mostrar mais"), para o cliente aberto continuar na lista.
 // 'momento' = o grupo escolhido no alto da lista; 'situacao' só é lida de endereços antigos e vira o grupo.
-export const CHAVES_FILTRO_CLIENTES = ['busca', 'momento', 'status', 'situacao', 'responsavel', 'ativacao', 'contato', 'assessor', 'alerta', 'grupo', 'risco', 'nivel', 'fora', 'ordem', 'n'] as const
+// 'uf' = o estado do cliente ('SP') ou 'sem' (sem estado no cadastro) e 'parceiro' = o parceiro do cliente:
+// é por eles que a aba Mapa abre a lista.
+export const CHAVES_FILTRO_CLIENTES = ['busca', 'momento', 'status', 'situacao', 'responsavel', 'ativacao', 'contato', 'assessor', 'alerta', 'grupo', 'risco', 'nivel', 'uf', 'parceiro', 'fora', 'ordem', 'n'] as const
 export const CHAVES_FILTRO_LEADS = ['busca', 'mes', 'status', 'responsavel', 'origem', 'corretora', 'alerta', 'clientes', 'n'] as const
 
 export const cookieFiltrosClientes = (corretora: string) => `zf_clientes_${corretora.toLowerCase()}`

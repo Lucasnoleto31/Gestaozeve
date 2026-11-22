@@ -77,7 +77,7 @@ export const grupoCorretagem = (v: unknown): GrupoCorretagem | null =>
   v === true ? 'Vinculado' : v === false ? 'Não vinculado' : (GRUPOS_CORRETAGEM as readonly string[]).includes(String(v)) ? (v as GrupoCorretagem) : null
 // Campos que a tabela da tela Clientes usa (o resto fica no servidor): é só isso que trafega
 export const CAMPOS_CLIENTE_LINHA = [
-  'cliente_id', 'nome', 'documento', 'telefone', 'email', 'n_contas', 'conta_principal', 'status', 'assessor_nome', 'responsavel', 'tarifa',
+  'cliente_id', 'nome', 'documento', 'telefone', 'email', 'uf', 'n_contas', 'conta_principal', 'status', 'assessor_nome', 'responsavel', 'tarifa',
   'data_migracao', 'data_entrada', 'lotes_mes', 'receita_mes', 'lotes_12m', 'receita_12m', 'ultimo_giro', 'meses_sem_giro', 'situacao', 'alertas', 'parceiro', 'grupo_corretagem',
   'receita_total', 'lotes_mes_anterior', 'lotes_media_3m', 'dias_sem_giro', 'risco', 'nivel', 'ativador', 'contatos', 'ultimo_contato',
 ] as const satisfies readonly (keyof ClienteRow)[]

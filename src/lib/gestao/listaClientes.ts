@@ -3,6 +3,7 @@
 import { opcaoValida, type ValoresFiltro } from '@/lib/filtrosLista'
 import { GRUPOS_CORRETAGEM, NIVEIS, RISCOS, type ClienteLinha } from './tipos'
 import { MOMENTOS, MOMENTO_DA_SITUACAO, momentoDoCliente, type Momento } from './momentoCliente'
+import { passaNoEstado, rotuloDoEstado, ufDoFiltro } from './estados'
 
 export type FiltrosClientes = {
   busca: string
@@ -10,9 +11,12 @@ export type FiltrosClientes = {
   risco: string          // dentro de "Em risco": 'parou' ou 'em queda'
   status: string; responsavel: string; ativacao: string; contato: string
   assessor: string; alerta: string; grupo: string; nivel: string
+  uf: string             // o estado do cadastro ('SP') ou 'sem' (sem estado); a aba Mapa abre a lista por ele
+  parceiro: string       // o parceiro do cliente (ficha, código do assessor ou lista de parceiros): a tabela confere com a
+                         // leitura dela (parceiroDoCliente.ts); não entra em passaFiltros
   fora: string           // 'sim' = só quem gira em outra corretora do escritório (a tabela confere; não entra em passaFiltros)
 }
-export const SEM_FILTRO_CLIENTES: FiltrosClientes = { busca: '', momento: '', risco: '', status: '', responsavel: '', ativacao: '', contato: '', assessor: '', alerta: '', grupo: '', nivel: '', fora: '' }
+export const SEM_FILTRO_CLIENTES: FiltrosClientes = { busca: '', momento: '', risco: '', status: '', responsavel: '', ativacao: '', contato: '', assessor: '', alerta: '', grupo: '', nivel: '', uf: '', parceiro: '', fora: '' }
 
 export const STATUS_CLIENTE = ['Migrado', 'Em processamento', 'Recusou'] as const
 
@@ -25,7 +29,7 @@ export function filtrosClientesDe(v: ValoresFiltro): FiltrosClientes {
   return {
     busca: v.busca ?? '', momento, risco: momento === 'risco' ? risco : '', status: opcaoValida(v.status, STATUS_CLIENTE),
     responsavel: v.responsavel ?? '', ativacao: v.ativacao ?? '', contato: opcaoValida(v.contato, ['sim', 'nao']), assessor: v.assessor ?? '', alerta: v.alerta ?? '',
-    grupo: opcaoValida(v.grupo, [...GRUPOS_CORRETAGEM, 'vazio']), nivel: opcaoValida(v.nivel, [...NIVEIS, 'vazio']), fora: opcaoValida(v.fora, ['sim']),
+    grupo: opcaoValida(v.grupo, [...GRUPOS_CORRETAGEM, 'vazio']), nivel: opcaoValida(v.nivel, [...NIVEIS, 'vazio']), uf: ufDoFiltro(v.uf), parceiro: v.parceiro ?? '', fora: opcaoValida(v.fora, ['sim']),
   }
 }
 
@@ -33,10 +37,10 @@ export function filtrosClientesDe(v: ValoresFiltro): FiltrosClientes {
 const VARIAS_CONTAS = /^\d+ contas$/
 export const chaveAlerta = (alerta: string) => (VARIAS_CONTAS.test(alerta) ? 'contas' : alerta)
 
-type Filtravel = Pick<ClienteLinha, 'status' | 'situacao' | 'responsavel' | 'ativador' | 'contatos' | 'assessor_nome' | 'alertas' | 'grupo_corretagem' | 'risco' | 'nivel' | 'lotes_media_3m'>
+type Filtravel = Pick<ClienteLinha, 'status' | 'situacao' | 'responsavel' | 'ativador' | 'contatos' | 'assessor_nome' | 'alertas' | 'grupo_corretagem' | 'risco' | 'nivel' | 'lotes_media_3m' | 'uf'>
 
 // O cliente passa nos filtros de lista (todos menos a busca por texto, que usa o índice da tabela, e o
-// giro em outra corretora, que vem de outra leitura)?
+// giro em outra corretora e o parceiro, que vêm de outras leituras)?
 export function passaFiltros(c: Filtravel, f: FiltrosClientes): boolean {
   if (f.momento && momentoDoCliente(c) !== f.momento) return false
   if (f.risco && c.risco !== f.risco) return false
@@ -48,6 +52,7 @@ export function passaFiltros(c: Filtravel, f: FiltrosClientes): boolean {
   if (f.alerta && (f.alerta === 'qualquer' ? c.alertas.length === 0 : !c.alertas.some(a => chaveAlerta(a) === f.alerta))) return false
   if (f.grupo && (f.grupo === 'vazio' ? c.grupo_corretagem != null : c.grupo_corretagem !== f.grupo)) return false
   if (f.nivel && (f.nivel === 'vazio' ? c.nivel != null : c.nivel !== f.nivel)) return false
+  if (!passaNoEstado(c.uf, f.uf)) return false
   return true
 }
 
@@ -67,6 +72,8 @@ export function etiquetasDosFiltros(f: FiltrosClientes): { chave: keyof FiltrosC
   if (f.alerta) out.push({ chave: 'alerta', texto: f.alerta === 'qualquer' ? 'Com algum alerta' : `Alerta: ${f.alerta === 'contas' ? 'mais de uma conta' : f.alerta}` })
   if (f.grupo) out.push({ chave: 'grupo', texto: `Grupo de corretagem: ${f.grupo === 'vazio' ? 'não informado' : f.grupo.toLowerCase()}` })
   if (f.nivel) out.push({ chave: 'nivel', texto: f.nivel === 'vazio' ? 'Sem giro nos 3 meses' : `Nível ${f.nivel.toLowerCase()}` })
+  if (f.uf) out.push({ chave: 'uf', texto: f.uf === 'sem' ? rotuloDoEstado(f.uf) : `Estado: ${rotuloDoEstado(f.uf)}` })
+  if (f.parceiro) out.push({ chave: 'parceiro', texto: `Parceiro: ${f.parceiro}` })
   return out
 }
 

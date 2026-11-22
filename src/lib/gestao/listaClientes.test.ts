@@ -6,7 +6,7 @@ import {
 
 type Linha = Parameters<typeof passaFiltros>[0]
 const c = (p: Partial<Linha> = {}): Linha => ({
-  status: 'Migrado', situacao: 'Ativo', responsavel: 'Lucas', ativador: null, contatos: 0, assessor_nome: 'Artur', alertas: [], grupo_corretagem: 'Vinculado', risco: null, nivel: 'Alto', lotes_media_3m: 0, ...p,
+  status: 'Migrado', situacao: 'Ativo', responsavel: 'Lucas', ativador: null, contatos: 0, assessor_nome: 'Artur', alertas: [], grupo_corretagem: 'Vinculado', risco: null, nivel: 'Alto', lotes_media_3m: 0, uf: 'SP', ...p,
 })
 const f = (p: Partial<FiltrosClientes> = {}): FiltrosClientes => ({ ...SEM_FILTRO_CLIENTES, ...p })
 
@@ -76,6 +76,16 @@ describe('passaFiltros', () => {
     expect(passaFiltros(c(), f({ nivel: 'vazio' }))).toBe(false)
   })
 
+  it('estado: a sigla do cadastro ou "sem" (sem estado válido no cadastro)', () => {
+    expect(passaFiltros(c(), f({ uf: 'SP' }))).toBe(true)
+    expect(passaFiltros(c({ uf: ' sp' }), f({ uf: 'SP' }))).toBe(true)
+    expect(passaFiltros(c({ uf: 'MG' }), f({ uf: 'SP' }))).toBe(false)
+    expect(passaFiltros(c({ uf: null }), f({ uf: 'SP' }))).toBe(false)
+    expect(passaFiltros(c({ uf: null }), f({ uf: 'sem' }))).toBe(true)
+    expect(passaFiltros(c({ uf: 'XX' }), f({ uf: 'sem' }))).toBe(true)
+    expect(passaFiltros(c(), f({ uf: 'sem' }))).toBe(false)
+  })
+
   it('o giro em outra corretora não é decidido aqui (a tabela confere com a leitura dela)', () => {
     expect(passaFiltros(c(), f({ fora: 'sim' }))).toBe(true)
   })
@@ -109,6 +119,16 @@ describe('filtrosClientesDe', () => {
   it('o risco só vale dentro do grupo "Em risco"', () => {
     expect(filtrosClientesDe({ momento: 'operando', risco: 'parou' })).toEqual(f({ momento: 'operando' }))
   })
+  it('o estado vem do endereço que a aba Mapa monta: a sigla ou "sem"; o que não existe cai', () => {
+    expect(filtrosClientesDe({ uf: 'SP' })).toEqual(f({ uf: 'SP' }))
+    expect(filtrosClientesDe({ uf: 'sp' })).toEqual(f({ uf: 'SP' }))
+    expect(filtrosClientesDe({ uf: 'sem' })).toEqual(f({ uf: 'sem' }))
+    expect(filtrosClientesDe({ uf: 'XX' })).toEqual(f())
+  })
+  it('o parceiro vem como está (a tabela confere com a leitura dela, como o giro em outra corretora)', () => {
+    expect(filtrosClientesDe({ parceiro: 'Fabio Ferron', uf: 'SP' })).toEqual(f({ parceiro: 'Fabio Ferron', uf: 'SP' }))
+    expect(passaFiltros(c(), f({ parceiro: 'Fabio Ferron' }))).toBe(true)
+  })
 })
 
 describe('etiquetasDosFiltros', () => {
@@ -129,6 +149,9 @@ describe('etiquetasDosFiltros', () => {
     ])
     expect(etiquetasDosFiltros(f({ ativacao: 'Milena', contato: 'sim', alerta: 'qualquer', grupo: 'Bloqueado', nivel: 'Alto' })).map(e => e.texto))
       .toEqual(['Ativação: Milena', 'Já chamados', 'Com algum alerta', 'Grupo de corretagem: bloqueado', 'Nível alto'])
+    expect(etiquetasDosFiltros(f({ uf: 'MS' }))).toEqual([{ chave: 'uf', texto: 'Estado: Mato Grosso do Sul' }])
+    expect(etiquetasDosFiltros(f({ uf: 'sem' }))).toEqual([{ chave: 'uf', texto: 'Sem estado no cadastro' }])
+    expect(etiquetasDosFiltros(f({ parceiro: 'Fabio Ferron' }))).toEqual([{ chave: 'parceiro', texto: 'Parceiro: Fabio Ferron' }])
   })
 })
 

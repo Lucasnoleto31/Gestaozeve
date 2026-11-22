@@ -28,6 +28,8 @@ import {
   type ColunaCliente, type ColunaDaVisao, type FiltrosClientes, type OrdemClientes, type VisaoClientes,
 } from '@/lib/gestao/listaClientes'
 import { MOMENTOS, MOMENTO_EXPLICA, MOMENTO_GRUPO, MOMENTO_RESUMO, momentoDoCliente, rotuloMomento, type Momento } from '@/lib/gestao/momentoCliente'
+import { NOME_UF, SEM_UF, ufDe, type Uf } from '@/lib/gestao/estados'
+import { contarPorParceiro, ehDoParceiro } from '@/lib/gestao/parceiroDoCliente'
 import { buscarClientesAction } from '@/lib/gestao/acoes'
 import { linkTelefone } from '@/lib/gestao/fila'
 import { giraFora, rotuloGiroFora, textoGiroFora, type GiroFora } from '@/lib/gestao/giroFora'
@@ -262,6 +264,8 @@ function Filtro({ nome, escolhido, className, children }: { nome: string; escolh
 
 // Lista sem ninguém girando em outra corretora (referência estável, para não refazer as contas à toa)
 const SEM_GIRO_FORA: Record<string, GiroFora> = {}
+// Idem para a lista sem nenhum cliente de parceiro
+const SEM_PARCEIROS: Record<string, string[]> = {}
 
 // A contagem ao lado de uma opção
 function Conta({ n }: { n: number }) {
@@ -314,11 +318,12 @@ function ForaDaLista({ corretora, base, termo, mesParam }: { corretora: Corretor
   )
 }
 
-export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, filtrosSalvos, visaoInicial = 'resumo', fora = SEM_GIRO_FORA, corretora, comAcoes = false, podeExcluir = false, atendentes = [], movimento }: {
+export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, filtrosSalvos, visaoInicial = 'resumo', fora = SEM_GIRO_FORA, parceiros = SEM_PARCEIROS, corretora, comAcoes = false, podeExcluir = false, atendentes = [], movimento }: {
   clientes: Compacto<ClienteLinha>; base: string; mesRef: MesRef; mesParam?: string | null; filtrosSalvos: ValoresFiltro; corretora: Corretora
   movimento?: string   // contas, entradas e migrações recentes (a página calcula): a segunda linha da frase no celular
   visaoInicial?: VisaoClientes   // a visão de colunas que a pessoa escolheu da última vez (cookie lido pela página)
   fora?: Record<string, GiroFora>   // por cliente, o giro dele em outra corretora do escritório (só quem tem)
+  parceiros?: Record<string, string[]>   // por cliente, os parceiros dele entre os que têm participação (só quem tem)
   comAcoes?: boolean; podeExcluir?: boolean
   atendentes?: string[]   // quem pode trabalhar contas na campanha de ativação (S52); com a lista vem a seleção em lote
 }) {
@@ -349,6 +354,19 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
   const ativacoes = useMemo(() => comEscolhido([...new Set([...atendentes, ...clientes.map(c => c.ativador ?? '')])].filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR')), f.ativacao, ['sem']), [clientes, atendentes, f.ativacao])
   const assessores = useMemo(() => comEscolhido([...new Set(clientes.map(c => c.assessor_nome ?? ''))].filter(Boolean).sort(), f.assessor), [clientes, f.assessor])
   const alertas = useMemo(() => comEscolhido([...new Set(clientes.flatMap(c => c.alertas.map(chaveAlerta)))].sort(), f.alerta, ['qualquer']), [clientes, f.alerta])
+  // estados que têm cliente na lista, pelo nome (o filtro por estado é por onde a aba Mapa abre a lista)
+  const estados = useMemo(() => {
+    const siglas = new Set<Uf>()
+    for (const c of clientes) { const uf = ufDe(c.uf); if (uf) siglas.add(uf) }
+    const escolhido = ufDe(f.uf)
+    if (escolhido) siglas.add(escolhido)
+    return [...siglas].sort((a, b) => NOME_UF[a].localeCompare(NOME_UF[b], 'pt-BR'))
+  }, [clientes, f.uf])
+  // parceiros com cliente na lista, com a contagem (a mesma regra e os mesmos números do filtro do mapa)
+  const opcoesParceiro = useMemo(() => {
+    const opcoes = contarPorParceiro(parceiros)
+    return f.parceiro && !opcoes.some(o => ehDoParceiro([o.nome], f.parceiro)) ? [...opcoes, { nome: f.parceiro, clientes: 0 }] : opcoes
+  }, [parceiros, f.parceiro])
   const porNivel = useMemo(() => {
     const m = new Map<string, number>()
     for (const c of clientes) if (c.nivel) m.set(c.nivel, (m.get(c.nivel) ?? 0) + 1)
@@ -370,6 +388,8 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
     const out: ClienteLinha[] = []
     for (const c of clientes) {
       if (termo) { const ix = indice.get(c.cliente_id); if (!ix || !casaBusca(termo, ix)) continue }
+      // o parceiro escolhido vale para tudo: os cartões, os atalhos e a lista
+      if (f.parceiro && !ehDoParceiro(parceiros[c.cliente_id], f.parceiro)) continue
       // gira em outra corretora no mês de lá (o atalho "Giram em outra corretora")
       const la = giraFora(fora[c.cliente_id])
       if (la && passaFiltros(c, f)) giramFora++
@@ -385,7 +405,7 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
       if (passaFiltros(c, f)) out.push(c)
     }
     return { filtrados: ordenarClientes(out, ordem), porMomento, total, giraram, emQueda, pararam, giramFora }
-  }, [clientes, f, ordem, indice, fora])
+  }, [clientes, f, ordem, indice, fora, parceiros])
 
   const visiveis = filtrados.slice(0, limite)
   const todosVisiveis = visiveis.length > 0 && visiveis.every(c => selecionados.has(c.cliente_id))
@@ -413,8 +433,8 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
   const escolherVisao = (v: VisaoClientes) => { setVisao(v); guardarVisao(v) }
 
   const exportar = () => {
-    const cab = ['Cliente', 'Como está', 'Nível', 'Média de lotes 3 m', 'CPF/CNPJ', 'Conta principal', 'Contas', 'Status', 'Situação', 'Risco', 'Assessor', 'Responsável', 'Ativação', 'Último contato', 'Contatos', 'Tarifa', 'Grupo de corretagem', 'Migração', 'Entrada', 'Parceiro', `Lotes ${mesCurto(mesRef)}`, `Receita ${mesCurto(mesRef)}`, 'Lotes 12m', 'Receita 12m', 'Receita total', 'Último giro', 'Dias sem giro', 'Telefone', 'E-mail', 'Alertas', 'Outra corretora']
-    const linhas = filtrados.map(c => [c.nome, rotuloMomento(c), c.nivel ?? '', Math.round(c.lotes_media_3m), c.documento ?? '', c.conta_principal ?? '', c.n_contas, c.status, c.situacao, c.risco ?? '', c.assessor_nome ?? '', c.responsavel ?? '', c.ativador ?? '', c.ultimo_contato ?? '', c.contatos, c.tarifa, c.grupo_corretagem ?? '', c.data_migracao ?? '', c.data_entrada ?? '', c.parceiro ?? '', c.lotes_mes, c.receita_mes, c.lotes_12m, c.receita_12m, c.receita_total, c.ultimo_giro ?? '', c.dias_sem_giro ?? '', c.telefone ?? '', c.email ?? '', c.alertas.join('; '), fora[c.cliente_id] ? textoGiroFora(fora[c.cliente_id]) : ''])
+    const cab = ['Cliente', 'Como está', 'Nível', 'Média de lotes 3 m', 'CPF/CNPJ', 'Conta principal', 'Contas', 'Status', 'Situação', 'Risco', 'Assessor', 'Responsável', 'Ativação', 'Último contato', 'Contatos', 'Tarifa', 'Grupo de corretagem', 'Migração', 'Entrada', 'Parceiro', `Lotes ${mesCurto(mesRef)}`, `Receita ${mesCurto(mesRef)}`, 'Lotes 12m', 'Receita 12m', 'Receita total', 'Último giro', 'Dias sem giro', 'Telefone', 'E-mail', 'Alertas', 'Outra corretora', 'UF']
+    const linhas = filtrados.map(c => [c.nome, rotuloMomento(c), c.nivel ?? '', Math.round(c.lotes_media_3m), c.documento ?? '', c.conta_principal ?? '', c.n_contas, c.status, c.situacao, c.risco ?? '', c.assessor_nome ?? '', c.responsavel ?? '', c.ativador ?? '', c.ultimo_contato ?? '', c.contatos, c.tarifa, c.grupo_corretagem ?? '', c.data_migracao ?? '', c.data_entrada ?? '', c.parceiro ?? '', c.lotes_mes, c.receita_mes, c.lotes_12m, c.receita_12m, c.receita_total, c.ultimo_giro ?? '', c.dias_sem_giro ?? '', c.telefone ?? '', c.email ?? '', c.alertas.join('; '), fora[c.cliente_id] ? textoGiroFora(fora[c.cliente_id]) : '', c.uf ?? ''])
     const csv = [cab, ...linhas].map(l => l.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n')
     const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
@@ -534,7 +554,7 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
                 title="Giram em outra corretora do escritório no mês: quem não gira aqui já opera lá">Giram em outra corretora<Conta n={giramFora} /></button>
             )}
             <button type="button" className="chip max-md:hidden" data-active={filtrosAbertos} aria-expanded={filtrosAbertos} onClick={() => setFiltrosAbertos(a => !a)}
-              title="Status, responsável, campanha de ativação, contato, assessor, alertas, grupo de corretagem e nível">
+              title="Status, responsável, campanha de ativação, contato, assessor, alertas, grupo de corretagem, nível, estado e parceiro">
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />Filtros{etiquetas.length > 0 && <Conta n={etiquetas.length} />}
             </button>
             {temFiltro && <button type="button" className="link text-label max-md:hidden" onClick={limparFiltros}>limpar filtros</button>}
@@ -604,6 +624,22 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
                     <option value="vazio">sem giro nos 3 meses</option>
                   </select>
                 </Filtro>
+                <Filtro nome="Estado" escolhido={!!f.uf}>
+                  <select className="field-sm min-w-0" value={f.uf} onChange={e => sel('uf', e.target.value)} aria-label="Estado" title="O estado (UF) do cadastro do cliente">
+                    <option value="">Estado: todos</option>
+                    {estados.map(uf => <option key={uf} value={uf}>{NOME_UF[uf]}</option>)}
+                    <option value={SEM_UF}>sem estado no cadastro</option>
+                  </select>
+                </Filtro>
+                {opcoesParceiro.length > 0 && (
+                  <Filtro nome="Parceiro" escolhido={!!f.parceiro}>
+                    <select className="field-sm min-w-0 md:max-w-[220px]" value={f.parceiro} onChange={e => sel('parceiro', e.target.value)} aria-label="Parceiro"
+                      title="Parceiros com participação: o cliente é do parceiro da ficha, do código do assessor ou da lista de parceiros">
+                      <option value="">Parceiro: todos</option>
+                      {opcoesParceiro.map(o => <option key={o.nome} value={o.nome}>{o.nome} ({fmtNum(o.clientes)})</option>)}
+                    </select>
+                  </Filtro>
+                )}
               </div>
               <label className="md:hidden">
                 <span className="label">Ordenar por</span>

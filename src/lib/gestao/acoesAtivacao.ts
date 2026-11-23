@@ -1,0 +1,131 @@
+'use server'
+
+// Escritas da página Ativação: marcar e desmarcar o Perdido e atribuir ou trocar o responsável pela
+// ativação. O "Registrar contato" da página é a ação que já existe (registrarContato, em acoesFila.ts).
+// Lucas, 23/11/2026: "Perdido aqui quer dizer só 'ninguém precisa mais chamar'. Não muda o status da conta,
+// não apaga o cliente e não mexe em receita nem comissão." Por isso o Perdido grava só a marca (S63) e a
+// troca de responsável passa pela atribuição que já existe (atribuirAtivador), sem regra nova no banco.
+import { revalidatePath } from 'next/cache'
+import { CORRETORA_SLUG, type Corretora } from '@/lib/corretoras'
+import { fmtDate, hojeBrasil } from '@/lib/periodo'
+import { atribuirAtivador } from './acoes'
+import { RECUSA_FORA_DA_LISTA, decidirTroca, naListaDeAtivacao, quemConferirNaTroca, relacaoAusente, type EventoDeComissao } from './ativacao'
+import { clienteDaAtivacao, entradaDoResponsavel, eventosDeComissaoDe, pessoasDaComissao } from './consultasAtivacao'
+import { corretoraValida, equipe, falha } from './guard'
+import type { Resultado } from './tipos'
+
+const SEM_S63 = 'Perdido ainda não ativado no banco: rode a S63 no Supabase'
+const FORA_DA_CORRETORA = 'Cliente não encontrado nesta corretora'
+
+async function tentar<T>(fn: () => Promise<T>): Promise<Resultado<T>> {
+  try {
+    return { ok: true, dados: await fn() }
+  } catch (e) {
+    return { ok: false, erro: e instanceof Error ? e.message : 'Erro inesperado' }
+  }
+}
+
+// A página nova e a Fila ("Quem está como Perdido também não deve aparecer como tarefa na Fila")
+function revalidar(corretora: Corretora) {
+  revalidatePath(`/${CORRETORA_SLUG[corretora]}`, 'layout')
+  revalidatePath('/fila')
+}
+
+function idDoCliente(v: string): string {
+  if (typeof v !== 'string' || !/^[0-9a-f-]{36}$/i.test(v)) throw new Error('Cliente inválido')
+  return v
+}
+
+// Marca o cliente como Perdido nesta corretora: sai de "Para chamar" e da Fila e vai para a aba Perdidos.
+// O cliente é relido no servidor: o último giro e o responsável gravados na marca são os de agora, não os
+// que o navegador tinha. O giro_ref é o que faz a marca cair sozinha quando ele operar depois ("Se um
+// cliente marcado como Perdido girar, ele conta como ativado e sai de Perdidos"). Marcar de novo troca a marca.
+export async function marcarPerdido(corretoraIn: string, clienteId: string, motivo: string | null) {
+  return tentar(async () => {
+    const corretora = await corretoraValida(corretoraIn)
+    const { db, profile } = await equipe()
+    const id = idDoCliente(clienteId)
+    const c = await clienteDaAtivacao(corretora, id)
+    if (!c) throw new Error(FORA_DA_CORRETORA)
+    if (!naListaDeAtivacao(c)) throw new Error(RECUSA_FORA_DA_LISTA)
+    const marca = {
+      cliente_id: id, corretora, marcado_em: fmtDate(hojeBrasil()), motivo: (typeof motivo === 'string' ? motivo.trim() : '') || null,
+      marcado_por: profile.user_id, marcado_por_nome: profile.nome,
+      responsavel: c.ativador?.trim() || null, giro_ref: c.ultimo_giro?.slice(0, 10) ?? null,
+      created_at: new Date().toISOString(),   // na marca refeita vale a hora de agora, não a da primeira vez
+    }
+    const { error } = await db.from('ativacao_perdidos').upsert(marca, { onConflict: 'cliente_id,corretora' })
+    if (error) { if (relacaoAusente(error)) throw new Error(SEM_S63); falha(error, 'ativacao_perdidos') }
+    revalidar(corretora)
+    return { marcado_em: marca.marcado_em, motivo: marca.motivo, responsavel: marca.responsavel }
+  })
+}
+
+// "Dá pra desfazer": apaga a marca; o cliente volta para "Para chamar" (se ainda está na lista) e para a Fila
+export async function desfazerPerdido(corretoraIn: string, clienteId: string) {
+  return tentar(async () => {
+    const corretora = await corretoraValida(corretoraIn)
+    const { db } = await equipe()
+    const id = idDoCliente(clienteId)
+    const { data, error } = await db.from('ativacao_perdidos').delete().eq('cliente_id', id).eq('corretora', corretora).select('cliente_id')
+    if (error) { if (relacaoAusente(error)) throw new Error(SEM_S63); falha(error, 'ativacao_perdidos') }
+    revalidar(corretora)
+    return { desfeito: (data ?? []).length > 0 }
+  })
+}
+
+// Atribui ou troca o responsável pela ativação de um cliente, pela atribuição que já existe (a mesma da
+// tela Clientes: atribuirAtivador → atribuir_ativador, que confere o nome e grava "desde hoje"). Esta
+// página não tira ninguém do campo: nome vazio é recusado.
+// Antes de gravar, a trava: "Trocar o responsável pela ativação depois que o cliente já girou não pode
+// mudar pra quem foi a comissão." A regra é decidirTroca (ativacao.ts, com testes); aqui só se lê o que ela
+// precisa, sempre no servidor: o cliente como a lista o vê agora (quem operou hoje e já teve o lote
+// importado não está mais nela, e atribuir daria a quem entra o giro de hoje) e, quando alguém vai sair do
+// campo, os eventos de comissão dessa pessoa e a data de entrada dela. O motor não muda: na dúvida a troca
+// é recusada e a decisão fica com o Lucas.
+// O que nenhuma leitura fecha: o cliente que operou hoje e ainda não teve o lote importado. Atribuído agora,
+// o giro de hoje conta para quem entrou (a regra do motor para o dia da entrada, a mesma da tela Clientes).
+export async function trocarResponsavelAtivacao(corretoraIn: string, clienteId: string, nome: string) {
+  return tentar(async () => {
+    const corretora = await corretoraValida(corretoraIn)
+    await equipe()
+    const id = idDoCliente(clienteId)
+    const novo = typeof nome === 'string' ? nome.trim() : ''
+    if (!novo) throw new Error('Escolha o responsável pela ativação')
+    const c = await clienteDaAtivacao(corretora, id)
+    if (!c) throw new Error(FORA_DA_CORRETORA)   // a atribuição criaria uma ficha vazia para quem não é da corretora
+    const naLista = naListaDeAtivacao(c)
+    const atual = c.ativador?.trim() || null
+    const ultimoGiro = c.ultimo_giro?.slice(0, 10) ?? null
+    // sem ninguém no campo (ou com o cliente fora da lista, que já é recusa) não há nada de quem sai a conferir
+    const quemSai = naLista && atual ? await conferirQuemSai(atual, novo, corretora, id, ultimoGiro != null) : null
+    const decisao = decidirTroca({
+      clienteId: id, naLista, atual, novo, ultimoGiro,
+      eventosDeQuemSai: quemSai?.eventos ?? [], semDataDeEntrada: quemSai?.semDataDeEntrada ?? false,
+    })
+    if (decisao.acao === 'recusar') throw new Error(decisao.motivo)
+    if (decisao.acao === 'nada') return { contas: 0, ativador: novo }
+    const r = await atribuirAtivador(corretora, [id], novo)
+    if (!r.ok) throw new Error(r.erro)
+    revalidatePath('/fila')   // atribuirAtivador já revalida a corretora, o Início e o Funil
+    return { contas: r.dados.contas, ativador: novo }
+  })
+}
+
+// O que a trava precisa saber de quem vai sair do campo, só para quem o aplicativo lê (comissionados e quem
+// está no modelo de níveis): os eventos de comissão da pessoa e, quando o cliente já operou, se ela está no
+// campo sem data de entrada. As leituras são sem tolerância: se algo não pôde ser lido, a troca não
+// acontece. "Não consegui ler" nunca vira "não há comissão a proteger".
+async function conferirQuemSai(atual: string, novo: string, corretora: Corretora, clienteId: string, jaOperou: boolean): Promise<{ eventos: EventoDeComissao[]; semDataDeEntrada: boolean }> {
+  try {
+    const pessoa = quemConferirNaTroca(atual, novo, await pessoasDaComissao())
+    if (!pessoa) return { eventos: [], semDataDeEntrada: false }
+    const [eventos, entrada] = await Promise.all([
+      eventosDeComissaoDe(pessoa, corretora),
+      jaOperou ? entradaDoResponsavel(corretora, clienteId) : null,
+    ])
+    return { eventos, semDataDeEntrada: jaOperou && entrada == null }
+  } catch (e) {
+    throw new Error(`Não consegui conferir a comissão de ${atual} antes da troca; nada foi alterado. Tente de novo. (${e instanceof Error ? e.message : 'erro'})`)
+  }
+}

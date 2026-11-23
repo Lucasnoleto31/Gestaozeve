@@ -1,0 +1,286 @@
+// Leituras da página Ativação (só servidor). As regras ficam em ativacao.ts (funções puras); aqui entra o
+// que elas precisam do banco. Lucas, 23/11/2026: "Use as regras que já existem, não crie outra conta. Os
+// números têm que bater com os cartões de Clientes." e "Calcule isso a partir dos lotes, não grave um
+// 'feito' fixo." Por isso a lista sai da mesma clientes_lista da tela Clientes (com o mesmo mês), os
+// contatos saem de cliente_contatos ("o mesmo registro de contatos da ficha, sem tabela nova") e os
+// ativados saem dos lotes do mês, lidos pelo mesmo predicado do giro. De novo no banco só a marca de
+// Perdido (S63) e, se ele quiser, o histórico do responsável (S64): as duas tabelas são lidas com
+// tolerância (antes do script, vem vazio e um aviso).
+import { cache } from 'react'
+import type { Corretora } from '@/lib/corretoras'
+import { fmtDate, hojeBrasil } from '@/lib/periodo'
+import { normTexto } from '@/lib/texto'
+import { clientesLista, funcaoAusente, mapCliente, responsaveisAtivos, todasAsLinhas } from './consultas'
+import { equipe, falha, num, str, type Admin } from './guard'
+import { somarDias, somarMeses, type MesRef } from './meses'
+import {
+  datasPorCliente, diasParadoDe, girosPorCliente, montarAtivados, montarParaChamar, relacaoAusente,
+  type EventoDeComissao, type LinhaAtivado, type LinhaParaChamar, type LinhaPerdido,
+  type MarcaPerdido, type PeriodoAtivador, type VinculoAtivador,
+} from './ativacao'
+import type { ClienteRow } from './tipos'
+
+type Row = Record<string, unknown>
+type Erro = { code?: string; message: string } | null
+
+// Coluna que ainda não existe (comissionado é da S39 e nivel_desde da S62). A tabela que ainda não existe
+// (S63 ou S64 não rodaram) é relacaoAusente, em ativacao.ts: a Fila usa a mesma pergunta.
+const colunaAusente = (e: Erro): boolean =>
+  !!e && (e.code === '42703' || e.code === 'PGRST204' || /column .* does not exist|could not find the .* column/i.test(e.message))
+
+type Consulta<T> = (de: number, ate: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>
+
+// Leitura paginada que devolve null quando a tabela ainda não existe (em vez de derrubar a página)
+async function lerSeExistir<T>(consulta: Consulta<T>, contexto: string): Promise<T[] | null> {
+  try {
+    return await todasAsLinhas<T>(consulta, contexto)
+  } catch (e) {
+    if (e instanceof Error && relacaoAusente({ message: e.message })) return null
+    throw e
+  }
+}
+
+const hojeIso = () => fmtDate(hojeBrasil())
+const limpo = (v: unknown): string | null => str(v)?.trim() || null
+
+// ── Leituras de base (uma vez por requisição) ───────────────────────────────
+// A página pede a lista, os cartões e a aba no mesmo carregamento: cada leitura abaixo vai ao banco uma vez
+// só por requisição (cache do React), para os números saírem todos da mesma foto.
+
+// A lista de clientes de hoje: a mesma chamada da tela Clientes, com o mesmo mês
+const listaAtual = cache((corretora: Corretora, mes: string): Promise<ClienteRow[]> => clientesLista(corretora, mes))
+
+// As datas de contato de cada cliente na corretora. Leitura paginada e em ordem: o resumo que as outras
+// telas usam lê uma página só e traz apenas o total histórico, que não serve à rodada. Antes da S52, vazio.
+const datasDeContato = cache(async (corretora: Corretora): Promise<Map<string, string[]>> => {
+  const { db } = await equipe()
+  const linhas = await lerSeExistir<Row>((de, ate) => db.from('cliente_contatos').select('cliente_id, data')
+    .eq('corretora', corretora).order('id').range(de, ate), 'cliente_contatos')
+  return datasPorCliente((linhas ?? []).map(r => ({ cliente_id: String(r.cliente_id), data: String(r.data) })))
+})
+
+// As marcas de Perdido da corretora, como estão gravadas (quem decide se ainda valem é ativacao.ts)
+const lerMarcas = cache(async (corretora: Corretora): Promise<{ marcas: MarcaPerdido[]; semS63: boolean }> => {
+  const { db } = await equipe()
+  const linhas = await lerSeExistir<Row>((de, ate) => db.from('ativacao_perdidos')
+    .select('cliente_id, marcado_em, motivo, marcado_por_nome, responsavel, giro_ref')
+    .eq('corretora', corretora).order('cliente_id').range(de, ate), 'ativacao_perdidos')
+  if (!linhas) return { marcas: [], semS63: true }
+  return {
+    semS63: false,
+    marcas: linhas.map(r => ({
+      cliente_id: String(r.cliente_id), marcado_em: String(r.marcado_em).slice(0, 10), motivo: limpo(r.motivo),
+      marcado_por_nome: limpo(r.marcado_por_nome), responsavel: limpo(r.responsavel), giro_ref: str(r.giro_ref)?.slice(0, 10) ?? null,
+    })),
+  }
+})
+
+// A lista inteira da corretora já montada: "Para chamar" na ordem padrão e os Perdidos que ainda valem
+const base = cache(async (corretora: Corretora, mesPadrao: string) => {
+  const [clientes, contatos, marcas, responsaveis] = await Promise.all([
+    listaAtual(corretora, mesPadrao), datasDeContato(corretora), lerMarcas(corretora), responsaveisAtivos(),
+  ])
+  return { ...montarParaChamar(clientes, contatos, marcas.marcas), semS63: marcas.semS63, responsaveis }
+})
+
+// ── Para chamar ─────────────────────────────────────────────────────────────
+export type DadosParaChamar = {
+  paraChamar: LinhaParaChamar[]   // quem está na lista, na ordem padrão, sem os Perdidos (todos os responsáveis)
+  perdidos: LinhaPerdido[]        // as marcas que ainda valem, da mais nova para a mais antiga
+  semS63: boolean                 // a tabela dos Perdidos ainda não existe: sem botão "Perdido" e sem a aba
+  atendentes: string[]            // quem atende clientes (opções do filtro e da atribuição)
+  responsaveis: string[]          // todos os nomes ativos (para achar quem está logado: ativacaoPadrao)
+  usuario: string                 // nome de quem está logado
+  hoje: string                    // dia de Brasília
+}
+
+// `mesPadrao` = await mesReferencia(corretora): o mês da tela Clientes sem ?mes=, nunca o mês escolhido na
+// página (a lista é sempre a de hoje). Vai para o navegador com compactar(linhas, CAMPOS_PARA_CHAMAR).
+export async function dadosParaChamar(corretora: Corretora, mesPadrao: MesRef): Promise<DadosParaChamar> {
+  const { profile } = await equipe()
+  const b = await base(corretora, mesPadrao)
+  return {
+    paraChamar: b.paraChamar, perdidos: b.perdidos, semS63: b.semS63,
+    atendentes: b.responsaveis.filter(r => r.atende_clientes).map(r => r.nome),
+    responsaveis: b.responsaveis.map(r => r.nome),
+    usuario: profile.nome, hoje: hojeIso(),
+  }
+}
+
+// ── Perdidos ────────────────────────────────────────────────────────────────
+export type DadosPerdidos = { perdidos: LinhaPerdido[]; semS63: boolean; hoje: string }
+
+// As marcas que ainda valem (todos os meses e responsáveis; o filtro é filtrarPerdidos). É a mesma leitura
+// de dadosParaChamar: chamadas na mesma requisição não vão ao banco de novo.
+export async function dadosPerdidos(corretora: Corretora, mesPadrao: MesRef): Promise<DadosPerdidos> {
+  await equipe()
+  const b = await base(corretora, mesPadrao)
+  return { perdidos: b.perdidos, semS63: b.semS63, hoje: hojeIso() }
+}
+
+// ── Ativados ────────────────────────────────────────────────────────────────
+// Último dia operado de cada cliente até o fim do mês anterior ao escolhido: a coluna ultimo_giro da mesma
+// clientes_lista, pedida com o mês anterior (só as duas colunas, para não trafegar a lista inteira)
+async function giroAntesDoMes(db: Admin, corretora: Corretora, mes: MesRef): Promise<Map<string, string | null>> {
+  // (a função devolve várias linhas; o tipo gerado para rpc().select() não sabe disso)
+  const linhas = await todasAsLinhas<Row>((de, ate) => db.rpc('clientes_lista', { p_corretora: corretora, p_mes_ref: somarMeses(mes, -1) })
+    .select('cliente_id, ultimo_giro').range(de, ate) as unknown as ReturnType<Consulta<Row>>, 'clientes_lista')
+  return new Map(linhas.map(r => [String(r.cliente_id), str(r.ultimo_giro)?.slice(0, 10) ?? null]))
+}
+
+// Os lotes operados do mês, pelo predicado do giro que o banco usa (lotes_mes.ultimo_giro e o motor de
+// comissões): conta para a receita, não é zeragem, posição nem ação, e tem quantidade. Qualquer diferença
+// aqui faria a aba Ativados discordar dos cartões de Clientes. Em ordem de id, para a paginação não pular
+// nem repetir linha.
+async function lotesDoMes(db: Admin, corretora: Corretora, mes: MesRef): Promise<{ cliente_id: string; data: string; qtd: number }[]> {
+  const linhas = await todasAsLinhas<Row>((de, ate) => db.from('lotes').select('cliente_id, data, qtd')
+    .eq('corretora', corretora).not('cliente_id', 'is', null).eq('conta_para_receita', true)
+    .eq('zeragem', false).eq('posicao', false).eq('acoes', false).gt('qtd', 0)
+    .gte('data', mes).lt('data', somarMeses(mes, 1)).order('id').range(de, ate), 'lotes')
+  return linhas.map(l => ({ cliente_id: String(l.cliente_id), data: String(l.data).slice(0, 10), qtd: num(l.qtd) }))
+}
+
+// Dias com lote lançado na corretora (qualquer lote: é o relógio do "Parou há X dias"), de 45 dias antes do
+// mês até o fim dele, para achar o último dia lançado antes de cada giro
+async function diasLancados(db: Admin, corretora: Corretora, mes: MesRef): Promise<string[]> {
+  const { data, error } = await db.rpc('dias_com_lotes', { p_corretora: corretora, p_inicio: somarDias(mes, -45), p_fim: somarDias(somarMeses(mes, 1), -1) })
+  if (error) falha(error, 'dias_com_lotes')
+  return ((data ?? []) as Row[]).map(r => String(r.dia).slice(0, 10))
+}
+
+// O X do "Parou há X dias" (Parâmetros › Risco "parou"), lido na hora como a clientes_lista lê
+async function diasParadoDaCorretora(db: Admin, corretora: Corretora): Promise<number> {
+  const { data, error } = await db.from('parametros').select('valor').eq('corretora', corretora).eq('chave', 'risco_dias_parado').maybeSingle()
+  if (error) falha(error, 'parametros')
+  return diasParadoDe(data ? str((data as Row).valor) : null)
+}
+
+// Quem está no campo "Campanha de ativação" hoje e desde quando, por cliente
+async function vinculosDeHoje(db: Admin, corretora: Corretora): Promise<Map<string, VinculoAtivador>> {
+  const linhas = await todasAsLinhas<Row>((de, ate) => db.from('cliente_corretora').select('cliente_id, ativador, ativador_desde')
+    .eq('corretora', corretora).not('ativador', 'is', null).order('cliente_id').range(de, ate), 'cliente_corretora')
+  return new Map(linhas.map(r => [String(r.cliente_id), { ativador: limpo(r.ativador), ativador_desde: str(r.ativador_desde)?.slice(0, 10) ?? null }]))
+}
+
+// Os períodos de cada responsável (S64, opcional). Sem a tabela: null, e vale só o par de hoje.
+async function historicoDoResponsavel(db: Admin, corretora: Corretora): Promise<PeriodoAtivador[] | null> {
+  const linhas = await lerSeExistir<Row>((de, ate) => db.from('ativador_historico').select('cliente_id, ativador, desde, ate')
+    .eq('corretora', corretora).order('id').range(de, ate), 'ativador_historico')
+  return linhas && linhas.map(r => ({ cliente_id: String(r.cliente_id), ativador: String(r.ativador ?? ''), desde: str(r.desde), ate: str(r.ate) }))
+}
+
+// As pessoas de quem o aplicativo lê eventos de comissão: quem é comissionado (Parâmetros › Responsáveis) e
+// quem está no modelo de níveis (nivel_desde), como em Comissões. Só lê; sem as colunas, ninguém.
+// `estrito` = sem essa tolerância: é a leitura da trava da troca de responsável (veja pessoasDaComissao).
+async function lerPessoasDaComissao(db: Admin, estrito = false): Promise<string[]> {
+  const [com, niv] = await Promise.all([
+    db.from('responsaveis').select('nome').eq('comissionado', true),
+    db.from('responsaveis').select('nome').not('nivel_desde', 'is', null),
+  ])
+  const nomes = new Map<string, string>()
+  for (const q of [com, niv]) {
+    if (q.error) { if (!estrito && colunaAusente(q.error)) continue; falha(q.error, 'responsaveis') }
+    for (const r of (q.data ?? []) as Row[]) { const n = limpo(r.nome); if (n && !nomes.has(normTexto(n))) nomes.set(normTexto(n), n) }
+  }
+  return [...nomes.values()].sort((a, b) => a.localeCompare(b, 'pt-BR'))
+}
+
+// Para a trava da troca de responsável (acoesAtivacao.ts), sem tolerância: ali "não consegui ler" não pode
+// virar "ninguém tem comissão a proteger". Na aba Ativados a mesma falha só deixa a coluna Comissão sem
+// evento; na ação, deixaria passar a troca que apaga a comissão de alguém. Qualquer erro sobe e a troca
+// não acontece.
+export async function pessoasDaComissao(): Promise<string[]> {
+  const { db } = await equipe()
+  return lerPessoasDaComissao(db, true)
+}
+
+// Os eventos de uma pessoa na corretora, como o motor de comissões calcula agora (comissao_eventos). Só lê:
+// "Não mude nenhuma regra do motor de comissões sem meu ok." Antes da S39 (função ausente), nenhum; com
+// `estrito`, a função ausente é erro como outro qualquer (a mesma resposta vem de um cache de esquema velho).
+async function lerEventosDeComissao(db: Admin, pessoa: string, corretora: Corretora, estrito = false): Promise<EventoDeComissao[]> {
+  try {
+    const linhas = await todasAsLinhas<Row>((de, ate) => db.rpc('comissao_eventos', { p_parceiro: pessoa, p_corretora: corretora }).range(de, ate), 'comissao_eventos')
+    return linhas.map(r => ({ pessoa, cliente_id: String(r.cliente_id), tipo: String(r.tipo ?? ''), data: String(r.data ?? '').slice(0, 10) }))
+  } catch (e) {
+    if (!estrito && e instanceof Error && funcaoAusente({ message: e.message })) return []
+    throw e
+  }
+}
+
+// Todos os eventos (abertura, ativação e reativação) da pessoa na corretora, em toda a história. Também é
+// da trava da troca: leitura sem tolerância, como pessoasDaComissao.
+export async function eventosDeComissaoDe(pessoa: string, corretora: Corretora): Promise<EventoDeComissao[]> {
+  const { db } = await equipe()
+  return lerEventosDeComissao(db, pessoa, corretora, true)
+}
+
+// Desde quando quem está no campo "Campanha de ativação" do cliente está nele (cliente_corretora.ativador_desde);
+// null = sem data de entrada (a ficha grava o nome sem a data). Também é da trava da troca, sem tolerância.
+export async function entradaDoResponsavel(corretora: Corretora, clienteId: string): Promise<string | null> {
+  const { db } = await equipe()
+  const { data, error } = await db.from('cliente_corretora').select('ativador_desde').eq('cliente_id', clienteId).eq('corretora', corretora).maybeSingle()
+  if (error) falha(error, 'cliente_corretora')
+  return str((data as Row | null)?.ativador_desde)?.slice(0, 10) ?? null
+}
+
+// Os ativados de um mês. `completo` = com os contatos até o giro e a comissão de cada linha (aba Ativados);
+// sem ele, só os eventos e quem era o responsável (o cartão "ativados no mês" da aba padrão não lê comissão).
+async function ativadosDoMes(db: Admin, corretora: Corretora, mes: MesRef, mesPadrao: MesRef, completo: boolean): Promise<{ linhas: LinhaAtivado[]; semS64: boolean; pessoas: string[] }> {
+  const fim = somarMeses(mes, 1)
+  const comissoesDoMes = async (): Promise<{ pessoas: string[]; eventos: EventoDeComissao[] }> => {
+    const pessoas = await lerPessoasDaComissao(db)
+    const porPessoa = await Promise.all(pessoas.map(p => lerEventosDeComissao(db, p, corretora)))
+    return { pessoas, eventos: porPessoa.flat().filter(e => (e.tipo === 'ativacao' || e.tipo === 'reativacao') && e.data >= mes && e.data < fim) }
+  }
+  const [clientes, giroAntes, lotes, dias, diasParado, vinculos, historico, contatos, comissoes] = await Promise.all([
+    listaAtual(corretora, mesPadrao), giroAntesDoMes(db, corretora, mes), lotesDoMes(db, corretora, mes), diasLancados(db, corretora, mes),
+    diasParadoDaCorretora(db, corretora), vinculosDeHoje(db, corretora), historicoDoResponsavel(db, corretora),
+    completo ? datasDeContato(corretora) : undefined,
+    completo ? comissoesDoMes() : undefined,
+  ])
+  const linhas = montarAtivados({
+    clientes, giros: girosPorCliente(lotes), giroAntes, diasLancados: dias, diasParado, vinculos,
+    historico: historico ?? [], contatos, comissoes: comissoes?.eventos,
+  })
+  return { linhas, semS64: historico == null, pessoas: comissoes?.pessoas ?? [] }
+}
+
+export type DadosAtivados = {
+  linhas: LinhaAtivado[]     // um evento por linha, do giro mais novo para o mais antigo (todos os responsáveis)
+  semS64: boolean            // sem o histórico: o responsável na data sai só de quem está no campo hoje
+  pessoasLidas: string[]     // de quem os eventos de comissão foram lidos (comissionados e quem está no modelo)
+  hoje: string
+}
+
+// A aba Ativados de um mês (`mes` = o mês escolhido na página; `mesPadrao` = await mesReferencia(corretora),
+// de onde saem o nome, o telefone e o status de hoje). É a única leitura que consulta o motor de comissões.
+// Filtro: filtrarAtivados; vai para o navegador com compactar(linhas, CAMPOS_ATIVADO).
+export async function dadosAtivados(corretora: Corretora, mes: MesRef, mesPadrao: MesRef): Promise<DadosAtivados> {
+  const { db } = await equipe()
+  const r = await ativadosDoMes(db, corretora, mes, mesPadrao, true)
+  return { linhas: r.linhas, semS64: r.semS64, pessoasLidas: r.pessoas, hoje: hojeIso() }
+}
+
+// ── O cartão "Ativados em <mês>" de Para chamar ─────────────────────────────
+// Os eventos do mês de referência, de todos os responsáveis, sem os contatos nem a comissão: o cartão conta
+// com ativadosNoMes (ativacao.ts). É a leitura pesada da aba padrão (todos os lotes operados do mês e a
+// lista de clientes do mês anterior) e serve a um número só. Por isso fica fora do caminho da lista: a
+// página a começa junto com as outras leituras e só o cartão espera por ela, para a lista e a resposta de
+// cada clique ("Registrar contato", "Perdido", "trocar") não esperarem os lotes. A lista de clientes de
+// hoje é a mesma da página (guardada por requisição): não vai ao banco de novo.
+export async function ativadosDoMesDeReferencia(corretora: Corretora, mesPadrao: MesRef): Promise<LinhaAtivado[]> {
+  const { db } = await equipe()
+  return (await ativadosDoMes(db, corretora, mesPadrao, mesPadrao, false)).linhas
+}
+
+// ── Para as ações ───────────────────────────────────────────────────────────
+// O cliente como a lista o vê agora (clientes_lista com o mês de referência do banco), relido no servidor
+// antes de gravar: a ação nunca confia no navegador para o último giro nem para o responsável. null = o
+// cliente não tem conta nesta corretora. Não passa pelo cache da requisição de propósito.
+export async function clienteDaAtivacao(corretora: Corretora, clienteId: string): Promise<ClienteRow | null> {
+  const { db } = await equipe()
+  const { data, error } = await db.rpc('clientes_lista', { p_corretora: corretora, p_mes_ref: null, p_cliente_id: clienteId })
+  if (error) falha(error, 'clientes_lista')
+  const r = ((data ?? []) as Row[])[0]
+  return r ? mapCliente(r) : null
+}

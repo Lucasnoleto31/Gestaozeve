@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { useEffect, useTransition } from 'react'
 import {
-  BarChart3, ChevronRight, Coins, Filter, Gift, Home, KeyRound, LayoutDashboard, LineChart, ListChecks, Loader2, LogOut, SlidersHorizontal, Upload, Users, UserSearch, Wallet, X,
+  BarChart3, ChevronRight, Coins, Filter, Gift, Home, KeyRound, LayoutDashboard, LineChart, ListChecks, Loader2, LogOut, SlidersHorizontal, Upload, Users, UserSearch, Wallet, X, Zap,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Marca } from '@/components/ui/Marca'
@@ -25,6 +25,9 @@ const EQUIPE: Role[] = ['admin', 'vendedor']
 export const PAGINAS: { id: string; label: string; icon: React.ElementType; roles: Role[] }[] = [
   { id: 'painel', label: 'Painel', icon: LayoutDashboard, roles: EQUIPE },
   { id: 'clientes', label: 'Clientes', icon: Users, roles: EQUIPE },
+  // Tela de todo dia (quem chamar até girar): logo depois de Clientes, de onde a lista sai. No cabeçalho do
+  // desktop ela fica na cápsula, ao lado da Fila (Header.tsx). O raio é o mesmo dos "ativados" do Funil.
+  { id: 'ativacao', label: 'Ativação', icon: Zap, roles: EQUIPE },
   { id: 'lotes', label: 'Giro diário', icon: BarChart3, roles: EQUIPE },
   { id: 'assessores', label: 'Responsáveis', icon: UserSearch, roles: EQUIPE },
   { id: 'receita', label: 'Receita', icon: Wallet, roles: EQUIPE },
@@ -165,7 +168,7 @@ export function Sidebar({ role, nome, corretoraPadrao, corretoras }: { role: Rol
                 )
               })}
             </div>
-            {/* duas colunas: as nove páginas cabem sem rolar */}
+            {/* duas colunas: dez páginas em cinco linhas (oito, em quatro, para quem não é administrador) */}
             <ul className="grid grid-cols-2 gap-x-1 gap-y-0.5">
               {paginas.map(p => renderItem({ label: p.label, href: `/${slug}/${p.id}`, icon: p.icon }))}
             </ul>

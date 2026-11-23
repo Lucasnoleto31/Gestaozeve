@@ -119,7 +119,7 @@ Fora da escala só por exceção documentada aqui.
 | **Barra em célula / Heatmap** | Barra de dados só em tabela de ranking, uma coluna. Heatmap só nas matrizes mês × linha (giro mensal, receita mensal): `gain-soft` para lotes, `accent-soft` para receita, intensidade por raiz quadrada. |
 | **Modal** | Centro, raio lg, `--shadow-float`, título `section`, rodapé com ações à direita, fecha com Esc e clique fora. |
 | **Tabs / Segmentado** | Trilho `--surface-3`, item ativo `--surface` + `--fg`; sem sombra interna. |
-| **Navegação** | Desktop: cabeçalho fixo em três colunas (marca + seletor de corretora · cápsula com Início, Painel, Clientes, Giro diário, Receita, Leads e "Mais" · data e conta). Celular: barra de cima com o nome da tela e a troca de corretora, menu completo como gaveta e barra de abas flutuante de vidro no pé (Início, Painel, Clientes, Leads, Fila, Menu); ver §8.1. |
+| **Navegação** | Desktop: cabeçalho fixo em três colunas (marca + seletor de corretora · cápsula com Início, Painel, Clientes, Giro diário, Receita, Leads, Fila, Ativação e "Mais" · data e conta). Celular: barra de cima com o nome da tela e a troca de corretora, menu completo como gaveta e barra de abas flutuante de vidro no pé (Início, Painel, Clientes, Leads, Fila, Menu); ver §8.1. |
 | **Toast** | Canto inferior direito (mobile: inferior centralizado), superfície, hairline, ícone de estado, some em 4 s. Sem lib. |
 | **Skeleton / Vazio / Erro** | Skeleton segue a forma final (faixa de KPI, tabela de N linhas, gráfico). Vazio: ícone 20 px `--fg-subtle`, frase curta, ação. Erro: mensagem + "Tentar de novo". |
 

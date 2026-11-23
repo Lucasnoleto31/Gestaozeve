@@ -22,6 +22,17 @@ type Item = { label: string; href: string; icon: React.ElementType; exact?: bool
 const EQUIPE: Role[] = ['admin', 'vendedor']
 // O que fica na cápsula, nesta ordem; o resto das páginas da corretora vai para "Mais"
 const NA_CAPSULA = ['painel', 'clientes', 'lotes', 'receita']
+// A Ativação também fica na cápsula, mas fora da ordem das páginas da corretora: logo depois da Fila, porque
+// é tela de uso diário (pedido do Lucas, 23/11/2026: "na barra principal, perto de Fila")
+const DEPOIS_DA_FILA = 'ativacao'
+// Item da cápsula. Com a Ativação são nove para a equipe (oito telas e "Mais") e, entre 1280 e 1535 px, onde
+// os nomes já aparecem e a tela ainda é estreita, a cápsula passava a tomar o lugar da conta à direita (medido
+// em 1280 px: o nome ficava 20 px por cima dela): nessa faixa, e só para quem tem a cápsula cheia, cada item
+// fica 6 px mais justo. Abaixo de 1280 (só ícones), de 1536 em diante e para atendente e influenciador (cápsula
+// curta) nada muda.
+const ITEM_DA_CAPSULA = 'inline-flex h-9 items-center gap-2 rounded-[20px] px-3.5 text-dense'
+const ITEM_JUSTO = 'xl:max-2xl:gap-1.5 xl:max-2xl:px-3'
+const CAPSULA_CHEIA = 8
 
 export function Header({ role, nome, corretoraPadrao, corretoras, dataHoje }: {
   role: Role
@@ -49,14 +60,17 @@ export function Header({ role, nome, corretoraPadrao, corretoras, dataHoje }: {
     { label: 'Início', href: '/dashboard', icon: Home, exact: true },
     ...paginas.filter(p => NA_CAPSULA.includes(p.id)).map(p => ({ label: p.label, href: `/${slug}/${p.id}`, icon: p.icon })),
     ...(equipe ? [{ label: 'Leads', href: '/leads', icon: Filter }, { label: 'Fila', href: '/fila', icon: ListChecks }] : []),
+    // nome e ícone vêm de PAGINAS (um nome por coisa); é página da corretora: acende só em /<corretora>/ativacao
+    ...paginas.filter(p => p.id === DEPOIS_DA_FILA).map(p => ({ label: p.label, href: `/${slug}/${p.id}`, icon: p.icon })),
   ]
   const mais: Item[] = [
-    ...paginas.filter(p => !NA_CAPSULA.includes(p.id)).map(p => ({ label: p.label, href: `/${slug}/${p.id}`, icon: p.icon })),
+    ...paginas.filter(p => !NA_CAPSULA.includes(p.id) && p.id !== DEPOIS_DA_FILA).map(p => ({ label: p.label, href: `/${slug}/${p.id}`, icon: p.icon })),
     ...(equipe ? [{ label: 'Funil', href: '/funil', icon: LineChart }, { label: 'Comissões', href: '/comissoes', icon: Coins }] : []),
     ...(role === 'admin' ? [{ label: 'Usuários', href: '/admin/usuarios', icon: KeyRound }] : []),
     { label: 'Meu perfil', href: '/perfil', icon: UserRound },
   ]
   const maisAtivo = mais.some(it => isActivePath(pathname, it.href, it.exact))
+  const itemDaCapsula = cn(ITEM_DA_CAPSULA, capsula.length >= CAPSULA_CHEIA && ITEM_JUSTO)
   const inicial = (nome ?? '?').trim().charAt(0).toUpperCase() || '?'
   const primeiroNome = (nome ?? '').trim().split(/\s+/)[0] || 'Conta'
 
@@ -94,7 +108,7 @@ export function Header({ role, nome, corretoraPadrao, corretoras, dataHoje }: {
           return (
             <Link key={it.href} href={it.href} aria-current={ativo ? 'page' : undefined}
               title={it.label}
-              className={cn('inline-flex h-9 items-center gap-2 rounded-[20px] px-3.5 text-dense', ativo ? 'bg-accent-soft font-medium text-fg' : 'text-fg-muted hover:text-fg')}>
+              className={cn(itemDaCapsula, ativo ? 'bg-accent-soft font-medium text-fg' : 'text-fg-muted hover:text-fg')}>
               <Icon className="h-4 w-4" aria-hidden strokeWidth={ativo ? 2.25 : 1.75} />
               <span className="hidden xl:inline">{it.label}</span>
             </Link>
@@ -102,7 +116,7 @@ export function Header({ role, nome, corretoraPadrao, corretoras, dataHoje }: {
         })}
         <div className="relative" onKeyDown={e => { if (e.key === 'Escape') setMaisAberto(false) }}>
           <button type="button" onClick={() => setMaisAberto(!maisAberto)} aria-expanded={maisAberto} aria-haspopup="menu"
-            className={cn('inline-flex h-9 items-center gap-2 rounded-[20px] px-3.5 text-dense', maisAberto || maisAtivo ? 'bg-accent-soft font-medium text-fg' : 'text-fg-muted hover:text-fg')}>
+            className={cn(itemDaCapsula, maisAberto || maisAtivo ? 'bg-accent-soft font-medium text-fg' : 'text-fg-muted hover:text-fg')}>
             <MoreHorizontal className="h-4 w-4" aria-hidden />
             <span className="hidden xl:inline">Mais</span>
           </button>
@@ -135,12 +149,15 @@ export function Header({ role, nome, corretoraPadrao, corretoras, dataHoje }: {
         </div>
       </nav>
 
-      {/* Data e conta */}
-      <div className="flex min-w-0 items-center justify-end gap-4">
+      {/* Data e conta. Esta coluna é a que cede quando a cápsula cresce: a data já encolhe sozinha; o primeiro
+          nome só aparece se a coluna tiver lugar para ele (medida da própria coluna, não da tela, porque o
+          que sobra depende de quantas corretoras a pessoa vê). Sem lugar fica a inicial, em vez de o nome
+          passar por cima da cápsula. */}
+      <div className="@container flex min-w-0 items-center justify-end gap-4">
         <span className="hidden truncate text-label text-fg-muted xl:inline">{dataHoje}</span>
         <Link href="/perfil" className="flex shrink-0 items-center gap-2 text-dense text-fg hover:text-fg-muted" aria-label={`Conta de ${nome}`}>
           <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-surface text-micro font-semibold" aria-hidden>{inicial}</span>
-          <span>{primeiroNome}</span>
+          <span className="hidden @min-[7rem]:inline">{primeiroNome}</span>
         </Link>
       </div>
     </header>

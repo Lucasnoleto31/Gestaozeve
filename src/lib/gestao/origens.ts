@@ -67,3 +67,17 @@ export function motivoNaLista(valor: string | null | undefined): { escolha: stri
   const m = MOTIVOS_PERDA.find(x => normTexto(x) === normTexto(v))
   return m ? { escolha: m, texto: '' } : { escolha: OUTRO_MOTIVO, texto: v }
 }
+
+// ── Motivo do Perdido de cliente (página Ativação) ──────────────────────────
+// Lucas, 23/11/2026: "Pede o motivo (lista curta mais texto livre, no padrão do Perdido de Leads)". A lista
+// é outra porque o caso é outro: aqui o cliente já tem conta e não responde ou não quer operar. "Parou de
+// operar" não entra (é justamente quem está na lista para chamar). O texto livre continua em "Outro".
+export const MOTIVOS_PERDIDO_CLIENTE = ['Sem resposta', 'Número incorreto', 'Bloqueou no WhatsApp', 'Sem interesse', 'Mesa proprietária'] as const
+
+// O mesmo que motivoNaLista, para uma lista qualquer de motivos (o seletor MotivoPerda recebe a lista)
+export function motivoEntre(valor: string | null | undefined, motivos: readonly string[]): { escolha: string; texto: string } {
+  const v = (valor ?? '').trim()
+  if (!v) return { escolha: '', texto: '' }
+  const m = motivos.find(x => normTexto(x) === normTexto(v))
+  return m ? { escolha: m, texto: '' } : { escolha: OUTRO_MOTIVO, texto: v }
+}

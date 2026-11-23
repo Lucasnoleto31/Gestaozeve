@@ -1,12 +1,14 @@
 // Leituras da fila do dia (só servidor). Os leads vêm direto da tabela (poucas colunas); os clientes,
 // da clientes_lista de cada corretora que o usuário vê (risco, nível, campanha, contatos); o próximo
-// contato (S59) vem das colunas novas — antes da S59 a fila funciona sem ele e avisa.
+// contato (S59) vem das colunas novas — antes da S59 a fila funciona sem ele e avisa. As marcas de Perdido
+// da tela Ativação (S63) tiram o cliente da fila; antes da S63 não há marca e a fila fica como sempre foi.
 import { corretorasDoPerfil, type Corretora } from '@/lib/corretoras'
 import { fmtDate, hojeBrasil } from '@/lib/periodo'
 import { mesmaPessoa } from '@/lib/texto'
 import { clientesLista, contatosClientesResumo, parametroGeral, responsaveisAtivos, statusLeadLista } from './consultas'
 import { equipeLeads, falha, str } from './guard'
-import { comContatos, type ClienteFila, type ContatoDeHoje, type LeadFila } from './fila'
+import { relacaoAusente } from './ativacao'
+import { comContatos, comPerdidos, type ClienteFila, type ContatoDeHoje, type LeadFila } from './fila'
 import { mediaAtiva } from './oportunidades'
 import { atendenteDoContato } from './contatos'
 
@@ -76,16 +78,30 @@ export async function dadosDaFila(): Promise<DadosFila> {
       if (error) { if (colunaAusente(error)) semS59 = true; else falha(error, 'cliente_corretora') }
       for (const p of (data ?? []) as Row[]) proximos.set(`${p.corretora}:${p.cliente_id}`, String(p.proximo_contato))
     }
-    // a lista do banco vem sem os contatos com o cliente: junta o resumo de cliente_contatos de cada corretora
-    const listas = await Promise.all(corretoras.map(async c => {
-      const [lista, contatos] = await Promise.all([clientesLista(c, null), contatosClientesResumo(c)])
-      return comContatos(lista, contatos)
-    }))
-    clientes = listas.flatMap((lista, i) => lista.map<ClienteFila>(c => ({
+    // a lista do banco vem sem os contatos com o cliente: junta o resumo de cliente_contatos de cada corretora.
+    // Junto, as marcas de Perdido da tela Ativação (S63), só as colunas que a regra de validade lê. Tabela
+    // ausente (antes da S63) = nenhuma marca: a fila funciona como hoje. "Tabela ausente" é a mesma pergunta
+    // da página Ativação (relacaoAusente): qualquer outro erro, como uma coluna que falta, derruba a fila em
+    // vez de devolver calado os Perdidos para ela.
+    const [listas, marcas] = await Promise.all([
+      Promise.all(corretoras.map(async c => {
+        const [lista, contatos] = await Promise.all([clientesLista(c, null), contatosClientesResumo(c)])
+        return comContatos(lista, contatos)
+      })),
+      corretoras.length === 0
+        ? Promise.resolve({ rows: [] as Row[], error: null as Erro })
+        : lerTudo((de, ate) => db.from('ativacao_perdidos').select('cliente_id, corretora, giro_ref').in('corretora', corretoras).order('cliente_id').order('corretora').range(de, ate)),
+    ])
+    if (marcas.error && !relacaoAusente(marcas.error)) falha(marcas.error, 'ativacao_perdidos')
+    // a marca é do cliente em uma corretora: cada lista confere só as marcas da própria corretora
+    const marcasDe = (c: Corretora) => (marcas.error ? [] : marcas.rows).filter(m => m.corretora === c).map(m => ({ cliente_id: String(m.cliente_id), giro_ref: str(m.giro_ref) }))
+    clientes = listas.flatMap((lista, i) => comPerdidos(lista, marcasDe(corretoras[i])).map<ClienteFila>(c => ({
       cliente_id: c.cliente_id, corretora: corretoras[i], nome: c.nome, telefone: c.telefone, responsavel: c.responsavel, ativador: c.ativador,
       situacao: c.situacao, risco: c.risco, nivel: c.nivel, dias_sem_giro: c.dias_sem_giro, lotes_media_3m: c.lotes_media_3m,
       rendia: c.meses_ativos > 0 ? mediaAtiva(c) : 0,
       contatos: c.contatos, ultimo_contato: c.ultimo_contato, proximo_contato: proximos.get(`${corretoras[i]}:${c.cliente_id}`) ?? null,
+      // "Quem está como Perdido também não deve aparecer como tarefa na Fila": montarFila pula quem vem marcado
+      ...(c.perdido ? { perdido: true } : {}),
     }))).filter(c => c.risco || c.ativador || c.proximo_contato)
   }
 

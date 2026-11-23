@@ -8,6 +8,8 @@
 import { diasEntre } from './meses'
 import { diaBrasil } from '@/lib/periodo'
 import { mesmaPessoa } from '@/lib/texto'
+import { marcasValidas, type MarcaPerdido } from './ativacao'
+import type { ClienteDoMomento } from './momentoCliente'
 import type { Nivel, Risco } from './tipos'
 
 export type LeadFila = {
@@ -39,6 +41,7 @@ export type ClienteFila = {
   contatos: number                 // contatos registrados na corretora
   ultimo_contato: string | null
   proximo_contato: string | null   // S59
+  perdido?: boolean                // marcado como Perdido na tela Ativação e a marca ainda vale (S63; regra em ativacao.ts)
 }
 export type MotivoFila = 'atrasado' | 'hoje' | 'novo' | 'parado' | 'risco' | 'campanha'
 export type ItemFila = {
@@ -78,6 +81,17 @@ export function comContatos<T extends { cliente_id: string; contatos: number; ul
   return clientes.map(c => { const x = contatos.get(c.cliente_id); return x ? { ...c, contatos: x.contatos, ultimo_contato: x.ultimo_contato } : c })
 }
 
+// Marca, na lista de UMA corretora, quem está como Perdido na tela Ativação. Vale a mesma regra de lá
+// (marcasValidas, em ativacao.ts): a marca só conta enquanto o cliente continua na lista de quem chamar e
+// não girou depois dela. Girou, voltou a ser tarefa; importação desfeita, a marca volta a valer.
+export function comPerdidos<T extends ClienteDoMomento & { cliente_id: string; ultimo_giro: string | null }>(
+  clientes: T[], marcas: readonly Pick<MarcaPerdido, 'cliente_id' | 'giro_ref'>[],
+): (T & { perdido?: boolean })[] {
+  if (marcas.length === 0) return clientes
+  const validas = marcasValidas(marcas, clientes)
+  return clientes.map(c => (validas.has(c.cliente_id) ? { ...c, perdido: true } : c))
+}
+
 // Link de WhatsApp a partir do telefone (55 + DDD + número); null quando não dá para ligar
 export function linkTelefone(telefone: string | null | undefined): string | null {
   if (!telefone) return null
@@ -112,6 +126,10 @@ export function montarFila(leads: LeadFila[], clientes: ClienteFila[], o: Opcoes
   }
 
   for (const c of clientes) {
+    // Perdido na tela Ativação quer dizer "ninguém precisa mais chamar": sai de todos os grupos, inclusive
+    // com retorno marcado (Lucas, 23/11/2026: "Quem está como Perdido também não deve aparecer como tarefa
+    // na Fila"). Quem lê o banco só manda a marca que ainda vale: se o cliente girar, ele volta a ser tarefa.
+    if (c.perdido) continue
     const base = {
       chave: `cliente:${c.corretora}:${c.cliente_id}`, tipo: 'cliente' as const, id: c.cliente_id, corretora: c.corretora, nome: c.nome, telefone: c.telefone,
       quem: c.ativador ?? c.responsavel, ultimo_contato: c.ultimo_contato, proximo_contato: c.proximo_contato, status: c.situacao,

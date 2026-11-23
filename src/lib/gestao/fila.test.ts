@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { comContatos, feitasHoje, fraseDaFila, linkTelefone, montarFila, totalDaFila, type ClienteFila, type LeadFila } from './fila'
+import { comContatos, comPerdidos, feitasHoje, fraseDaFila, linkTelefone, montarFila, totalDaFila, type ClienteFila, type LeadFila } from './fila'
 
 const HOJE = '2026-11-10'
 const lead = (p: Partial<LeadFila> & { id: string }): LeadFila => ({
@@ -76,6 +76,41 @@ describe('montarFila', () => {
     expect(secao(artur, 'risco').itens.map(i => i.id)).toEqual(['c2'])
     expect(totalDaFila(artur)).toBe(1)
   })
+
+  it('cliente marcado como Perdido na Ativação não vira tarefa em nenhum grupo, nem com retorno vencido', () => {
+    const clientes = [
+      cliente({ cliente_id: 'retorno', nome: 'Cliente A', proximo_contato: '2026-11-09', ativador: 'Milena' }),
+      cliente({ cliente_id: 'camp', nome: 'Cliente B', ativador: 'Milena', contatos: 0 }),
+      cliente({ cliente_id: 'parou', nome: 'Cliente C', risco: 'parou', dias_sem_giro: 15, rendia: 40 }),
+    ]
+    // sem a marca, os três são tarefa: um em cada grupo
+    const antes = montarFila([], clientes, { hoje: HOJE, diasAlerta: 7 })
+    expect(secao(antes, 'agendados').itens.map(i => i.id)).toEqual(['retorno'])
+    expect(secao(antes, 'campanha').itens.map(i => i.id)).toEqual(['camp'])
+    expect(secao(antes, 'risco').itens.map(i => i.id)).toEqual(['parou'])
+    // com a marca, nenhum; os grupos continuam lá, na mesma ordem, vazios
+    const depois = montarFila([], clientes.map(c => ({ ...c, perdido: true })), { hoje: HOJE, diasAlerta: 7 })
+    expect(totalDaFila(depois)).toBe(0)
+    expect(depois.map(x => x.chave)).toEqual(['agendados', 'novos', 'risco', 'parados', 'campanha'])
+    // e não aparece nem para o dono da tarefa
+    expect(totalDaFila(montarFila([], clientes.map(c => ({ ...c, perdido: true })), { hoje: HOJE, diasAlerta: 7, quem: 'Milena' }))).toBe(0)
+  })
+
+  it('a marca de Perdido é de cada cliente em cada corretora: os outros clientes e os leads seguem na fila', () => {
+    const s = montarFila(
+      [lead({ id: 'l1', proximo_contato: '2026-11-10' })],
+      [
+        cliente({ cliente_id: 'x', corretora: 'BTG', ativador: 'Milena', contatos: 0, perdido: true }),
+        cliente({ cliente_id: 'x', corretora: 'GENIAL', ativador: 'Milena', contatos: 0 }),          // o mesmo cliente na outra corretora
+        cliente({ cliente_id: 'y', corretora: 'BTG', ativador: 'Milena', contatos: 0, perdido: false }),   // marca que deixou de valer
+        cliente({ cliente_id: 'z', corretora: 'BTG', risco: 'parou', dias_sem_giro: 12 }),
+      ],
+      { hoje: HOJE, diasAlerta: 7 },
+    )
+    expect(secao(s, 'agendados').itens.map(i => i.chave)).toEqual(['lead:l1'])
+    expect(secao(s, 'campanha').itens.map(i => i.chave).sort()).toEqual(['cliente:BTG:y', 'cliente:GENIAL:x'])
+    expect(secao(s, 'risco').itens.map(i => i.chave)).toEqual(['cliente:BTG:z'])
+  })
 })
 
 describe('feitasHoje e fraseDaFila', () => {
@@ -106,6 +141,44 @@ describe('comContatos', () => {
     // conta já chamada sai da campanha "ainda não chamadas"; a outra fica
     const s = montarFila([], com, { hoje: HOJE, diasAlerta: 7 })
     expect(secao(s, 'campanha').itens.map(i => i.id)).toEqual(['b'])
+  })
+})
+
+describe('comPerdidos', () => {
+  // O que a lista do banco traz de cada cliente e a regra lê: situação, risco, média de 3 meses e último giro
+  type DoBanco = ClienteFila & { ultimo_giro: string | null }
+  const nunca = (id: string): DoBanco => ({ ...cliente({ cliente_id: id, situacao: 'Nunca girou', ativador: 'Milena' }), ultimo_giro: null })
+  const parou = (id: string, giro: string): DoBanco => ({ ...cliente({ cliente_id: id, situacao: 'Ativo', risco: 'parou', dias_sem_giro: 12, lotes_media_3m: 30 }), ultimo_giro: giro })
+  const operando = (id: string, giro: string): DoBanco => ({ ...cliente({ cliente_id: id, situacao: 'Ativo', lotes_media_3m: 30, ativador: 'Milena' }), ultimo_giro: giro })
+  const naFila = (lista: DoBanco[], marcas: { cliente_id: string; giro_ref: string | null }[]) =>
+    montarFila([], comPerdidos(lista, marcas), { hoje: HOJE, diasAlerta: 7 }).flatMap(s => s.itens.map(i => i.id)).sort()
+
+  it('sem marca nenhuma (ou antes da S63) devolve a lista como veio', () => {
+    const lista = [nunca('a'), parou('b', '2026-10-28')]
+    expect(comPerdidos(lista, [])).toBe(lista)
+    expect(naFila(lista, [])).toEqual(['a', 'b'])
+  })
+
+  it('tira da fila só quem tem a marca valendo, pela regra da tela Ativação', () => {
+    const marcas = [{ cliente_id: 'a', giro_ref: null }, { cliente_id: 'b', giro_ref: '2026-10-28' }]
+    const lista = [nunca('a'), parou('b', '2026-10-28'), nunca('c')]
+    expect(comPerdidos(lista, marcas).map(c => [c.cliente_id, c.perdido ?? false])).toEqual([['a', true], ['b', true], ['c', false]])
+    expect(naFila(lista, marcas)).toEqual(['c'])
+  })
+
+  it('quem girou depois da marca volta a ser tarefa; desfeita a importação, a marca vale de novo', () => {
+    const marcas = [{ cliente_id: 'b', giro_ref: '2026-10-20' }]
+    // marcado com o último giro em 20/10; girou em 28/10 e parou de novo: rodada nova, volta para a fila
+    expect(naFila([parou('b', '2026-10-28')], marcas)).toEqual(['b'])
+    // a importação de 28/10 foi desfeita: o último giro volta a 20/10 e ele sai de novo
+    expect(naFila([parou('b', '2026-10-20')], marcas)).toEqual([])
+  })
+
+  it('marca de quem saiu da lista de quem chamar não esconde tarefa (retorno marcado de cliente que opera)', () => {
+    const lista = [{ ...operando('a', '2026-11-09'), proximo_contato: '2026-11-10' }]
+    expect(naFila(lista, [{ cliente_id: 'a', giro_ref: null }])).toEqual(['a'])
+    // marca de cliente que não está nesta corretora não muda nada
+    expect(naFila(lista, [{ cliente_id: 'z', giro_ref: null }])).toEqual(['a'])
   })
 })
 

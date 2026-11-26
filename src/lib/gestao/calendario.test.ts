@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  conhecidoAte, diasDoCalendario, diasEmDestaque, doMes, melhorEPiorDia, pregoesDepois, pregoesParado, primeiroDiaOperado, quemAtivou, quemParou, rankingDeGanhos, rotuloAtivado,
+  conhecidoAte, corretoraDoGanho, diasDoCalendario, diasEmDestaque, doMes, melhorEPiorDia, pregoesDepois, pregoesParado, primeiroDiaOperado, quemAtivou, quemParou, rankingDeGanhos, rotuloAtivado,
   semanasDoMes, tipoDeQuemOperou,
 } from './calendario'
 
@@ -159,5 +159,33 @@ describe('conhecidoAte', () => {
   it('sem pregões suficientes ainda não dá para saber', () => {
     expect(conhecidoAte(['2026-11-03'], 1)).toBeNull()
     expect(conhecidoAte([], 1)).toBeNull()
+  })
+})
+
+describe('para qual corretora foi o lead ganho', () => {
+  const f = (corretora: 'GENIAL' | 'XP' | 'BTG', data_entrada: string | null, data_migracao: string | null = null) => ({ corretora, data_entrada, data_migracao })
+  it('com uma ficha só, é a corretora dela; sem ficha, não dá para dizer', () => {
+    expect(corretoraDoGanho('2026-11-05', [f('GENIAL', '2026-11-05')])).toBe('GENIAL')
+    expect(corretoraDoGanho('2026-11-05', [f('BTG', null)])).toBe('BTG')
+    expect(corretoraDoGanho('2026-11-05', [])).toBeNull()
+  })
+  it('cliente antigo da Genial levado para o BTG: vale a ficha que entrou perto do ganho', () => {
+    // a ficha da Genial não tem data de entrada e migrou em 2019; a do BTG entrou no dia do ganho
+    expect(corretoraDoGanho('2026-10-15', [f('GENIAL', null, '2019-05-15'), f('BTG', '2026-10-15', '2026-10-19')])).toBe('BTG')
+  })
+  it('levado para as duas: vale a data de entrada mais perto do dia do ganho, mesmo depois dele', () => {
+    expect(corretoraDoGanho('2026-11-16', [f('BTG', '2026-11-17'), f('GENIAL', '2026-11-16')])).toBe('GENIAL')
+    // entrada marcada para depois: 12 dias contra 5
+    expect(corretoraDoGanho('2026-11-18', [f('BTG', '2026-11-30'), f('GENIAL', '2026-11-23', '2026-11-18')])).toBe('GENIAL')
+    expect(corretoraDoGanho('2026-10-16', [f('BTG', '2026-09-29'), f('GENIAL', '2026-09-14')])).toBe('BTG')
+  })
+  it('empate na distância: a data mais recente; sem data nenhuma, a ordem das corretoras', () => {
+    expect(corretoraDoGanho('2026-11-10', [f('GENIAL', '2026-11-09'), f('BTG', '2026-11-11')])).toBe('BTG')
+    expect(corretoraDoGanho('2026-11-10', [f('BTG', null), f('GENIAL', null)])).toBe('GENIAL')
+    // ficha sem data perde para a que tem
+    expect(corretoraDoGanho('2026-11-10', [f('GENIAL', null), f('BTG', null, '2024-01-02')])).toBe('BTG')
+  })
+  it('a hora no fechamento ou na data não muda a conta', () => {
+    expect(corretoraDoGanho('2026-11-16T22:30:00', [f('BTG', '2026-11-17T01:00:00'), f('GENIAL', '2026-11-16')])).toBe('GENIAL')
   })
 })

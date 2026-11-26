@@ -183,8 +183,8 @@ vale só no celular: o computador não muda. As regras de CSS ficam num bloco s�
 ### 8.1 A casca
 
 - **Barra de cima** (`TopBar`): a marca, o **nome da tela** (o mesmo do menu) e, nas telas que dependem da
-  corretora, a troca **Genial | BTG** a um toque. Em Comissões a troca é o filtro da tela (com "Todas"); na
-  aba Distribuir da Fila, a corretora da lista. Na ficha de um cliente e nas operações de um dia a corretora
+  corretora, a troca **Genial | BTG** a um toque. Em Comissões e na aba Calendário do Funil a troca é o filtro
+  da tela (com "Todas"); na aba Distribuir da Fila, a corretora da lista. Na ficha de um cliente e nas operações de um dia a corretora
   aparece só como texto (trocar tiraria a pessoa da tela). Tema e sair moram no Menu.
 - **Barra de baixo** (`BottomNav`): os mesmos seis atalhos. "Menu" fica aceso quando a tela aberta só existe
   no Menu (Giro diário, Receita, Funil, Comissões…). Atrás da barra há um degradê: o conteúdo some aos

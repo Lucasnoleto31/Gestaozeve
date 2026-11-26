@@ -11,6 +11,9 @@
 // No celular (DESIGN.md §8) o dia fica embaixo da grade: os quatro quadros do dia viram botões e mostram
 // uma lista por vez (abre em ganhos), cada lista começa pelos primeiros nomes, e tocar num dia que não está
 // à vista leva a tela até ele. O computador continua com tudo aberto ao lado.
+// Com uma corretora escolhida (seletor do topo) os perdidos saem da legenda, do dia e das listas (o lead
+// perdido não tem corretora; o lugar dele na grade fica vazio, para os outros números não mudarem de lugar)
+// e a etiqueta da corretora sai das listas (seria a mesma em todas as linhas).
 // A página manda tudo pronto; aqui não há leitura.
 import Link from 'next/link'
 import { useRef, useState } from 'react'
@@ -20,7 +23,7 @@ import { Dica } from '@/components/ui/Dica'
 import { rotuloDia } from '@/lib/gestao/contatos'
 import { linkTelefone } from '@/lib/gestao/fila'
 import { SEM_RESPONSAVEL, rankingDeGanhos, rotuloAtivado, semanasDoMes, type AtivadoDia, type DiaDoCalendario, type FechadoDia, type ParouDia } from '@/lib/gestao/calendario'
-import { CORRETORA_LABEL, CORRETORA_SLUG } from '@/lib/corretoras'
+import { CORRETORA_LABEL, CORRETORA_SLUG, type Corretora } from '@/lib/corretoras'
 import { fmtNum } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { buttonClasses } from '@/components/ui/buttonStyles'
@@ -109,7 +112,7 @@ function Bloco({ tipo, n, escondido, resto, aoVerTudo, children }: {
   )
 }
 
-export function CalendarioDoMes({ mes, hoje, dias, ganhos, perdidos, ativados, parados, melhor, pior, minimo, conhecidoAte }: {
+export function CalendarioDoMes({ mes, hoje, dias, ganhos, perdidos, ativados, parados, melhor, pior, minimo, conhecidoAte, corretora = null }: {
   mes: string
   hoje: string
   dias: DiaDoCalendario[]
@@ -121,7 +124,10 @@ export function CalendarioDoMes({ mes, hoje, dias, ganhos, perdidos, ativados, p
   pior: string | null           // o dia em que os perdidos mais passaram dos ganhos
   minimo: number                // pregões sem operar para contar como parado
   conhecidoAte: string | null   // quem girou pela última vez depois deste dia ainda não completou o tempo parado
+  corretora?: Corretora | null  // a corretora escolhida no topo (null = todas): sem perdidos
 }) {
+  // os tipos que esta tela mostra, na ordem da grade
+  const ordem: Tipo[] = corretora ? ORDEM.filter(t => t !== 'perdidos') : ORDEM
   const porDia = new Map(dias.map(d => [d.dia, d]))
   const total = (d: DiaDoCalendario | undefined) => (d ? d.ganhos + d.perdidos + d.ativados + d.pararam : 0)
   // dias que dá para abrir: os que têm alguma coisa (em ordem)
@@ -129,7 +135,10 @@ export function CalendarioDoMes({ mes, hoje, dias, ganhos, perdidos, ativados, p
   // abre em hoje; se hoje não é deste mês ou ainda está vazio, no último dia com alguma coisa
   const inicial = total(porDia.get(hoje)) > 0 ? hoje : comAlgo.filter(d => d <= hoje).at(-1) ?? comAlgo.at(-1) ?? null
   const [aberto, setAberto] = useState<string | null>(inicial)
-  const dia = aberto && porDia.has(aberto) ? aberto : inicial
+  // O dia escolhido sobrevive à troca de corretora no topo, do "parado" e do mês (o Next não remonta a página
+  // quando só o endereço muda). Só continua aberto se ainda tiver alguma coisa nesta visão; senão volta ao
+  // dia inicial (um dia vazio ficaria zerado e com as duas setas travadas)
+  const dia = aberto && total(porDia.get(aberto)) > 0 ? aberto : inicial
   const d = dia ? porDia.get(dia) : undefined
   const doDia = <T extends { dia: string }>(itens: T[]) => itens.filter(i => i.dia === dia)
   const g = doDia(ganhos), p = doDia(perdidos), a = doDia(ativados)
@@ -149,7 +158,7 @@ export function CalendarioDoMes({ mes, hoje, dias, ganhos, perdidos, ativados, p
   // Celular: uma lista do dia por vez (a do quadro tocado; abre no primeiro tipo que tem alguém) e, em cada
   // lista, os primeiros nomes até pedirem os outros. No computador as quatro listas ficam abertas, como antes.
   const [tipoEscolhido, setTipoEscolhido] = useState<Tipo>('ganhos')
-  const tipoVisivel = d && !d[tipoEscolhido] ? ORDEM.find(t => d[t] > 0) ?? tipoEscolhido : tipoEscolhido
+  const tipoVisivel = d && !d[tipoEscolhido] ? ordem.find(t => d[t] > 0) ?? tipoEscolhido : tipoEscolhido
   const [inteira, setInteira] = useState<string | null>(null)   // o dia e o tipo da lista aberta por inteiro
   const chave = (tipo: Tipo) => `${dia}:${tipo}`
   const resto = (tipo: Tipo, n: number) => (inteira === chave(tipo) ? 0 : Math.max(0, n - LIMITE_DO_DIA))
@@ -173,7 +182,7 @@ export function CalendarioDoMes({ mes, hoje, dias, ganhos, perdidos, ativados, p
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
       <div className="min-w-0">
         <ul className="mb-3 flex flex-wrap gap-x-4 gap-y-1.5 text-label text-fg-muted max-md:gap-x-2">
-          {ORDEM.map(tipo => {
+          {ordem.map(tipo => {
             const t = TIPOS[tipo]
             return (
               <li key={tipo} className="inline-flex items-center gap-1.5 max-md:gap-1">
@@ -230,7 +239,7 @@ export function CalendarioDoMes({ mes, hoje, dias, ganhos, perdidos, ativados, p
               ? (
                 <button key={iso} type="button" role="gridcell" aria-selected={iso === dia} onClick={() => escolher(iso)}
                   className={cn(base, 'cursor-pointer transition-colors hover:border-line-strong hover:bg-surface-2')}
-                  aria-label={`${tituloDoDia(iso, hoje)}: ${ORDEM.map(tipo => plural(x[tipo], TIPOS[tipo].um, TIPOS[tipo].varios)).join(', ')}${marca && marca.texto !== 'hoje' ? `. ${marca.texto} do mês` : ''}. Ver a lista`}>
+                  aria-label={`${tituloDoDia(iso, hoje)}: ${ordem.map(tipo => plural(x[tipo], TIPOS[tipo].um, TIPOS[tipo].varios)).join(', ')}${marca && marca.texto !== 'hoje' ? `. ${marca.texto} do mês` : ''}. Ver a lista`}>
                   {conteudo}
                 </button>
               )
@@ -244,7 +253,7 @@ export function CalendarioDoMes({ mes, hoje, dias, ganhos, perdidos, ativados, p
       <div className="relative min-w-0 xl:min-h-[520px]">
       <section className="panel flex min-w-0 flex-col p-4 sm:p-5 xl:absolute xl:inset-0" aria-live="polite" aria-label="O dia escolhido">
         {!dia || !d ? (
-          <p className="text-dense text-fg-muted">Nenhum dia deste mês tem lead fechado, cliente ativado ou cliente parado.</p>
+          <p className="text-dense text-fg-muted">{corretora ? 'Nenhum dia deste mês tem lead ganho, cliente ativado ou cliente parado.' : 'Nenhum dia deste mês tem lead fechado, cliente ativado ou cliente parado.'}</p>
         ) : (
           <>
             <div ref={topoDoDia} className="shrink-0 scroll-mb-28 scroll-mt-16">
@@ -252,9 +261,12 @@ export function CalendarioDoMes({ mes, hoje, dias, ganhos, perdidos, ativados, p
               <div className="min-w-0">
                 <h3 className="text-section font-semibold text-fg">{tituloDoDia(dia, hoje)}</h3>
                 <p className="mt-0.5 text-dense text-fg-muted">
-                  {d.ganhos + d.perdidos === 0
-                    ? 'Nenhum lead fechado neste dia.'
-                    : `Saldo de leads: ${saldo > 0 ? '+' : saldo < 0 ? '−' : ''}${fmtNum(Math.abs(saldo))}.`}
+                  {/* sem perdidos (uma corretora) não há saldo: diz só se houve lead ganho */}
+                  {corretora
+                    ? (d.ganhos === 0 ? 'Nenhum lead ganho neste dia.' : plural(d.ganhos, 'lead ganho neste dia.', 'leads ganhos neste dia.'))
+                    : d.ganhos + d.perdidos === 0
+                      ? 'Nenhum lead fechado neste dia.'
+                      : `Saldo de leads: ${saldo > 0 ? '+' : saldo < 0 ? '−' : ''}${fmtNum(Math.abs(saldo))}.`}
                   {dia === melhor ? ' Melhor dia do mês em ganhos.' : dia === pior ? ' O dia mais difícil do mês.' : ''}
                 </p>
               </div>
@@ -270,8 +282,8 @@ export function CalendarioDoMes({ mes, hoje, dias, ganhos, perdidos, ativados, p
               </div>
             </header>
 
-            <dl className="mt-4 grid shrink-0 grid-cols-4 gap-2 max-md:hidden">
-              {ORDEM.map(tipo => (
+            <dl className={cn('mt-4 grid shrink-0 gap-2 max-md:hidden', corretora ? 'grid-cols-3' : 'grid-cols-4')}>
+              {ordem.map(tipo => (
                 <div key={tipo} className={cn('min-w-0 rounded-lg px-2.5 py-2', d[tipo] ? TIPOS[tipo].chip : 'bg-surface-2 text-fg-subtle')}>
                   <dd className="text-title font-semibold tabular-nums leading-none">{fmtNum(d[tipo])}</dd>
                   <dt className="mt-1 truncate text-micro">{TIPOS[tipo].curto}</dt>
@@ -279,8 +291,8 @@ export function CalendarioDoMes({ mes, hoje, dias, ganhos, perdidos, ativados, p
               ))}
             </dl>
             {/* celular: os mesmos quatro números como botões; o que está marcado mostra a lista dele logo abaixo */}
-            <div className="mt-4 grid grid-cols-4 gap-2 md:hidden" role="group" aria-label="Qual lista do dia mostrar">
-              {ORDEM.map(tipo => {
+            <div className={cn('mt-4 grid gap-2 md:hidden', corretora ? 'grid-cols-3' : 'grid-cols-4')} role="group" aria-label="Qual lista do dia mostrar">
+              {ordem.map(tipo => {
                 const marcado = tipo === tipoVisivel && d[tipo] > 0
                 return (
                   <button key={tipo} type="button" disabled={!d[tipo]} aria-pressed={marcado} onClick={() => setTipoEscolhido(tipo)}
@@ -328,7 +340,7 @@ export function CalendarioDoMes({ mes, hoje, dias, ganhos, perdidos, ativados, p
                       return (
                         <Linha key={`${x.corretora}:${x.cliente_id}`} className={alem('ativados', k)} nome={x.nome} href={`/${CORRETORA_SLUG[x.corretora]}/clientes/${x.cliente_id}`}
                           apoio={[`${r.titulo}: ${r.detalhe}`, x.responsavel].filter(Boolean).join(' · ')}>
-                          <CorretoraBadge corretora={x.corretora} />
+                          {!corretora && <CorretoraBadge corretora={x.corretora} />}
                         </Linha>
                       )
                     })}
@@ -342,10 +354,10 @@ export function CalendarioDoMes({ mes, hoje, dias, ganhos, perdidos, ativados, p
                     {s.map((x, k) => (
                       // celular: os dois botões de contato ocupam a direita; a corretora vai para a linha de apoio
                       <Linha key={`${x.corretora}:${x.cliente_id}`} className={alem('pararam', k)} nome={x.nome} href={`/${CORRETORA_SLUG[x.corretora]}/clientes/${x.cliente_id}`}
-                        apoio={<>{[`há ${plural(x.pregoes, 'pregão', 'pregões')}`, `${fmtNum(x.lotes_12m)} lotes em 12 meses`, x.responsavel].filter(Boolean).join(' · ')}<span className="md:hidden"> · {CORRETORA_LABEL[x.corretora]}</span></>}>
+                        apoio={<>{[`há ${plural(x.pregoes, 'pregão', 'pregões')}`, `${fmtNum(x.lotes_12m)} lotes em 12 meses`, x.responsavel].filter(Boolean).join(' · ')}{!corretora && <span className="md:hidden"> · {CORRETORA_LABEL[x.corretora]}</span>}</>}>
                         <Contato href={linkTelefone(x.telefone)} rotulo={`WhatsApp de ${x.nome}`} icone={MessageCircle} />
                         <Contato href={linkLigar(x.telefone)} rotulo={`Ligar para ${x.nome}`} icone={Phone} />
-                        <CorretoraBadge corretora={x.corretora} className="max-md:hidden" />
+                        {!corretora && <CorretoraBadge corretora={x.corretora} className="max-md:hidden" />}
                       </Linha>
                     ))}
                   </ul>

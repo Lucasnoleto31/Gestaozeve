@@ -49,7 +49,8 @@ export function Header({ role, nome, corretoraPadrao, corretoras, dataHoje }: {
   const setMaisAberto = (v: boolean) => setAbertoEm(v ? pathname : null)
   const [saindo, iniciarSaida] = useTransition()
 
-  // Seletor de corretora: numa página de corretora troca a corretora; em Comissões é o filtro da tela
+  // Seletor de corretora: numa página de corretora troca a corretora; em Comissões e no Calendário do Funil é
+  // o filtro da tela
   const sel = seletorCorretora(pathname, busca, corretoraPadrao, id => PAGINAS.some(p => p.id === id))
   const corretora = sel.atual
   const slug = CORRETORA_SLUG[corretora]

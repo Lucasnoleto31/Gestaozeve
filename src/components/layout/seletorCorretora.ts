@@ -6,6 +6,9 @@
 //    do endereço (parceiro, mês, aba). Antes ele marcava a última corretora aberta, sem relação com a tela,
 //    e clicar em BTG tirava a pessoa de Comissões e levava ao Painel do BTG (Lucas, 16/11/2026: "seleciono
 //    Atual Capital, ele vai para a Genial e eu troco para BTG ele vai para a tela início").
+//  - Aba Calendário do Funil: o seletor é o filtro de corretora do calendário (?corretora=), com "Todas", do
+//    mesmo jeito de Comissões (Lucas, 26/11/2026: "coloque a opção de ver dados por corretora"). As outras
+//    abas do Funil mostram o escritório todo e seguem a regra das telas gerais.
 //  - Outras telas gerais (Início, Leads, Funil…): marca a última corretora aberta e leva ao Painel dela.
 import { CORRETORA_SLUG, corretoraDoSlug, isCorretora, type Corretora } from '@/lib/corretoras'
 
@@ -27,9 +30,11 @@ export function seletorCorretora(pathname: string, busca: string, padrao: Corret
     const pagina = seg[1] && ehPaginaDaCorretora(seg[1]) ? seg[1] : 'painel'
     return { filtro: false, marcada: naRota, atual: naRota, href: c => `/${CORRETORA_SLUG[c ?? naRota]}/${pagina}` }
   }
-  if (ROTAS_COM_FILTRO_DE_CORRETORA.some(r => pathname === r || pathname.startsWith(`${r}/`))) {
+  const calendario = pathname === '/funil' && new URLSearchParams(busca).get('aba') === 'calendario'
+  if (calendario || ROTAS_COM_FILTRO_DE_CORRETORA.some(r => pathname === r || pathname.startsWith(`${r}/`))) {
     const params = new URLSearchParams(busca)
-    const pedida = params.get('corretora')
+    // o Calendário aceita a corretora em qualquer caixa (a página também lê assim)
+    const pedida = calendario ? (params.get('corretora') ?? '').toUpperCase() : params.get('corretora')
     const marcada = isCorretora(pedida) ? pedida : null
     return {
       filtro: true, marcada, atual: marcada ?? padrao,

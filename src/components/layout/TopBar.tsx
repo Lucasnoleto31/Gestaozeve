@@ -35,8 +35,8 @@ export function TopBar({ corretoraPadrao, corretoras }: { corretoraPadrao: Corre
   const pathname = usePathname()
   const busca = useSearchParams().toString()
   const sel = seletorCorretora(pathname, busca, corretoraPadrao, id => PAGINAS.some(p => p.id === id))
-  // a troca aparece onde a corretora muda o que a tela mostra: páginas da corretora, Comissões (filtro) e
-  // a aba Distribuir da Fila
+  // a troca aparece onde a corretora muda o que a tela mostra: páginas da corretora, Comissões e o
+  // Calendário do Funil (filtro) e a aba Distribuir da Fila
   const seg = pathname.split('/').filter(Boolean)
   const naCorretora = corretoraDoSlug(seg[0])
   const distribuir = pathname === '/fila' && new URLSearchParams(busca).get('aba') === 'distribuir'

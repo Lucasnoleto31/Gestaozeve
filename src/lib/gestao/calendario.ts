@@ -7,11 +7,12 @@
 //    quem já está há pelo menos N pregões sem operar (N = 1, 3 ou 5; pregão = dia com lote lançado na
 //    corretora), para não chamar de parado quem só pulou o dia de hoje.
 // Aqui ficam as contas, sem banco. As leituras estão em consultasCalendario.ts.
-import type { Corretora } from '@/lib/corretoras'
+import { CORRETORAS, type Corretora } from '@/lib/corretoras'
 import { somarDias, somarMeses, type MesRef } from './meses'
 
-// Um lead fechado num dia (Ganho ou Perdido): o que a lista do dia mostra
-export type FechadoDia = { id: string; dia: string; nome: string; whatsapp: string | null; responsavel: string | null; motivo: string | null }
+// Um lead fechado num dia (Ganho ou Perdido): o que a lista do dia mostra. `corretora` só vem preenchida
+// quando a tela pede uma corretora (lead ganho: para qual corretora foi; null = não dá para dizer)
+export type FechadoDia = { id: string; dia: string; nome: string; whatsapp: string | null; responsavel: string | null; motivo: string | null; corretora?: Corretora | null }
 // Um cliente que parou de girar: o dia é o último em que ele operou
 export type ParouDia = { cliente_id: string; corretora: Corretora; dia: string; nome: string; responsavel: string | null; telefone: string | null; pregoes: number; lotes_12m: number }
 export type DiaDoCalendario = { dia: string; ganhos: number; perdidos: number; ativados: number; pararam: number }
@@ -163,4 +164,24 @@ export function melhorEPiorDia(dias: DiaDoCalendario[], hoje: string): { melhor:
 export function conhecidoAte(pregoes: string[], minimo: number): string | null {
   const p = [...pregoes].sort()
   return p.length > minimo ? p[p.length - 1 - minimo] : null
+}
+
+// ── O calendário de uma corretora ──────────────────────────────────────────────
+// Lucas, 26/11/2026: "Em funil Calendário coloque a opção de ver dados por corretora. Exemplo quantos trouxemos
+// no mês btg, ativados btg, perdidos, pararam de operar". Ativados e quem parou já são clientes de uma
+// corretora. O lead não guarda corretora: a ficha de ganho cadastra o cliente na corretora escolhida e liga o
+// lead a ele (leads.cliente_id). Então o lead ganho é da corretora em que o cliente tem ficha; com ficha em mais
+// de uma, da ficha com a data de entrada (quando foi levado para a corretora; sem ela, a de migração) mais perto
+// do dia do ganho, e no empate a data mais recente. Sem cliente ligado ou sem ficha: null (o lead fica só em
+// "Todas"). O lead perdido não tem corretora (não chegou a ser levado; o "Opera em" do lead diz onde ele opera
+// hoje, não para onde iria): com uma corretora escolhida os perdidos ficam de fora (decisão dele: "Só em todas").
+export type FichaDoGanho = { corretora: Corretora; data_entrada: string | null; data_migracao: string | null }
+
+export function corretoraDoGanho(fechamento: string, fichas: readonly FichaDoGanho[]): Corretora | null {
+  if (fichas.length === 0) return null
+  const dia = Date.parse(`${fechamento.slice(0, 10)}T12:00:00Z`)
+  const data = (f: FichaDoGanho) => (f.data_entrada ?? f.data_migracao)?.slice(0, 10) ?? null
+  const distancia = (f: FichaDoGanho) => { const d = data(f); return d ? Math.abs(Date.parse(`${d}T12:00:00Z`) - dia) : Number.MAX_VALUE }
+  return [...fichas].sort((a, b) =>
+    distancia(a) - distancia(b) || (data(b) ?? '').localeCompare(data(a) ?? '') || CORRETORAS.indexOf(a.corretora) - CORRETORAS.indexOf(b.corretora))[0].corretora
 }

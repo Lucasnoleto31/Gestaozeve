@@ -50,4 +50,21 @@ describe('seletorCorretora', () => {
   it('uma rota que só começa com o mesmo texto não vira filtro', () => {
     expect(seletorCorretora('/comissoes-antigas', '', 'GENIAL', ehPagina).filtro).toBe(false)
   })
+  it('na aba Calendário do Funil, é o filtro do calendário: com "Todas", sem sair da aba, mantendo mês e parado', () => {
+    const todas = seletorCorretora('/funil', 'aba=calendario&mes=2026-10&parado=3', 'GENIAL', ehPagina)
+    expect(todas).toMatchObject({ filtro: true, marcada: null, atual: 'GENIAL' })
+    expect(todas.href('BTG')).toBe('/funil?aba=calendario&mes=2026-10&parado=3&corretora=BTG')
+    const btg = seletorCorretora('/funil', 'aba=calendario&corretora=BTG&mes=2026-10', 'GENIAL', ehPagina)
+    expect(btg).toMatchObject({ filtro: true, marcada: 'BTG', atual: 'BTG' })
+    expect(btg.href('GENIAL')).toBe('/funil?aba=calendario&corretora=GENIAL&mes=2026-10')
+    expect(btg.href(null)).toBe('/funil?aba=calendario&mes=2026-10')
+    // minúsculas também servem (a página lê do mesmo jeito); valor que não é corretora vale "Todas"
+    expect(seletorCorretora('/funil', 'aba=calendario&corretora=btg', 'GENIAL', ehPagina)).toMatchObject({ marcada: 'BTG' })
+    expect(seletorCorretora('/funil', 'aba=calendario&corretora=NUBANK', 'BTG', ehPagina)).toMatchObject({ filtro: true, marcada: null, atual: 'BTG' })
+  })
+  it('nas outras abas do Funil o seletor continua como nas telas gerais, mesmo com corretora no endereço', () => {
+    for (const busca of ['aba=mes&corretora=BTG', 'aba=equipe', 'aba=origens&corretora=BTG', '']) {
+      expect(seletorCorretora('/funil', busca, 'GENIAL', ehPagina)).toMatchObject({ filtro: false, marcada: 'GENIAL' })
+    }
+  })
 })

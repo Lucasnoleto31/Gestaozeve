@@ -19,8 +19,9 @@ const posicao = (v: number, de: string) =>
 
 // A frase do topo: quanto entrou, contra o mês anterior no mesmo ponto, e em quanto deve fechar.
 // `receita` é a receita do mês que a tela sempre mostrou (soma dos clientes); a comparação e a previsão
-// vêm da projeção (o mesmo perfil do Painel e do Início).
-export function fraseDaReceita(p: ProjecaoMes, receita: number): string {
+// vêm da projeção (o mesmo perfil do Painel e do Início). `bovespaAte` (Genial, S67) = até que dia o Bovespa
+// foi lançado: quando não é o dia dos lotes, a frase diz os dois.
+export function fraseDaReceita(p: ProjecaoMes, receita: number, bovespaAte?: string | null): string {
   const atual = nomeDoMes(p.mesRef), anterior = nomeDoMes(p.mesAnterior)
   if (receita <= 0) return `Ainda não há receita lançada em ${atual}.`
   const r = p.receita
@@ -29,18 +30,25 @@ export function fraseDaReceita(p: ProjecaoMes, receita: number): string {
     return `${maiuscula(atual)} fechou com ${reais(receita)} de receita${v == null ? '' : `, ${posicao(v, anterior)}`}.`
   }
   const v = variacaoPct(r.realizado, r.anteriorMesmoPonto)
-  const ate = p.ultimaData ? ` até ${ddmm(p.ultimaData)}` : ''
+  const ate = p.ultimaData ? ` até ${ddmm(p.ultimaData)}${bovespaAte && bovespaAte !== p.ultimaData ? ` (Bovespa até ${ddmm(bovespaAte)})` : ''}` : ''
   const compara = v == null ? '' : `, ${posicao(v, anterior)} no mesmo ponto do mês`
   const fecha = `No ritmo atual fecha perto de ${reais(r.projetado)}${r.anteriorTotal ? `, contra ${reais(r.anteriorTotal)} em ${anterior}` : ''}.`
   return `${maiuscula(atual)} tem ${reais(receita)} de receita${ate}${compara}. ${fecha}`
 }
 
-// A segunda linha: de que tipo veio a receita do mês (o incentivo da corretora vem à parte, não entra na soma)
-export function apoioDaReceita(d: { corretagem: number; zeragem: number; outras?: number; incentivo?: number }): string | null {
+// Mês que só tem Bovespa (o arquivo BOVESPA entrou antes dos lotes do mês): sem "fechou" nem comparação
+export function fraseSoBovespa(mesRef: string, receita: number): string {
+  return `${maiuscula(nomeDoMes(mesRef))} tem ${reais(receita)} de receita, só de Bovespa: não há lotes lançados no mês.`
+}
+
+// A segunda linha: de que tipo veio a receita do mês (o incentivo da corretora vem à parte, não entra na soma).
+// bovespa = a receita de Bovespa (S67): na Genial pela regra sobre o volume; no BTG a parte de bolsa da receita fixa.
+export function apoioDaReceita(d: { corretagem: number; zeragem: number; outras?: number; bovespa?: number; incentivo?: number }): string | null {
   const partes = [
     d.corretagem > 0 ? `corretagem (${inteiro(d.corretagem)})` : null,
     d.zeragem > 0 ? `zeragem (${inteiro(d.zeragem)})` : null,
     (d.outras ?? 0) > 0 ? `receita fixa (${inteiro(d.outras ?? 0)})` : null,
+    (d.bovespa ?? 0) > 0 ? `Bovespa (${inteiro(d.bovespa ?? 0)})` : null,
   ].filter((x): x is string => x != null)
   const veio = partes.length === 0 ? '' : `Veio de ${partes.length === 1 ? partes[0] : `${partes.slice(0, -1).join(', ')} e ${partes[partes.length - 1]}`}.`
   const incentivo = (d.incentivo ?? 0) > 0 ? `O incentivo da corretora soma mais ${inteiro(d.incentivo ?? 0)}.` : ''

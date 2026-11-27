@@ -53,9 +53,13 @@ export type GrupoClientes = {
   lotes12m: number
   receita12m: number
   comReceita: number
+  bovespaMes?: number       // só quando as linhas trazem o Bovespa (tela Receita, S67)
 }
 
-function agrupar(rows: ClienteRow[], chave: (r: ClienteRow) => string): GrupoClientes[] {
+// Linhas com o Bovespa (comBovespa) somam também o Bovespa do mês de cada grupo
+type LinhaDoGrupo = ClienteRow & { bovespa_mes?: number }
+
+function agrupar(rows: LinhaDoGrupo[], chave: (r: ClienteRow) => string): GrupoClientes[] {
   const m = new Map<string, GrupoClientes>()
   for (const r of rows) {
     const k = chave(r)
@@ -68,12 +72,13 @@ function agrupar(rows: ClienteRow[], chave: (r: ClienteRow) => string): GrupoCli
     if (ativoNoMes(r)) g.ativos++
     if (r.receita_mes > 0) g.comReceita++
     g.lotesMes += r.lotes_mes; g.receitaMes += r.receita_mes; g.lotes12m += r.lotes_12m; g.receita12m += r.receita_12m
+    if (r.bovespa_mes != null) g.bovespaMes = (g.bovespaMes ?? 0) + r.bovespa_mes
   }
   return [...m.values()].sort((a, b) => b.lotesMes - a.lotesMes || b.levados - a.levados)
 }
 
-export const porAssessor = (rows: ClienteRow[]) => agrupar(rows, r => r.assessor_nome ?? SEM_ASSESSOR)
-export const porResponsavel = (rows: ClienteRow[]) => agrupar(rows, r => r.responsavel ?? SEM_RESP)
+export const porAssessor = (rows: LinhaDoGrupo[]) => agrupar(rows, r => r.assessor_nome ?? SEM_ASSESSOR)
+export const porResponsavel = (rows: LinhaDoGrupo[]) => agrupar(rows, r => r.responsavel ?? SEM_RESP)
 
 export const STATUS_ORDEM: StatusConta[] = ['Migrado', 'Em processamento', 'Recusou']
 export const SITUACOES_MIGRADO: Situacao[] = ['Ativo', 'Inativo', 'Nunca girou']

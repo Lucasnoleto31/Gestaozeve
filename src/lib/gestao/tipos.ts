@@ -82,13 +82,18 @@ export const CAMPOS_CLIENTE_LINHA = [
   'receita_total', 'lotes_mes_anterior', 'lotes_media_3m', 'dias_sem_giro', 'risco', 'nivel', 'ativador', 'contatos', 'ultimo_contato',
 ] as const satisfies readonly (keyof ClienteRow)[]
 export type ClienteLinha = Pick<ClienteRow, (typeof CAMPOS_CLIENTE_LINHA)[number]>
+// Bovespa de cada cliente (S67; receitaBovespa.ts › comBovespa): na Genial a receita do mês, de 12 meses e do
+// histórico já trazem o Bovespa; no BTG ele está dentro da receita dos lotes e aparece só à parte.
+// receita_lotes_mes = a receita dos lotes do mês, sem o Bovespa da Genial (a do R$ por lote).
+export type CamposBovespa = { bovespa_mes: number; bovespa_12m: number; bovespa_total: number; volume_bovespa_mes: number; receita_lotes_mes: number }
+export type ClienteComBovespa = ClienteRow & CamposBovespa
 // Idem para a tabela da tela Receita
 export const CAMPOS_RECEITA_LINHA = [
   'cliente_id', 'nome', 'situacao', 'responsavel', 'tarifa', 'data_migracao', 'lotes_mes', 'zerados_mes', 'receita_mes',
   'receita_corretagem_mes', 'receita_zeragem_mes', 'lotes_12m', 'receita_12m', 'ultimo_mes_giro', 'meses_sem_giro',
-  'receita_total', 'meses_ativos', 'risco', 'dias_sem_giro', 'nivel', 'lotes_media_3m',
-] as const satisfies readonly (keyof ClienteRow)[]
-export type ReceitaLinha = Pick<ClienteRow, (typeof CAMPOS_RECEITA_LINHA)[number]>
+  'receita_total', 'meses_ativos', 'risco', 'dias_sem_giro', 'nivel', 'lotes_media_3m', 'bovespa_mes', 'volume_bovespa_mes',
+] as const satisfies readonly (keyof ClienteComBovespa)[]
+export type ReceitaLinha = Pick<ClienteComBovespa, (typeof CAMPOS_RECEITA_LINHA)[number]>
 
 export type ContaRow = {
   conta_id: string

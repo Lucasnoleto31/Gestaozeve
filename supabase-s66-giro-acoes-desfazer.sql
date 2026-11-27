@@ -13,7 +13,17 @@
 -- Depois dele, status, Ativação, comissão de ativação, Funil e clientes ativos do Painel e do Início voltam a olhar só os
 -- lotes de futuro. Nenhum dado se perde: a S66 não grava nada, só muda contas. Os negócios em ações e o resto
 -- da S65 continuam (para desfazer a S65 também, rode depois o supabase-s65-bovespa-consorcio-seguro-desfazer.sql).
+-- ORDEM: se a S67 (supabase-s67-bovespa-receita.sql) estiver aplicada, rode antes o desfazer dela. Sem isso este
+-- script para logo no começo, com um aviso, e não mexe em nada (a S67 usa eh_bolsa, que este script apaga).
 -- ============================================================================
+
+-- 0. Trava: a S67 usa eh_bolsa; apagar eh_bolsa com a S67 aplicada derrubaria a receita de Bovespa das telas
+DO $$
+BEGIN
+  IF to_regprocedure('public.bovespa_mensal(text, date, date, uuid)') IS NOT NULL THEN
+    RAISE EXCEPTION 'A S67 está aplicada: rode antes o supabase-s67-bovespa-receita-desfazer.sql e depois este script';
+  END IF;
+END $$;
 
 -- 1. clientes_lista: o texto da S52 ------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.clientes_lista(p_corretora text, p_mes_ref date DEFAULT NULL, p_cliente_id uuid DEFAULT NULL)

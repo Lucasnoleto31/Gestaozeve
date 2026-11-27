@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { apoioDaReceita, doPrimeiroComDado, fraseDaReceita, maiores } from './receitaTela'
+import { apoioDaReceita, doPrimeiroComDado, fraseDaReceita, fraseSoBovespa, maiores } from './receitaTela'
 import type { ProjecaoMes } from './projecao'
 
 const medida = (realizado: number, x: Partial<ProjecaoMes['receita']> = {}): ProjecaoMes['receita'] =>
@@ -24,6 +24,13 @@ describe('fraseDaReceita', () => {
   it('mês sem receita', () => {
     expect(fraseDaReceita(proj({ parcial: false, metodo: 'sem-lotes', receita: medida(0) }), 0)).toBe('Ainda não há receita lançada em novembro.')
   })
+  it('Bovespa lançado até outro dia: a frase diz os dois dias; no mesmo dia, nada muda', () => {
+    expect(fraseDaReceita(proj(), 47190, '2026-11-10')).toBe('Novembro tem R$ 47 mil de receita até 13/11 (Bovespa até 10/11), 45 % abaixo de outubro no mesmo ponto do mês. No ritmo atual fecha perto de R$ 107 mil, contra R$ 157 mil em outubro.')
+    expect(fraseDaReceita(proj(), 47190, '2026-11-13')).toBe(fraseDaReceita(proj(), 47190))
+  })
+  it('mês só com Bovespa: sem "fechou" e sem comparação', () => {
+    expect(fraseSoBovespa('2026-12-01', 50)).toBe('Dezembro tem R$ 50 de receita, só de Bovespa: não há lotes lançados no mês.')
+  })
 })
 
 describe('apoioDaReceita', () => {
@@ -32,6 +39,10 @@ describe('apoioDaReceita', () => {
     expect(apoioDaReceita({ corretagem: 9597.12, zeragem: 8640, outras: 18 })).toBe('Veio de corretagem (R$ 9.597), zeragem (R$ 8.640) e receita fixa (R$ 18).')
     expect(apoioDaReceita({ corretagem: 884, zeragem: 0 })).toBe('Veio de corretagem (R$ 884).')
     expect(apoioDaReceita({ corretagem: 0, zeragem: 0 })).toBeNull()
+  })
+  it('com Bovespa, ele entra por último na lista', () => {
+    expect(apoioDaReceita({ corretagem: 71738, zeragem: 44575, bovespa: 1234.5, incentivo: 34800 })).toBe('Veio de corretagem (R$ 71.738), zeragem (R$ 44.575) e Bovespa (R$ 1.235). O incentivo da corretora soma mais R$ 34.800.')
+    expect(apoioDaReceita({ corretagem: 18186, zeragem: 15280, outras: 0, bovespa: 27 })).toBe('Veio de corretagem (R$ 18.186), zeragem (R$ 15.280) e Bovespa (R$ 27).')
   })
 })
 

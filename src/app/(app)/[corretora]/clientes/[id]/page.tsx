@@ -31,6 +31,7 @@ import { AbaResumo } from './AbaResumo'
 import { AbaGiro } from './AbaGiro'
 import { AbaContas } from './AbaContas'
 import { AbaCadastro } from './AbaCadastro'
+import { AbaCarteira } from './AbaCarteira'
 import { pendenciasDaFicha } from './comum'
 
 const ABAS = [
@@ -38,6 +39,8 @@ const ABAS = [
   { valor: 'giro', label: 'Giro' },
   { valor: 'contas', label: 'Contas e tarifas' },
   { valor: 'cadastro', label: 'Cadastro' },
+  // Lucas, 27/11/2026: o que o cliente tem (posição por classe, consórcio e seguro); valor novo, os outros não mudam
+  { valor: 'carteira', label: 'Carteira' },
 ]
 const COR_PASSO: Record<TomPasso, string> = { gain: 'text-gain', warn: 'text-warn', loss: 'text-loss', neutral: 'text-fg' }
 // Aniversário aparece na ficha quando falta até uma semana
@@ -103,7 +106,7 @@ export default async function ConsultaClientePage({ params, searchParams }: { pa
   // ter feito nada. WhatsApp / Ligar / Editar saem em Giro e Contas; no Cadastro ficam, porque o Editar é
   // por onde se corrige o que a aba mostra.
   const soNoResumo = aba !== 'resumo' ? 'max-md:hidden' : undefined
-  const botoesNoCelular = aba === 'giro' || aba === 'contas' ? 'max-md:hidden' : undefined
+  const botoesNoCelular = aba === 'giro' || aba === 'contas' || aba === 'carteira' ? 'max-md:hidden' : undefined
 
   // Agora: a situação em uma frase e o atendimento
   const giro = giroPorDia(extrato)
@@ -299,6 +302,7 @@ export default async function ConsultaClientePage({ params, searchParams }: { pa
         {aba === 'giro' && <AbaGiro ctx={ctx} ficha={ficha} giro={giro} />}
         {aba === 'contas' && <AbaContas ctx={ctx} id={id} ficha={ficha} admin={admin} />}
         {aba === 'cadastro' && <AbaCadastro ctx={ctx} id={id} ficha={ficha} pendencias={pendencias} divisao={divisao} admin={admin} hrefAba={hrefAba} />}
+        {aba === 'carteira' && <AbaCarteira ctx={ctx} id={id} admin={admin} />}
       </PageBody>
     </>
   )

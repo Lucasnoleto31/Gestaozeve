@@ -17,6 +17,9 @@ import {
 import { salvarParceirosReceita } from '@/lib/gestao/acoesParticipacao'
 import { CHAVE_PARCEIROS_RECEITA, lerParceirosReceita, nomesComRegra, textoDaRegra } from '@/lib/gestao/participacao'
 import { salvarCustosFixos } from '@/lib/gestao/acoesCustos'
+import { salvarRegraCarteira } from '@/lib/gestao/acoesRegrasCarteira'
+import { CHAVE_CONSORCIO, CHAVE_SEGURO, REGRAS_PADRAO, lerRegraConsorcio, lerRegraSeguro, textoRegraConsorcio, textoRegraSeguro } from '@/lib/gestao/consorcioSeguro'
+import { BOVESPA_PADRAO, CHAVE_BOVESPA_DESDE, CHAVE_BOVESPA_PCT, lerRegraBovespa, textoRegraBovespa } from '@/lib/gestao/receitaBovespa'
 import { CHAVE_CUSTOS_FIXOS, emVigor, lerCustosFixos, textoCustosFixos, validarCustosFixos, type CustoFixo } from '@/lib/gestao/custos'
 import { mesLongo } from '@/lib/gestao/meses'
 import { normTexto } from '@/lib/texto'
@@ -96,6 +99,7 @@ export function Parametros({ corretora, label, dados, mesAtual }: { corretora: C
           </div>
         )}
         {corretora === 'BTG' && <SecaoBtg corretora={corretora} label={label} parametros={dados.parametros} responsaveis={dados.responsaveis} mesAtual={mesAtual} />}
+        {(corretora === 'GENIAL' || corretora === 'BTG') && <SecaoCarteira corretora={corretora} label={label} parametros={dados.parametros} />}
       </div>
       <SecaoAssessores corretora={corretora} assessores={dados.assessores} naoCadastrados={dados.assessoresNaoCadastrados} responsaveis={dados.responsaveis.filter(r => r.ativo && r.atende_clientes).map(r => r.nome)} parceiros={[...comissionados, ...comReceita]} />
       <div className="grid gap-5 xl:grid-cols-2 max-md:gap-0">
@@ -209,6 +213,44 @@ function SecaoParceirosReceita({ corretora, label, valor }: { corretora: Correto
         Os clientes do parceiro são os dos assessores com o nome dele na coluna Parceiro (seção Assessores, abaixo). Corretagem e zeragem são as do sistema,
         antes do repasse da corretora e de impostos: para repassar só uma parte, use um percentual menor. Para mudar os percentuais a partir de um mês, acrescente outra regra do mesmo parceiro com o novo início.
       </p>
+    </Panel>
+    </NoCelular>
+  )
+}
+
+// ── Receita de Bovespa, consórcio e seguro (S65) ───────────────────────────
+// Regras confirmadas pelo Lucas em 27/11/2026. Sem nada gravado vale a regra confirmada (o campo já mostra);
+// a gravação é própria e não recalcula os lotes.
+function SecaoCarteira({ corretora, label, parametros }: { corretora: Corretora; label: string; parametros: Dados['parametros'] }) {
+  const { erro, rodar } = useAcao()
+  const gravado = (chave: string) => parametros.find(p => p.chave === chave)?.valor ?? ''
+  const padrao = REGRAS_PADRAO[corretora], bovespa = BOVESPA_PADRAO[corretora]
+  const campos = [
+    ...(bovespa ? [
+      { chave: CHAVE_BOVESPA_PCT, label: 'Receita de Bovespa — % do financeiro negociado (ações, FIIs, ETFs, BDRs e opções)', tipo: 'numero', padrao: bovespa.pct },
+      { chave: CHAVE_BOVESPA_DESDE, label: 'Receita de Bovespa — conta a partir do mês (AAAA-MM)', tipo: 'texto', padrao: bovespa.desde },
+    ] : []),
+    { chave: CHAVE_CONSORCIO, label: 'Consórcio — "% da carta:% da Zeve" (sem o segundo número, a Zeve fica com tudo); de uma vez, no mês da venda', tipo: 'texto', padrao: padrao?.consorcio ?? '' },
+    { chave: CHAVE_SEGURO, label: 'Seguro — "% de cada parcela do prêmio:meses:% da Zeve" (sem o último número, a Zeve fica com tudo)', tipo: 'texto', padrao: padrao?.seguro ?? '' },
+  ]
+  const consorcio = lerRegraConsorcio(gravado(CHAVE_CONSORCIO) || padrao?.consorcio), seguro = lerRegraSeguro(gravado(CHAVE_SEGURO) || padrao?.seguro)
+  const regraBovespa = bovespa ? lerRegraBovespa(gravado(CHAVE_BOVESPA_PCT) || bovespa.pct, gravado(CHAVE_BOVESPA_DESDE) || bovespa.desde) : null
+  const ajuda = corretora === 'BTG'
+    ? 'Comissão de consórcio e seguro vendidos pelo BTG, menos o imposto do escritório (Repasse). A receita de ações do BTG é a dos lotes (R$ 9 por day trade e o que o Fechamento grava).'
+    : 'Receita de ações (arquivo BOVESPA de cada dia) e comissão de consórcio e seguro vendidos pela Genial.'
+  return (
+    <NoCelular titulo={`Bovespa, consórcio e seguro · ${label}`} dica={ajuda} resumo={[regraBovespa ? `Bovespa ${regraBovespa.pct.toLocaleString('pt-BR')} %` : null, consorcio ? `consórcio ${consorcio.pctCarta.toLocaleString('pt-BR')} %` : null].filter(Boolean).join(' · ') || TRACO}>
+    <Panel variant="card" title={`Bovespa, consórcio e seguro · ${label}`} subtitle={ajuda} {...CARTAO_NO_CELULAR}>
+      {erro && <Alert tone="loss" className="mb-3">{erro}</Alert>}
+      <div className="space-y-4">
+        {campos.map(c => <CampoParametro key={`${c.chave}:${gravado(c.chave)}`} label={c.label} valor={gravado(c.chave) || c.padrao} tipo={c.tipo}
+          onSalvar={v => rodar(() => salvarRegraCarteira(corretora, c.chave, v), undefined, 'Regra salva')} />)}
+      </div>
+      <ul className="mt-3 list-disc space-y-1 pl-5 text-label text-fg-muted">
+        {regraBovespa && <li>Bovespa: {textoRegraBovespa(regraBovespa)}.</li>}
+        {consorcio && <li>Consórcio: {textoRegraConsorcio(consorcio)}.</li>}
+        {seguro && <li>Seguro: {textoRegraSeguro(seguro)}.</li>}
+      </ul>
     </Panel>
     </NoCelular>
   )

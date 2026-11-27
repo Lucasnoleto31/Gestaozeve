@@ -5,7 +5,7 @@
 // iPhone fica no CSS (.bottom-nav); o conteúdo ganha o respiro em .com-barra-inferior.
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
-import { Filter, Home, LayoutDashboard, ListChecks, Menu, Users } from 'lucide-react'
+import { Filter, Home, LayoutDashboard, Menu, Users, Zap } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { Role } from '@/types'
 import { useSidebar } from '@/lib/sidebar-context'
@@ -25,16 +25,18 @@ export function BottomNav({ role, corretoraPadrao }: { role: Role; corretoraPadr
   const corretora = seletorCorretora(pathname, busca, corretoraPadrao, () => false).atual
   const slug = CORRETORA_SLUG[corretora]
   const equipe = role === 'admin' || role === 'vendedor'
+  // A Ativação ficou com o lugar da Fila, que saiu em 27/11/2026: é a tela de todo dia de quem chamar. Nome
+  // e ícone são os do menu (PAGINAS em Sidebar.tsx); é página da corretora, como Painel e Clientes.
   const itens: Item[] = equipe
     ? [
         { label: 'Início', href: '/dashboard', icon: Home, exact: true },
         { label: 'Painel', href: `/${slug}/painel`, icon: LayoutDashboard },
         { label: 'Clientes', href: `/${slug}/clientes`, icon: Users },
         { label: 'Leads', href: '/leads', icon: Filter },
-        { label: 'Fila', href: '/fila', icon: ListChecks },
+        { label: 'Ativação', href: `/${slug}/ativacao`, icon: Zap },
       ]
     : role === 'atendente'
-      ? [{ label: 'Fila', href: '/fila', icon: ListChecks }, { label: 'Meus leads', href: '/leads', icon: Filter }]
+      ? [{ label: 'Meus leads', href: '/leads', icon: Filter }]
       : [{ label: 'Início', href: '/dashboard', icon: Home, exact: true }]
 
   // tela sem atalho próprio (Giro diário, Receita, Funil, Comissões…): quem acende é o Menu, que é onde ela mora

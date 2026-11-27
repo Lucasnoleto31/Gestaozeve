@@ -93,11 +93,11 @@ export function ContatosLead({ leadId, nome, status, aberto, onRegistrado, onExc
           <Input label="Nota" value={nota} onChange={e => setNota(e.target.value)} placeholder="Ligou, mandou WhatsApp, pediu retorno…" className="max-md:placeholder:text-label"
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void registrar() } }} />
         </div>
-        <div className="w-44 max-md:w-auto"><Input label="Próximo contato" type="date" value={proximo} min={somarDias(data || hoje, 1)} onChange={e => setProximo(e.target.value)} title="Retorno combinado: entra na Minha fila no dia" /></div>
+        <div className="w-44 max-md:w-auto"><Input label="Próximo contato" type="date" value={proximo} min={somarDias(data || hoje, 1)} onChange={e => setProximo(e.target.value)} title="Retorno combinado: fica marcado na ficha do lead" /></div>
         <Button variant="secondary" onClick={registrar} loading={salvando} className="max-md:col-span-2"><PhoneCall className="h-4 w-4" aria-hidden />Registrar contato</Button>
       </div>
       {/* celular: o que no computador está na dica do mouse do campo "Próximo contato" */}
-      <p className="mt-2 text-label text-fg-muted md:hidden">O contato fica gravado na hora. Com próximo contato, o lead entra na Minha fila no dia.</p>
+      <p className="mt-2 text-label text-fg-muted md:hidden">O contato fica gravado na hora. O próximo contato fica marcado na ficha do lead.</p>
       <ul className="mt-3 divide-y divide-line text-dense">
         {lista === null && <li className="py-2 text-fg-subtle">Carregando…</li>}
         {lista?.length === 0 && <li className="py-2 text-fg-subtle">Nenhum contato registrado ainda.</li>}

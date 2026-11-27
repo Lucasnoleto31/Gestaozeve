@@ -68,7 +68,7 @@ export function ContatosCliente({ corretora, clienteId, nome, ativador, contatos
     const r = await agendarContato({ tipo: 'cliente', id: clienteId, corretora }, dia)
     setSalvando(false)
     if (!r.ok) { setErro(r.erro); return }
-    avisar({ titulo: dia ? `Retorno marcado · ${nome}` : `Retorno desmarcado · ${nome}`, detalhe: dia ? `Entra na Minha fila em ${dataCurta(dia)}.` : undefined, tom: 'gain' })
+    avisar({ titulo: dia ? `Retorno marcado · ${nome}` : `Retorno desmarcado · ${nome}`, detalhe: dia ? `Fica marcado nesta ficha para ${dataCurta(dia)}.` : undefined, tom: 'gain' })
     setProximo('')
     router.refresh()
   }
@@ -103,13 +103,13 @@ export function ContatosCliente({ corretora, clienteId, nome, ativador, contatos
           <Input label="Nota" className="max-md:placeholder:text-label" value={nota} onChange={e => setNota(e.target.value)} placeholder="Ligou, mandou WhatsApp, pediu retorno…"
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void registrar() } }} />
         </div>
-        <div className={cn('w-40 max-md:order-3', DATA_NO_CELULAR)}><Input label="Próximo contato" type="date" className="max-md:w-48" value={proximo} min={somarDias(data || hoje, 1)} onChange={e => setProximo(e.target.value)} title="Retorno combinado: entra na Minha fila no dia" /></div>
+        <div className={cn('w-40 max-md:order-3', DATA_NO_CELULAR)}><Input label="Próximo contato" type="date" className="max-md:w-48" value={proximo} min={somarDias(data || hoje, 1)} onChange={e => setProximo(e.target.value)} title="Retorno combinado: fica marcado nesta ficha" /></div>
         <Button variant="secondary" className="max-md:order-4 max-md:mt-1 max-md:h-11 max-md:w-full max-md:border-accent max-md:bg-accent max-md:text-accent-fg max-md:hover:bg-accent-hover" onClick={registrar} loading={salvando}><PhoneCall className="h-4 w-4" aria-hidden />Registrar contato</Button>
       </div>
       {proximo && (
         <p className="mt-2 text-label text-fg-muted">
           {/* no computador esta explicação aparece ao passar o mouse no campo */}
-          <span className="md:hidden">O retorno entra na Minha fila no dia. </span>
+          <span className="md:hidden">O retorno fica marcado nesta ficha. </span>
           Não falou com o cliente agora?{' '}
           <button type="button" className="link" disabled={salvando} onClick={() => marcarRetorno(proximo)}>Marcar só o retorno para {dataCurta(proximo)}</button>
         </p>

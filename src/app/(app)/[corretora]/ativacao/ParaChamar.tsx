@@ -10,7 +10,7 @@
 // como responder. A pergunta do segundo contato do dia é uma janela da própria página.
 // "A linha atualiza na hora, sem recarregar a página": o que foi feito aqui (contato, perdido, troca de
 // responsável) vale na tela enquanto os dados do servidor são os mesmos; quando o servidor manda a lista
-// nova, que já traz a mudança, o que era daqui é esquecido (o mesmo jeito da Fila).
+// nova, que já traz a mudança, o que era daqui é esquecido.
 // Celular (DESIGN.md §8): o nome com o WhatsApp ao lado, uma linha de apoio (situação · responsável ·
 // contatos) e os dois botões numa linha, meia largura cada; a busca fica à vista e os filtros sobem na folha.
 import Link from 'next/link'
@@ -388,7 +388,7 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, perdidosNoMes, cor
                       )}
                     </td>
                     {/* cel-bloco: no celular a nota (quando aberta) e os dois botões ficam embaixo da linha, os botões com
-                        meia largura cada (como na Fila). No computador, até 1279 px, a nota fica em cima e os dois botões
+                        meia largura cada. No computador, até 1279 px, a nota fica em cima e os dois botões
                         embaixo, sem os ícones: com tudo numa linha só a tabela passava da largura da janela e os botões
                         iam parar atrás da rolagem. De 1280 px em diante, a nota e os botões na mesma linha.
                         Nessa faixa do meio a largura sai dos botões, que não encolhem: a nota não pede largura própria e
@@ -442,7 +442,7 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, perdidosNoMes, cor
         footer={<><Button variant="secondary" disabled={fechando} onClick={() => setPerdendo(null)}>Cancelar</Button><Button variant="danger" onClick={perder} loading={fechando}>Marcar perdido</Button></>}>
         {erroPerda && <Alert tone="danger" className="mb-3">{erroPerda}</Alert>}
         {perdendo && <MotivoPerda key={perdendo.cliente_id} valor={motivo} onChange={setMotivo} motivos={MOTIVOS_PERDIDO_CLIENTE} label="Motivo" autoFocus
-          hint="Tira o cliente da lista e da Fila: ninguém precisa mais chamar. A conta, a receita e a comissão não mudam. Dá para desfazer na aba Perdidos." />}
+          hint="Tira o cliente da lista: ninguém precisa mais chamar. A conta, a receita e a comissão não mudam. Dá para desfazer na aba Perdidos." />}
       </Modal>
 
       {/* atribuir ou trocar o responsável pela ativação: a atribuição que já existe, um cliente por vez e sem a opção de tirar */}

@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { useEffect, useTransition } from 'react'
 import {
-  BarChart3, ChevronRight, Coins, Filter, Gift, Home, KeyRound, LayoutDashboard, LineChart, ListChecks, Loader2, LogOut, SlidersHorizontal, Upload, Users, UserSearch, Wallet, X, Zap,
+  BarChart3, ChevronRight, Coins, Filter, Gift, Home, KeyRound, LayoutDashboard, LineChart, Loader2, LogOut, SlidersHorizontal, Upload, Users, UserSearch, Wallet, X, Zap,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Marca } from '@/components/ui/Marca'
@@ -26,7 +26,8 @@ export const PAGINAS: { id: string; label: string; icon: React.ElementType; role
   { id: 'painel', label: 'Painel', icon: LayoutDashboard, roles: EQUIPE },
   { id: 'clientes', label: 'Clientes', icon: Users, roles: EQUIPE },
   // Tela de todo dia (quem chamar até girar): logo depois de Clientes, de onde a lista sai. No cabeçalho do
-  // desktop ela fica na cápsula, ao lado da Fila (Header.tsx). O raio é o mesmo dos "ativados" do Funil.
+  // desktop ela fica na cápsula, depois de Leads (Header.tsx), e no celular tem atalho na barra do pé
+  // (BottomNav.tsx). O raio é o mesmo dos "ativados" do Funil.
   { id: 'ativacao', label: 'Ativação', icon: Zap, roles: EQUIPE },
   { id: 'lotes', label: 'Giro diário', icon: BarChart3, roles: EQUIPE },
   { id: 'assessores', label: 'Responsáveis', icon: UserSearch, roles: EQUIPE },
@@ -81,8 +82,8 @@ export function Sidebar({ role, nome, corretoraPadrao, corretoras }: { role: Rol
 
   const sections: NavSection[] = [
     { label: 'Visão geral', roles: TODOS, items: [{ label: 'Início', href: '/dashboard', icon: Home, exact: true }] },
-    { label: 'Leads', roles: EQUIPE, items: [{ label: 'Minha fila', href: '/fila', icon: ListChecks }, { label: 'Leads', href: '/leads', icon: Filter }, { label: 'Funil', href: '/funil', icon: LineChart }, { label: 'Comissões', href: '/comissoes', icon: Coins }] },
-    { label: 'Leads', roles: ['atendente'], items: [{ label: 'Minha fila', href: '/fila', icon: ListChecks }, { label: 'Meus leads', href: '/leads', icon: Filter }] },
+    { label: 'Leads', roles: EQUIPE, items: [{ label: 'Leads', href: '/leads', icon: Filter }, { label: 'Funil', href: '/funil', icon: LineChart }, { label: 'Comissões', href: '/comissoes', icon: Coins }] },
+    { label: 'Leads', roles: ['atendente'], items: [{ label: 'Meus leads', href: '/leads', icon: Filter }] },
     { label: 'Sistema', roles: ['admin'], items: [{ label: 'Usuários', href: '/admin/usuarios', icon: KeyRound }] },
   ].filter(s => s.roles.includes(role)) as NavSection[]
 

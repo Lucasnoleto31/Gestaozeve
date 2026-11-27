@@ -25,10 +25,9 @@ async function tentar<T>(fn: () => Promise<T>): Promise<Resultado<T>> {
   }
 }
 
-// A página nova e a Fila ("Quem está como Perdido também não deve aparecer como tarefa na Fila")
+// As páginas da corretora (a Ativação e a ficha do cliente)
 function revalidar(corretora: Corretora) {
   revalidatePath(`/${CORRETORA_SLUG[corretora]}`, 'layout')
-  revalidatePath('/fila')
 }
 
 function idDoCliente(v: string): string {
@@ -36,7 +35,7 @@ function idDoCliente(v: string): string {
   return v
 }
 
-// Marca o cliente como Perdido nesta corretora: sai de "Para chamar" e da Fila e vai para a aba Perdidos.
+// Marca o cliente como Perdido nesta corretora: sai de "Para chamar" e vai para a aba Perdidos.
 // O cliente é relido no servidor: o último giro e o responsável gravados na marca são os de agora, não os
 // que o navegador tinha. O giro_ref é o que faz a marca cair sozinha quando ele operar depois ("Se um
 // cliente marcado como Perdido girar, ele conta como ativado e sai de Perdidos"). Marcar de novo troca a marca.
@@ -61,7 +60,7 @@ export async function marcarPerdido(corretoraIn: string, clienteId: string, moti
   })
 }
 
-// "Dá pra desfazer": apaga a marca; o cliente volta para "Para chamar" (se ainda está na lista) e para a Fila
+// "Dá pra desfazer": apaga a marca; o cliente volta para "Para chamar" (se ainda está na lista)
 export async function desfazerPerdido(corretoraIn: string, clienteId: string) {
   return tentar(async () => {
     const corretora = await corretoraValida(corretoraIn)
@@ -105,9 +104,8 @@ export async function trocarResponsavelAtivacao(corretoraIn: string, clienteId: 
     })
     if (decisao.acao === 'recusar') throw new Error(decisao.motivo)
     if (decisao.acao === 'nada') return { contas: 0, ativador: novo }
-    const r = await atribuirAtivador(corretora, [id], novo)
+    const r = await atribuirAtivador(corretora, [id], novo)   // já revalida a corretora, o Início e o Funil
     if (!r.ok) throw new Error(r.erro)
-    revalidatePath('/fila')   // atribuirAtivador já revalida a corretora, o Início e o Funil
     return { contas: r.dados.contas, ativador: novo }
   })
 }

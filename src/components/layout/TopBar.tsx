@@ -17,7 +17,6 @@ const ROTAS: { prefix: string; label: string }[] = [
   { prefix: '/dashboard', label: 'Início' },
   { prefix: '/leads', label: 'Leads' },
   { prefix: '/funil', label: 'Funil' },
-  { prefix: '/fila', label: 'Minha fila' },
   { prefix: '/comissoes', label: 'Comissões' },
 ]
 
@@ -36,14 +35,13 @@ export function TopBar({ corretoraPadrao, corretoras }: { corretoraPadrao: Corre
   const busca = useSearchParams().toString()
   const sel = seletorCorretora(pathname, busca, corretoraPadrao, id => PAGINAS.some(p => p.id === id))
   // a troca aparece onde a corretora muda o que a tela mostra: páginas da corretora, Comissões e o
-  // Calendário do Funil (filtro) e a aba Distribuir da Fila
+  // Calendário do Funil (filtro)
   const seg = pathname.split('/').filter(Boolean)
   const naCorretora = corretoraDoSlug(seg[0])
-  const distribuir = pathname === '/fila' && new URLSearchParams(busca).get('aba') === 'distribuir'
   // na ficha de um cliente e nas operações de um dia, trocar de corretora tiraria a pessoa da tela (o cliente
   // e o dia são de uma corretora só): ali a corretora aparece só como texto
   const telaDeUmaSo = naCorretora != null && seg.length > 2
-  const comTroca = corretoras.length > 1 && !telaDeUmaSo && (naCorretora != null || sel.filtro || distribuir)
+  const comTroca = corretoras.length > 1 && !telaDeUmaSo && (naCorretora != null || sel.filtro)
 
   return (
     <header className="safe-top sticky top-0 z-30 flex min-h-[52px] items-center gap-2.5 border-b border-line bg-bg/90 px-4 backdrop-blur lg:hidden">

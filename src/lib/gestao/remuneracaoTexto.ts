@@ -1,4 +1,4 @@
-// Os textos da remuneração por níveis (S62), comuns a Comissões, ao Início e à Minha fila: a frase do nível,
+// Os textos da remuneração por níveis (S62), comuns a Comissões, ao Início e a Meus leads: a frase do nível,
 // formatos de pontos e percentual e as explicações atrás do "i". Só funções puras.
 import { somarMeses } from './meses'
 import { NIVEIS_PADRAO, faltaParaSubir, vigente, type ContaMes, type TabelaNiveis } from './remuneracao'

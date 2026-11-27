@@ -1,5 +1,6 @@
 export const dynamic = 'force-dynamic'
 
+import { Suspense } from 'react'
 import { cookies } from 'next/headers'
 import { CHAVES_FILTRO_LEADS, COOKIE_FILTROS_LEADS, filtrosIniciais } from '@/lib/filtrosLista'
 import Link from 'next/link'
@@ -11,6 +12,8 @@ import { COOKIE_VISAO_LEADS, visaoLeads } from '@/lib/gestao/leadsTela'
 import { fmtDate, hojeBrasil } from '@/lib/periodo'
 import { corretorasDoPerfil } from '@/lib/corretoras'
 import { PageBody, PageHeader } from '@/components/ui/PageHeader'
+import { RecolheNoCelular } from '@/components/ui/RecolheNoCelular'
+import { MeusPontos } from '@/components/gestao/MeusPontos'
 import { TabelaLeads } from './TabelaLeads'
 import { compactar } from '@/lib/compacto'
 import { CAMPOS_LEAD } from '@/lib/gestao/tipos'
@@ -22,6 +25,8 @@ import { mesmaPessoa } from '@/lib/texto'
 // dia e os números de análise (total, perdidos e motivo mais comum, já eram clientes, contatos até ganhar)
 // saíram daqui e estão na tela Funil. Os filtros do endereço, o clique na linha, as ações da linha e os
 // botões do formulário continuam iguais: a tela é usada por automações diárias.
+// É também a primeira tela da atendente (desde 27/11/2026, quando a Minha fila saiu): para ela, os pontos da
+// remuneração por níveis ficam no topo.
 export default async function LeadsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const profile = await getProfile()
   if (!profile || (profile.role !== 'admin' && profile.role !== 'vendedor' && profile.role !== 'atendente')) redirect('/dashboard')
@@ -52,6 +57,17 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         actions={<AcoesLeads responsaveis={nomesLeads} status={status} admin={profile.role === 'admin'} opcoesOrigem={opcoesOrigem} />}
       />
       <PageBody>
+        {/* atendente: os pontos dela (eram na Minha fila). O bloco chega depois (Suspense) e não vem para quem
+            não está no modelo: enquanto não houver a seção dentro, nada aparece e nada ocupa lugar. No celular
+            fica numa linha que abre no toque, para a lista de leads vir primeiro. O link "Ver a conta do mês"
+            não aparece: Comissões não é tela da atendente. */}
+        {restrito && (
+          <div className="hidden has-[section]:block">
+            <RecolheNoCelular tamanho="linha" titulo="Meus pontos">
+              <Suspense fallback={null}><MeusPontos /></Suspense>
+            </RecolheNoCelular>
+          </div>
+        )}
         <TabelaLeads
           leads={compactar(leads, CAMPOS_LEAD)}
           responsaveis={nomesLeads}

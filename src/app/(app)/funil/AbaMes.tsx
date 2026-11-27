@@ -142,10 +142,7 @@ export async function AbaMes({ mesRef, corretoras }: { mesRef: string; corretora
       )}
       <div className="md:hidden">
         <p className="text-dense text-fg-muted">{emAberto}</p>
-        <div className="mt-2.5 flex flex-wrap gap-2">
-          <Link href="/fila" className={buttonClasses('secondary', 'md', 'h-11 px-3')}>Abrir a Minha fila</Link>
-          <Link href="/leads?alerta=1" className={buttonClasses('secondary', 'md', 'h-11 px-3')}>ver na tela de Leads</Link>
-        </div>
+        <Link href="/leads?alerta=1" className={buttonClasses('secondary', 'md', 'mt-2.5 h-11 w-full')}>Ver na tela de Leads</Link>
       </div>
 
       <div className="grid gap-8 max-md:gap-6 xl:grid-cols-3">
@@ -267,7 +264,7 @@ export async function AbaMes({ mesRef, corretoras }: { mesRef: string; corretora
 
       <p className="text-dense text-fg-muted max-md:hidden">
         {emAberto}{' '}
-        <Link href="/fila" className="link">Abrir a Minha fila</Link> · <Link href="/leads?alerta=1" className="link">ver na tela de Leads</Link>
+        <Link href="/leads?alerta=1" className="link">Ver na tela de Leads</Link>
       </p>
     </>
   )

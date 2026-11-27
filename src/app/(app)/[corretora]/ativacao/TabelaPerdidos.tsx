@@ -2,7 +2,7 @@
 
 // As linhas da aba Perdidos, com o "Desfazer" de cada uma (Lucas, 23/11/2026: "Dá pra desfazer"). O botão
 // se chama exatamente "Desfazer": texto à vista, sem aria-label por linha; o link do nome diz de quem é.
-// Quem é desfeito sai da tabela na hora (vale enquanto os dados do servidor são os mesmos, como na Fila).
+// Quem é desfeito sai da tabela na hora (vale enquanto os dados do servidor são os mesmos).
 import Link from 'next/link'
 import { useMemo, useState, type CSSProperties } from 'react'
 import { Undo2 } from 'lucide-react'

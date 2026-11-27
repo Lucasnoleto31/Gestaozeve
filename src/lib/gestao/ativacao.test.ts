@@ -157,7 +157,7 @@ describe('Perdido (R5)', () => {
     expect(perdidoValido({ giro_ref: null }, undefined)).toBe(false)   // cadastro removido da corretora
     expect(perdidoValido({ giro_ref: null }, null)).toBe(false)
   })
-  it('as marcas que valem, por cliente (a página e a Fila perguntam ao mesmo lugar)', () => {
+  it('as marcas que valem, por cliente', () => {
     const marcas = [{ cliente_id: 'a', giro_ref: null }, { cliente_id: 'b', giro_ref: '2026-11-05' }, { cliente_id: 'c', giro_ref: '2026-11-05' }, { cliente_id: 'z', giro_ref: null }]
     const validas = marcasValidas(marcas, [nunca({ cliente_id: 'a' }), parou('2026-11-20', { cliente_id: 'b' }), parou('2026-11-05', { cliente_id: 'c' })])
     expect([...validas.keys()]).toEqual(['a', 'c'])

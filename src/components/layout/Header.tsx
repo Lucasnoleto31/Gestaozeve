@@ -7,7 +7,7 @@
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { useState, useTransition } from 'react'
-import { Coins, Filter, Home, KeyRound, LineChart, ListChecks, Loader2, LogOut, MoreHorizontal, UserRound } from 'lucide-react'
+import { Coins, Filter, Home, KeyRound, LineChart, Loader2, LogOut, MoreHorizontal, UserRound } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { Role } from '@/types'
 import { Marca } from '@/components/ui/Marca'
@@ -22,17 +22,18 @@ type Item = { label: string; href: string; icon: React.ElementType; exact?: bool
 const EQUIPE: Role[] = ['admin', 'vendedor']
 // O que fica na cápsula, nesta ordem; o resto das páginas da corretora vai para "Mais"
 const NA_CAPSULA = ['painel', 'clientes', 'lotes', 'receita']
-// A Ativação também fica na cápsula, mas fora da ordem das páginas da corretora: logo depois da Fila, porque
-// é tela de uso diário (pedido do Lucas, 23/11/2026: "na barra principal, perto de Fila")
-const DEPOIS_DA_FILA = 'ativacao'
-// Item da cápsula. Com a Ativação são nove para a equipe (oito telas e "Mais") e, entre 1280 e 1535 px, onde
-// os nomes já aparecem e a tela ainda é estreita, a cápsula passava a tomar o lugar da conta à direita (medido
-// em 1280 px: o nome ficava 20 px por cima dela): nessa faixa, e só para quem tem a cápsula cheia, cada item
-// fica 6 px mais justo. Abaixo de 1280 (só ícones), de 1536 em diante e para atendente e influenciador (cápsula
-// curta) nada muda.
+// A Ativação também fica na cápsula, mas fora da ordem das páginas da corretora: logo depois de Leads, porque
+// é tela de uso diário (pedido do Lucas, 23/11/2026: "na barra principal, perto de Fila"; a Fila saiu em
+// 27/11/2026 e a Ativação ficou no lugar dela)
+const DEPOIS_DOS_LEADS = 'ativacao'
+// Item da cápsula. Hoje são oito para a equipe (sete telas e "Mais"). Com nove (de 23 a 27/11/2026, quando a
+// Fila e a Ativação estavam juntas), entre 1280 e 1535 px, onde os nomes já aparecem e a tela ainda é
+// estreita, a cápsula passava a tomar o lugar da conta à direita (medido em 1280 px: o nome ficava 20 px por
+// cima dela): nessa faixa, e só para quem tem a cápsula cheia, cada item fica 6 px mais justo. Abaixo de 1280
+// (só ícones), de 1536 em diante e para atendente e influenciador (cápsula curta) nada muda.
 const ITEM_DA_CAPSULA = 'inline-flex h-9 items-center gap-2 rounded-[20px] px-3.5 text-dense'
 const ITEM_JUSTO = 'xl:max-2xl:gap-1.5 xl:max-2xl:px-3'
-const CAPSULA_CHEIA = 8
+const CAPSULA_CHEIA = 8   // telas na cápsula, sem contar "Mais"
 
 export function Header({ role, nome, corretoraPadrao, corretoras, dataHoje }: {
   role: Role
@@ -57,15 +58,15 @@ export function Header({ role, nome, corretoraPadrao, corretoras, dataHoje }: {
   const equipe = EQUIPE.includes(role)
   const paginas = PAGINAS.filter(p => p.roles.includes(role))
 
-  const capsula: Item[] = role === 'atendente' ? [{ label: 'Minha fila', href: '/fila', icon: ListChecks }, { label: 'Meus leads', href: '/leads', icon: Filter }] : [
+  const capsula: Item[] = role === 'atendente' ? [{ label: 'Meus leads', href: '/leads', icon: Filter }] : [
     { label: 'Início', href: '/dashboard', icon: Home, exact: true },
     ...paginas.filter(p => NA_CAPSULA.includes(p.id)).map(p => ({ label: p.label, href: `/${slug}/${p.id}`, icon: p.icon })),
-    ...(equipe ? [{ label: 'Leads', href: '/leads', icon: Filter }, { label: 'Fila', href: '/fila', icon: ListChecks }] : []),
+    ...(equipe ? [{ label: 'Leads', href: '/leads', icon: Filter }] : []),
     // nome e ícone vêm de PAGINAS (um nome por coisa); é página da corretora: acende só em /<corretora>/ativacao
-    ...paginas.filter(p => p.id === DEPOIS_DA_FILA).map(p => ({ label: p.label, href: `/${slug}/${p.id}`, icon: p.icon })),
+    ...paginas.filter(p => p.id === DEPOIS_DOS_LEADS).map(p => ({ label: p.label, href: `/${slug}/${p.id}`, icon: p.icon })),
   ]
   const mais: Item[] = [
-    ...paginas.filter(p => !NA_CAPSULA.includes(p.id) && p.id !== DEPOIS_DA_FILA).map(p => ({ label: p.label, href: `/${slug}/${p.id}`, icon: p.icon })),
+    ...paginas.filter(p => !NA_CAPSULA.includes(p.id) && p.id !== DEPOIS_DOS_LEADS).map(p => ({ label: p.label, href: `/${slug}/${p.id}`, icon: p.icon })),
     ...(equipe ? [{ label: 'Funil', href: '/funil', icon: LineChart }, { label: 'Comissões', href: '/comissoes', icon: Coins }] : []),
     ...(role === 'admin' ? [{ label: 'Usuários', href: '/admin/usuarios', icon: KeyRound }] : []),
     { label: 'Meu perfil', href: '/perfil', icon: UserRound },

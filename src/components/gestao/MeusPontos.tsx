@@ -1,6 +1,6 @@
 // Meus pontos (remuneração por níveis, S62): quem está no modelo vê o próprio nível, os pontos do mês, quanto já
-// fez e o que falta para subir. Só a conta de quem está logado. Fica na Minha fila (a primeira tela da atendente)
-// e no Início. Quem não está no modelo não vê nada; uma falha também não derruba a tela.
+// fez e o que falta para subir. Só a conta de quem está logado. Fica no Início e, para a atendente, no topo de
+// Meus leads (a primeira tela dela). Quem não está no modelo não vê nada; uma falha também não derruba a tela.
 import Link from 'next/link'
 import { meusPontos, type MeusPontos as Dados } from '@/lib/gestao/consultasRemuneracao'
 import { DICA_PONTOS, fraseDoNivel, pontosTxt, reais } from '@/lib/gestao/remuneracaoTexto'

@@ -1,7 +1,9 @@
 'use server'
 
-// Escritas da fila do dia: registrar um contato (com o próximo combinado) e marcar ou desmarcar o
-// retorno de um lead ou de um cliente. As fichas (ContatosLead, ContatosCliente) usam as mesmas ações.
+// Escritas de contato: registrar um contato (com o próximo combinado), usado pelas fichas (ContatosLead,
+// ContatosCliente) e pela Ativação, e marcar ou desmarcar só o retorno (agendarContato), que hoje só a ficha
+// do cliente usa: o caminho de lead ficou sem tela quando a Minha fila saiu (27/11/2026), de onde vem o nome
+// do arquivo. O retorno combinado aparece na ficha do lead ou do cliente.
 import { revalidatePath } from 'next/cache'
 import { corretoraValida, equipe, equipeDoLead, falha, num } from './guard'
 import { funcaoAusente } from './consultas'
@@ -24,7 +26,6 @@ async function tentar<T>(fn: () => Promise<T>): Promise<Resultado<T>> {
 }
 
 function revalidar(alvo: AlvoFila) {
-  revalidatePath('/fila')
   revalidatePath('/leads', 'layout')
   revalidatePath('/funil')
   if (alvo.tipo === 'cliente' && isCorretora(alvo.corretora)) revalidatePath(`/${CORRETORA_SLUG[alvo.corretora]}`, 'layout')

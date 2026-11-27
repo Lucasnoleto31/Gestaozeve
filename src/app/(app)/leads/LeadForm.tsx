@@ -119,7 +119,9 @@ export function LeadForm({ lead, aberto, onClose, responsaveis, status, admin, u
         statusSalvo,
         lead.responsavel ? `${meu ? 'você' : lead.responsavel} ${aberto_ ? 'atende' : 'atendeu'}` : 'sem responsável',
         contatos > 0 ? `${fmtNum(contatos)} ${contatos === 1 ? 'contato' : 'contatos'}${f.ultimo_contato ? `, o último em ${dataCurta(f.ultimo_contato)}` : ''}` : 'nenhum contato registrado',
-        aberto_ && retorno !== undefined ? (retorno ? `retorno marcado para ${dataCurta(retorno)}` : 'sem retorno marcado') : null,
+        // o retorno marcado aparece também com o lead fechado (o campo "Próximo contato" grava em qualquer lead e,
+        // sem a Minha fila, a ficha é o único lugar que o mostra); "sem retorno" só faz sentido em aberto
+        retorno !== undefined ? (retorno ? `retorno marcado para ${dataCurta(retorno)}` : aberto_ ? 'sem retorno marcado' : null) : null,
       ].filter(Boolean).join(' · ')}
       <span className="max-md:hidden">
         {[

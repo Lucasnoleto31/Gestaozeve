@@ -18,9 +18,8 @@ import type { ClienteRow } from './tipos'
 // A marca de Perdido (S63) e o histórico do responsável (S64) são lidos com tolerância: antes do script a
 // API responde que a tabela não existe e a tela segue sem ela. Só esse erro conta. Coluna que falta, ou
 // qualquer outro "does not exist", é erro de verdade e tem de aparecer: engolido, todo Perdido voltaria
-// calado para a lista e para a Fila. Serve ao erro inteiro (com código) e ao que sobrou dele numa mensagem
-// (a leitura paginada lança só o texto). A página e a Fila perguntam aqui, para as duas entenderem o mesmo
-// por "o script ainda não rodou".
+// calado para a lista. Serve ao erro inteiro (com código) e ao que sobrou dele numa mensagem (a leitura
+// paginada lança só o texto).
 export const relacaoAusente = (e: { code?: string; message: string } | null | undefined): boolean =>
   !!e && (e.code === 'PGRST205' || e.code === '42P01' || /could not find the table/i.test(e.message)
     || (/relation \S+ does not exist/i.test(e.message) && !/column/i.test(e.message)))
@@ -130,8 +129,7 @@ export function perdidoValido(marca: Pick<MarcaPerdido, 'giro_ref'>, c: (Cliente
   return c.ultimo_giro == null || (marca.giro_ref != null && c.ultimo_giro.slice(0, 10) <= marca.giro_ref.slice(0, 10))
 }
 
-// As marcas que ainda valem, por cliente. Serve à página e à Fila ("Quem está como Perdido também não deve
-// aparecer como tarefa na Fila"): as duas perguntam ao mesmo lugar.
+// As marcas que ainda valem, por cliente (a regra de perdidoValido para a lista inteira).
 export function marcasValidas<M extends Pick<MarcaPerdido, 'cliente_id' | 'giro_ref'>>(
   marcas: readonly M[], clientes: readonly (ClienteDoMomento & { cliente_id: string; ultimo_giro: string | null })[],
 ): Map<string, M> {

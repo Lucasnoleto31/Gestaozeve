@@ -26,7 +26,7 @@ import { TRACO, n0, rCurto } from '@/components/gestao/Celulas'
 import { GraficoSeries } from '@/components/gestao/Graficos'
 import { Resumo, semQuebra } from '@/components/gestao/Resumo'
 import { ddmm, diaCurto, momentoDoUltimoDia } from '../[corretora]/lotes/comum'
-import { hrefDistribuir } from '@/lib/gestao/oportunidades'
+import { FILTRO_TODOS, hrefAtivacao } from '@/lib/gestao/ativacao'
 
 // Projeção: meses de histórico que entram no perfil intra-mês
 const MESES_PROJECAO = 24
@@ -80,7 +80,7 @@ async function dadosDaCorretora(c: Corretora, mes: string, hoje: string) {
 export default async function DashboardPage() {
   const profile = await getProfile()
   if (!profile) redirect('/login')
-  if (profile.role === 'atendente') redirect('/fila')   // atendente começa pela fila do dia (e tem a tela de Leads)
+  if (profile.role === 'atendente') redirect('/leads')   // atendente começa pelos leads dela (com os pontos no topo)
   const equipe = profile.role === 'admin' || profile.role === 'vendedor'
   const admin = profile.role === 'admin'
   const firstName = profile.nome.split(' ')[0]
@@ -139,7 +139,8 @@ export default async function DashboardPage() {
   const atencao: Atencao[] = [
     { rotulo: 'Leads em aberto que pedem contato', itens: comAlerta ? [{ texto: `${fmtNum(comAlerta)} de ${fmtNum(leads.abertos)} em aberto`, href: '/leads' }] : [] },
     { rotulo: 'Clientes em risco de parar', itens: emRisco, noCartao: true },
-    { rotulo: 'Clientes que nunca operaram', itens: porCorretoraCom(l => l.nuncaGiraram, (_, corretora) => hrefDistribuir(corretora, 'ativar')) },
+    // a lista de quem chamar, em todos os responsáveis: sem ?ativacao= a Ativação abre filtrada em quem está logado
+    { rotulo: 'Clientes que nunca operaram', itens: porCorretoraCom(l => l.nuncaGiraram, s => hrefAtivacao(`/${s}`, { ativacao: FILTRO_TODOS, situacao: 'nunca' })) },
     { rotulo: 'Lançamentos sem cliente cadastrado', itens: admin ? porCorretoraCom(l => l.pendencias, s => `/${s}/importar#nao-cadastrados`, ' linhas') : [] },
   ].filter(a => a.itens.length > 0)
 
@@ -330,8 +331,7 @@ export default async function DashboardPage() {
             )}
           </Panel>
 
-          <Panel className={cn('max-md:order-1', atencao.length > 0 && ultimoNaAtencao < 0 && 'max-md:hidden')} title="O que pede atenção"
-            action={<Link href="/fila" className={cn('link inline-flex items-center gap-1 text-label', TOQUE)}>Minha fila <ArrowRight className="h-3.5 w-3.5" aria-hidden /></Link>}>
+          <Panel className={cn('max-md:order-1', atencao.length > 0 && ultimoNaAtencao < 0 && 'max-md:hidden')} title="O que pede atenção">
             {atencao.length === 0 ? <p className="text-dense text-fg-muted">Nada pendente agora.</p> : (
               <ul className="divide-y divide-line text-dense">
                 {/* Celular: o assunto em cima e os links embaixo, sempre igual (antes dependia de caber na linha) */}

@@ -24,7 +24,7 @@ type Row = Record<string, unknown>
 type Erro = { code?: string; message: string } | null
 
 // Coluna que ainda não existe (comissionado é da S39 e nivel_desde da S62). A tabela que ainda não existe
-// (S63 ou S64 não rodaram) é relacaoAusente, em ativacao.ts: a Fila usa a mesma pergunta.
+// (S63 ou S64 não rodaram) é relacaoAusente, em ativacao.ts.
 const colunaAusente = (e: Erro): boolean =>
   !!e && (e.code === '42703' || e.code === 'PGRST204' || /column .* does not exist|could not find the .* column/i.test(e.message))
 

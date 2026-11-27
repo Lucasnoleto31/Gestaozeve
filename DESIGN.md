@@ -119,7 +119,7 @@ Fora da escala só por exceção documentada aqui.
 | **Barra em célula / Heatmap** | Barra de dados só em tabela de ranking, uma coluna. Heatmap só nas matrizes mês × linha (giro mensal, receita mensal): `gain-soft` para lotes, `accent-soft` para receita, intensidade por raiz quadrada. |
 | **Modal** | Centro, raio lg, `--shadow-float`, título `section`, rodapé com ações à direita, fecha com Esc e clique fora. |
 | **Tabs / Segmentado** | Trilho `--surface-3`, item ativo `--surface` + `--fg`; sem sombra interna. |
-| **Navegação** | Desktop: cabeçalho fixo em três colunas (marca + seletor de corretora · cápsula com Início, Painel, Clientes, Giro diário, Receita, Leads, Fila, Ativação e "Mais" · data e conta). Celular: barra de cima com o nome da tela e a troca de corretora, menu completo como gaveta e barra de abas flutuante de vidro no pé (Início, Painel, Clientes, Leads, Fila, Menu); ver §8.1. |
+| **Navegação** | Desktop: cabeçalho fixo em três colunas (marca + seletor de corretora · cápsula com Início, Painel, Clientes, Giro diário, Receita, Leads, Ativação e "Mais" · data e conta). Celular: barra de cima com o nome da tela e a troca de corretora, menu completo como gaveta e barra de abas flutuante de vidro no pé (Início, Painel, Clientes, Leads, Ativação, Menu); ver §8.1. A atendente tem só "Meus leads" (a primeira tela dela). A Minha fila saiu em 27/11/2026. |
 | **Toast** | Canto inferior direito (mobile: inferior centralizado), superfície, hairline, ícone de estado, some em 4 s. Sem lib. |
 | **Skeleton / Vazio / Erro** | Skeleton segue a forma final (faixa de KPI, tabela de N linhas, gráfico). Vazio: ícone 20 px `--fg-subtle`, frase curta, ação. Erro: mensagem + "Tentar de novo". |
 
@@ -136,7 +136,7 @@ Fora da escala só por exceção documentada aqui.
 
 ### 4.1 Telas refeitas em nov/26 (pedido do Lucas: "virou tabelão")
 
-Vale para Receita, Responsáveis, Incentivo, Gráficos, Fila e Leads, e para toda tela nova:
+Vale para Receita, Responsáveis, Incentivo, Gráficos e Leads, e para toda tela nova:
 
 - Cada tela responde a uma pergunta. Abre com a resposta em uma frase (`Resumo`, em
   `components/gestao/Resumo.tsx`) e depois **no máximo 4 cartões**, cada um com um número e uma comparação.
@@ -184,7 +184,7 @@ vale só no celular: o computador não muda. As regras de CSS ficam num bloco s�
 
 - **Barra de cima** (`TopBar`): a marca, o **nome da tela** (o mesmo do menu) e, nas telas que dependem da
   corretora, a troca **Genial | BTG** a um toque. Em Comissões e na aba Calendário do Funil a troca é o filtro
-  da tela (com "Todas"); na aba Distribuir da Fila, a corretora da lista. Na ficha de um cliente e nas operações de um dia a corretora
+  da tela (com "Todas"). Na ficha de um cliente e nas operações de um dia a corretora
   aparece só como texto (trocar tiraria a pessoa da tela). Tema e sair moram no Menu.
 - **Barra de baixo** (`BottomNav`): os mesmos seis atalhos. "Menu" fica aceso quando a tela aberta só existe
   no Menu (Giro diário, Receita, Funil, Comissões…). Atrás da barra há um degradê: o conteúdo some aos

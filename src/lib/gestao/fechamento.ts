@@ -5,6 +5,7 @@
 // a receita do sistema tem de bater com bruta × (1 − impostos embutidos), por cliente, dia e ativo.
 // Só funções puras (testes em fechamento.test.ts); quem lê e grava o banco é acoesFechamento.ts.
 import { dataBR, numeroBR } from './planilhas'
+import { ehFuturo } from './ativos'
 import { corrigirMojibake } from '@/lib/texto'
 
 // ── 1. Leitura da planilha ────────────────────────────────────────────────────
@@ -179,11 +180,11 @@ export type PlanoFechamento = {
   totais: { btg: number; sistema: number; dif: number; aAjustar: number; aInserir: number; residuo: number; manter: number; semInferencia: number }
 }
 
-const FUT = /^[A-Z]{3}F?[FGHJKMNQUVXZ][0-9]{2}$/
-// WIN/WDO e vencimentos pelo radical; ações pelo código (PETR4F = fracionário de PETR4)
-export function chaveAtivo(ativo: string | null | undefined): string {
+// WIN/WDO e vencimentos pelo radical; ações pelo código (PETR4F = fracionário de PETR4). Futuro é a regra de
+// ehFuturo (ativos.ts), a mesma do banco: com a data do negócio, FII e BDR (MXRF11, BERK34) ficam como ação.
+export function chaveAtivo(ativo: string | null | undefined, data?: string | null): string {
   const a = (ativo ?? '').toUpperCase().trim()
-  if (FUT.test(a)) return `FUT:${a.slice(0, 3)}`
+  if (ehFuturo(a, data)) return `FUT:${a.slice(0, 3)}`
   return `ACAO:${/^[A-Z]{4}\d{1,2}F$/.test(a) ? a.slice(0, -1) : a}`
 }
 // Ativo do BTG no formato do sistema: WINFZ26 → WINZ26
@@ -226,7 +227,7 @@ export function cruzarFechamento(
       s.linhas++; s.bruta = r2(s.bruta + l.bruta); semCad.set(l.conta_sz, s)
       continue
     }
-    const k = `${cid}|${l.data}|${chaveAtivo(l.ativo)}`
+    const k = `${cid}|${l.data}|${chaveAtivo(l.ativo, l.data)}`
     const xs = B.get(k) ?? []; xs.push(l); B.set(k, xs)
   }
   const S = new Map<string, LoteSistema[]>()
@@ -234,7 +235,7 @@ export function cruzarFechamento(
   for (const l of lotes) {
     if (l.data.slice(0, 7) !== mes.slice(0, 7)) continue
     if (!l.cliente_id) { lotesSemCliente++; continue }
-    const k = `${l.cliente_id}|${l.data}|${chaveAtivo(l.ativo)}`
+    const k = `${l.cliente_id}|${l.data}|${chaveAtivo(l.ativo, l.data)}`
     const xs = S.get(k) ?? []; xs.push(l); S.set(k, xs)
   }
 

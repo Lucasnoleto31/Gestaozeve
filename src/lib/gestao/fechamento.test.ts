@@ -42,6 +42,11 @@ describe('chaveAtivo / ativoDoSistema', () => {
     expect(ativoDoSistema('WINFZ26')).toBe('WINZ26')
     expect(ativoDoSistema('WINZ26')).toBe('WINZ26')
   })
+  it('com a data do negócio, FII e BDR com cara de futuro ficam como ação (S65)', () => {
+    expect(chaveAtivo('MXRF11', '2026-11-03')).toBe('ACAO:MXRF11')
+    expect(chaveAtivo('BERK34', '2026-11-03')).toBe('ACAO:BERK34')
+    expect(chaveAtivo('WINFZ26', '2026-11-03')).toBe('FUT:WIN')
+  })
 })
 
 // ── cruzamento ───────────────────────────────────────────────────────────────

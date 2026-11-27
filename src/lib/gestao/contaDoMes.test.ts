@@ -171,4 +171,42 @@ describe('contaDaReceita', () => {
     expect(linhas.map(l => l.rotulo)).toEqual(['Giro (lotes e zeragem)', 'Corretagem', 'Zeragem', 'Corretagem fixa', 'Receita do giro'])
     expect(linhas.at(-1)).toMatchObject({ tipo: 'total', valor: 159 })
   })
+  it('S67/S65: Bovespa e consórcio e seguro zerados deixam a conta igual; com valor, entram em "Fora dos lotes" e no total', () => {
+    const base = { corretora: 'Genial', corretagem: 85801, zeragem: 71080, fixa: 0, receita: 156881, incentivo: 39600, clientesComFaixa: 54, comissaoParceiros: 200 }
+    expect(contaDaReceita({ ...base, bovespa: 0, protecoes: 0 })).toEqual(contaDaReceita(base))
+    const linhas = contaDaReceita({ ...base, bovespa: 1234.5, bovespaNota: '0,5 % do financeiro negociado, desde 11/2026', protecoes: 3000 })
+    expect(linhas.map(l => `${l.tipo}:${l.rotulo}`)).toEqual([
+      'titulo:Giro (lotes e zeragem)', 'mais:Corretagem', 'mais:Zeragem', 'subtotal:Receita do giro', 'titulo:Incentivo', 'mais:Incentivo Genial',
+      'titulo:Fora dos lotes', 'mais:Bovespa (ações)', 'mais:Consórcio e seguro', 'total:Receita total', 'info:Comissão de parceiros por conta',
+    ])
+    expect(linhas.find(l => l.tipo === 'total')!.valor).toBe(196481 + 1234.5 + 3000)
+    expect(somaAte(linhas, l => l.tipo === 'total')).toBeCloseTo(196481 + 1234.5 + 3000, 6)
+    // sem incentivo e só com Bovespa: o giro vira subtotal e a receita total fecha a conta
+    const so = contaDaReceita({ corretora: 'XP', corretagem: 100, zeragem: 50, fixa: 0, receita: 150, incentivo: null, clientesComFaixa: 0, comissaoParceiros: 0, bovespa: 10 })
+    expect(so.map(l => `${l.tipo}:${l.rotulo}`)).toEqual(['titulo:Giro (lotes e zeragem)', 'mais:Corretagem', 'mais:Zeragem', 'subtotal:Receita do giro', 'titulo:Fora dos lotes', 'mais:Bovespa (ações)', 'total:Receita total'])
+    expect(so.at(-1)!.valor).toBe(160)
+  })
+})
+
+describe('contaComRepasse com consórcio e seguro (S65)', () => {
+  it('zerado ou ausente, a conta fica igual', () => {
+    const antes = contaComRepasse(dados())
+    expect(contaComRepasse(dados({ protecoes: null }))).toEqual(antes)
+    expect(contaComRepasse(dados({ protecoes: { comissao: 0, parte: 0, imposto: 0, liquida: 0, parceiro: 0 } }))).toEqual(antes)
+  })
+  it('com valor, entra em "Fora dos lotes" pela líquida (já sem a parte do parceiro e o imposto) e soma no total e nos sócios', () => {
+    const p = { comissao: 2100, parte: 735, imposto: 121.28, liquida: 613.72, parceiro: 876.75 }
+    const linhas = contaComRepasse(dados({ protecoes: p }))
+    const total = de(linhas, 'Comissão líquida do escritório')!.valor!
+    expect(linhas.filter(l => l.tipo === 'mais').map(l => l.rotulo)).toEqual(['Fora do giro', 'Banking', 'Consórcio e seguro'])
+    expect(de(linhas, 'Consórcio e seguro')!.valor).toBe(613.72)
+    expect(n(de(linhas, 'Consórcio e seguro')!.nota!)).toBe(n('comissão de R$ 2.100,00 pela regra de Parâmetros; os parceiros levam R$ 876,75 e o escritório fica com R$ 735,00, menos o imposto'))
+    expect(total).toBeCloseTo(dados().repasse.liquido + 28.16 + 0.72 + 613.72, 6)
+    expect(somaAte(linhas, l => l.tipo === 'total')).toBeCloseTo(total, 6)
+    expect(linhas.filter(l => l.tipo === 'parte').reduce((s, l) => s + l.valor!, 0)).toBeCloseTo(total, 6)
+    // só consórcio e seguro fora dos lotes: o bloco abre do mesmo jeito
+    const so = contaComRepasse(dados({ fora: null, banking: null, protecoes: { ...p, parceiro: 0 } }))
+    expect(so.map(l => l.rotulo)).toContain('Fora dos lotes')
+    expect(n(de(so, 'Consórcio e seguro')!.nota!)).toBe(n('comissão de R$ 2.100,00 pela regra de Parâmetros; o escritório fica com R$ 735,00, menos o imposto'))
+  })
 })

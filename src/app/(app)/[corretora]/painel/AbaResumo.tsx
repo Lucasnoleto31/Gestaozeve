@@ -22,6 +22,7 @@ import { MOMENTO_RESUMO } from '@/lib/gestao/momentoCliente'
 import { TRACO, dataCurta, n0, r0, rCurto } from '@/components/gestao/Celulas'
 import { ContaDoMes } from '@/components/gestao/ContaDoMes'
 import { economiaDoPainel } from '@/lib/gestao/economiaPainel'
+import { fatorDoBovespa, textoRegraBovespa } from '@/lib/gestao/receitaBovespa'
 import { custosDoPainel, haCustosFixos, parametroCustosFixos } from '@/lib/gestao/consultasCustos'
 import { getProfile } from '@/lib/auth/getProfile'
 import { normTexto } from '@/lib/texto'
@@ -86,10 +87,16 @@ export async function AbaResumo({ ctx }: { ctx: Contexto }) {
   const incentivoProj = !atp && proj.parcial ? projetarIncentivo(incentivo, proj.fator.lotes, par.faixas) : null
   const repasseMes = eco.repasseDaReceita(mesAtual?.receita ?? 0, mesRef)
   const repasseAnt = mesAnt ? eco.repasseDe(mesAnt) : null
-  const liquidoMes = eco.liquidoCom(mesRef, repasseMes.liquido)   // giro + fora do giro + Banking: o que fica para o escritório
+  const liquidoMes = eco.liquidoCom(mesRef, repasseMes.liquido)   // giro + fora do giro + Banking + consórcio e seguro: o que fica para o escritório
   const liquidoAnt = repasseAnt ? eco.liquidoCom(proj.mesAnterior, repasseAnt.liquido) : null
   const extrasMes = eco.extrasDe(mesRef)
-  const rotuloExtras = [eco.foraDe(mesRef) ? 'fora do giro' : null, eco.bankingDe(mesRef) ? 'Banking' : null].filter(Boolean).join(' e ')
+  const protNaComissao = eco.protecoesNaComissao(mesRef)
+  const rotuloExtras = [eco.foraDe(mesRef) ? 'fora do giro' : null, eco.bankingDe(mesRef) ? 'Banking' : null, protNaComissao?.liquida ? 'consórcio e seguro' : null].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' e $1')
+  // Genial (sem cadeia): o Bovespa e o consórcio e seguro somam na receita total. O Bovespa do mês vai ao fim do mês
+  // pelo ritmo do giro (ou dos dias até onde o BOVESPA foi lançado, quando não é o dia dos lotes); o consórcio e o
+  // seguro do mês entram inteiros, como cadastrados
+  const bovMes = eco.bovespaDe(mesRef), bovAnt = eco.bovespaDe(somarMeses(mesRef, -1))
+  const protMes = comRepasse ? 0 : eco.protecoesDe(mesRef)?.parte ?? 0, protAnt = comRepasse ? 0 : eco.protecoesDe(somarMeses(mesRef, -1))?.parte ?? 0
   // nos meses com custo, a parte de cada sócio sai do resultado depois dos custos (a mesma conta de contaComRepasse)
   const resultadoMes = resultadoDepoisDosCustos(liquidoMes, custosMes)
   const partes = cfg.participacoes.map(p => ({ nome: p.nome, valor: (resultadoMes * p.pct) / 100 }))
@@ -104,6 +111,14 @@ export async function AbaResumo({ ctx }: { ctx: Contexto }) {
   }
   const liquidoPrevisto = (receita: number) => eco.repasseDaReceita(receita, mesRef, parceirosProj(receita)).liquido
   const repasseProj = comRepasse && proj.parcial ? eco.repasseDaReceita(receitaProj.projetado, mesRef, parceirosProj(receitaProj.projetado)) : null
+  const bovProj = proj.parcial ? bovMes * fatorDoBovespa(proj, eco.bovespaAte(mesRef)).fator : bovMes
+  // o que fica fora dos lotes no previsto da receita total (Genial): o Bovespa previsto e o consórcio e seguro do mês
+  const foraPrevisto = bovProj + protMes
+  // BTG no mês em andamento: o cartão já soma o consórcio e o seguro do mês (como cadastrados), então a previsão
+  // também soma, inteiros, como na Genial. Fora do giro e Banking só chegam depois do mês: não entram aqui.
+  const protPrevista = repasseProj ? protNaComissao?.liquida ?? 0 : 0
+  const protAntBtg = comRepasse ? eco.protecoesNaComissao(proj.mesAnterior)?.liquida ?? 0 : 0
+  const fechaEmBtg = repasseProj ? repasseProj.liquido + protPrevista : null
 
   const r = painel.resumo
   const totalRisco = r.em_risco
@@ -122,16 +137,17 @@ export async function AbaResumo({ ctx }: { ctx: Contexto }) {
   const conta = comRepasse
     ? contaComRepasse({
       corretora: ctx.label, repasse: repasseMes, pctDoFechamento: eco.pctDoFechamento(mesRef), deltaPct: cfg.deltaPct, impostoPct: cfg.impostoPct,
-      fora: eco.foraDe(mesRef), banking: eco.bankingDe(mesRef), participacoes: cfg.participacoes, comissaoParceiros, custos: custosMes, verEquipe,
+      fora: eco.foraDe(mesRef), banking: eco.bankingDe(mesRef), protecoes: protNaComissao, participacoes: cfg.participacoes, comissaoParceiros, custos: custosMes, verEquipe,
     })
     : contaDaReceita({
       corretora: ctx.label, corretagem: mesAtual?.receita_corretagem ?? 0, zeragem: mesAtual?.receita_zeragem ?? 0, fixa: mesAtual?.receita_acoes ?? 0, receita: mesAtual?.receita ?? 0,
       incentivo: atp ? null : mesAtual?.incentivo ?? 0, clientesComFaixa: mesAtual?.clientes_com_faixa ?? 0, comissaoParceiros,
+      bovespa: bovMes, bovespaNota: eco.regraBovespa ? textoRegraBovespa(eco.regraBovespa) : undefined, protecoes: protMes,
     })
   // as planilhas do que fica fora dos lotes chegam depois do mês: sem elas, a conta avisa que ainda falta
   const faltamExtras = comRepasse && (eco.temFora || eco.temBanking) && !eco.foraDe(mesRef) && !eco.bankingDe(mesRef)
   // A resposta sobre os custos em uma frase (null sem custo) e quem da equipe ficou sem valor em Comissões
-  const dadosFrase = { mes: mesRef, parcial: proj.parcial, liquido: liquidoMes, custos: custosMes, previsto: repasseProj?.liquido ?? null }
+  const dadosFrase = { mes: mesRef, parcial: proj.parcial, liquido: liquidoMes, custos: custosMes, previsto: fechaEmBtg }
   const fraseCustos = fraseDosCustos(dadosFrase)
   const fraseCustosCurta = fraseDosCustos({ ...dadosFrase, curta: true })   // a do celular, depois do apoio da frase de abertura
   const semValorEquipe = custosMes?.equipeIncompleta ? custosMes.itens.filter(i => i.tipo !== 'valor' && i.valor == null).map(i => i.nome) : []
@@ -150,11 +166,12 @@ export async function AbaResumo({ ctx }: { ctx: Contexto }) {
     lotesBase: proj.metodo === 'sem-lotes' ? null : proj.lotes.anteriorMesmoPonto,
     lotesPrevistos: proj.parcial ? proj.lotes.projetado : null,
     ...(comRepasse
-      // a previsão do BTG é só do giro (sem fora do giro e Banking): a frase diz isso com o nome da linha da previsão
-      ? { medida: 'comissão líquida', medidaNaFrase: true, valor: liquidoMes, valorAnterior: liquidoAnt, medidaPrevista: 'comissão líquida do giro', previsto: repasseProj?.liquido ?? null }
+      // a previsão do BTG é do giro (sem fora do giro e Banking, que chegam depois do mês), mais o consórcio e o
+      // seguro do mês quando houver: a frase diz isso com o nome da linha da previsão
+      ? { medida: 'comissão líquida', medidaNaFrase: true, valor: liquidoMes, valorAnterior: liquidoAnt, medidaPrevista: protPrevista > 0 ? 'comissão líquida do giro, consórcio e seguro' : 'comissão líquida do giro', previsto: fechaEmBtg }
       : atp
         ? { medida: 'receita', medidaNaFrase: false, valor: mesAtual?.receita ?? 0, valorAnterior: mesAnt?.receita ?? null, medidaPrevista: null, previsto: proj.parcial ? receitaProj.projetado : null }
-        : { medida: 'receita total', medidaNaFrase: false, valor: receitaComIncentivo, valorAnterior: receitaComIncentivoAnt ?? null, medidaPrevista: null, previsto: incentivoProj ? receitaProj.projetado + incentivoProj.total : null }),
+        : { medida: 'receita total', medidaNaFrase: false, valor: receitaComIncentivo, valorAnterior: receitaComIncentivoAnt ?? null, medidaPrevista: null, previsto: incentivoProj ? receitaProj.projetado + incentivoProj.total + foraPrevisto : null }),
   })
   // Mês em andamento contra mês inteiro ("−55,4% vs out/26 (mês parcial)") é a primeira coisa que se lê no
   // cartão e diz o contrário da previsão. No celular o cartão mostra os dois valores (fecha em · mês anterior)
@@ -178,11 +195,25 @@ export async function AbaResumo({ ctx }: { ctx: Contexto }) {
       realizado: rCurto(mesAtual?.incentivo ?? 0), projetado: rCurto(incentivoProj.total), faixa: TRACO, linear: TRACO,
       anterior: rCurto(mesAnt?.incentivo), pct: variacaoPrevista(incentivoProj.total, mesAnt?.incentivo),
     }] : []),
+    // Genial: fora dos lotes. O Bovespa vai ao fim do mês pelo mesmo ritmo; consórcio e seguro, como cadastrados
+    ...(!comRepasse && (bovMes > 0 || bovAnt > 0) ? [{
+      label: 'Bovespa (ações)', nota: eco.regraBovespa ? textoRegraBovespa(eco.regraBovespa) : undefined,
+      realizado: rCurto(bovMes), projetado: rCurto(bovProj), faixa: TRACO, linear: TRACO, anterior: rCurto(bovAnt), pct: variacaoPrevista(bovProj, bovAnt),
+    }] : []),
+    ...(!comRepasse && (protMes > 0 || protAnt > 0) ? [{
+      label: 'Consórcio e seguro', nota: 'o do mês, como cadastrado',
+      realizado: rCurto(protMes), projetado: rCurto(protMes), faixa: TRACO, linear: TRACO, anterior: rCurto(protAnt), pct: variacaoPrevista(protMes, protAnt),
+    }] : []),
     ...(repasseProj ? [{
       label: 'Comissão líquida do giro', nota: `comissão ${ctx.label} ${fmtPct(repasseProj.pctEfetivo)} sobre a líquida prevista`, total: true,
       realizado: rCurto(repasseMes.liquido), projetado: rCurto(repasseProj.liquido),
       faixa: historico ? `${rCurto(liquidoPrevisto(receitaProj.baixo))} – ${rCurto(liquidoPrevisto(receitaProj.alto))}` : TRACO, linear: rCurto(liquidoPrevisto(receitaProj.linear)),
       anterior: rCurto(repasseAnt?.liquido), pct: variacaoPrevista(repasseProj.liquido, repasseAnt?.liquido),
+    }] : []),
+    // BTG: o consórcio e o seguro do mês, líquidos, como cadastrados (é o que o "fecha em" do cartão soma ao giro)
+    ...(repasseProj && (protPrevista > 0 || protAntBtg > 0) ? [{
+      label: 'Consórcio e seguro (líquido)', nota: 'o do mês, como cadastrado',
+      realizado: rCurto(protPrevista), projetado: rCurto(protPrevista), faixa: TRACO, linear: TRACO, anterior: rCurto(protAntBtg), pct: variacaoPrevista(protPrevista, protAntBtg),
     }] : []),
     // só com custo no mês: a comissão líquida do giro de cima menos os custos do mês (custos mensais inteiros,
     // equipe até hoje). É só giro, sem fora do giro e Banking: por isso não se chama "Resultado depois dos custos"
@@ -193,7 +224,7 @@ export async function AbaResumo({ ctx }: { ctx: Contexto }) {
       const projetado = resultadoDepoisDosCustos(repasseProj.liquido, custosMes)
       const realizadoNum = resultadoDepoisDosCustos(repasseMes.liquido, custosMes)
       return [{
-        label: 'Giro depois dos custos', nota: 'comissão líquida do giro prevista menos os custos do mês (sem fora do giro e Banking); equipe pelo valor de hoje', total: true,
+        label: 'Giro depois dos custos', nota: `comissão líquida do giro prevista menos os custos do mês (sem fora do giro${protPrevista > 0 || protAntBtg > 0 ? ', Banking, consórcio e seguro' : ' e Banking'}); equipe pelo valor de hoje`, total: true,
         realizado: rSinal(realizadoNum), projetado: rSinal(projetado),
         // a mesma regra de arredondamento do rSinal: "R$ 0" não fica vermelho
         perda: { realizado: Math.round(realizadoNum) < 0, projetado: Math.round(projetado) < 0, anterior: anterior != null && Math.round(anterior) < 0 },
@@ -237,9 +268,9 @@ export async function AbaResumo({ ctx }: { ctx: Contexto }) {
         {comRepasse ? (
           <KpiCard destaque label="Comissão líquida no mês" value={rCurto(liquidoMes)} className={semVariacaoParcial}
             sub={apoio(
-              repasseProj ? `fecha em ${rCurto(repasseProj.liquido)} · comissão ${ctx.label} ${rCurto(repasseMes.comissao)}` : `comissão ${ctx.label} ${rCurto(repasseMes.comissao)}${extrasMes ? ` · ${rotuloExtras} ${r0(extrasMes)}` : ''}${custosMes ? ` · depois dos custos ${rSinal(resultadoMes)}` : partes.length ? ' · ' + partes.map(p => `${p.nome} ${rCurto(p.valor)}`).join(' · ') : ''}`,
-              // o mês anterior na mesma medida do cartão (com fora do giro e Banking), o valor que a aba Mês a mês mostra
-              repasseProj ? contraAnterior(repasseProj.liquido, liquidoAnt) : `comissão ${ctx.label} ${rCurto(repasseMes.comissao)}`,
+              fechaEmBtg != null ? `fecha em ${rCurto(fechaEmBtg)} · comissão ${ctx.label} ${rCurto(repasseMes.comissao)}` : `comissão ${ctx.label} ${rCurto(repasseMes.comissao)}${extrasMes ? ` · ${rotuloExtras} ${r0(extrasMes)}` : ''}${custosMes ? ` · depois dos custos ${rSinal(resultadoMes)}` : partes.length ? ' · ' + partes.map(p => `${p.nome} ${rCurto(p.valor)}`).join(' · ') : ''}`,
+              // o mês anterior na mesma medida do cartão (com fora do giro, Banking, consórcio e seguro), o valor que a aba Mês a mês mostra
+              fechaEmBtg != null ? contraAnterior(fechaEmBtg, liquidoAnt) : `comissão ${ctx.label} ${rCurto(repasseMes.comissao)}`,
             )}
             delta={variacaoMensal(liquidoMes, liquidoAnt ?? undefined, proj.mesAnterior, proj.parcial, rCurto)} />
         ) : atp ? (
@@ -248,8 +279,9 @@ export async function AbaResumo({ ctx }: { ctx: Contexto }) {
         ) : (
           <KpiCard destaque label="Receita total no mês" value={rCurto(receitaComIncentivo)} className={semVariacaoParcial}
             sub={apoio(
-              `giro ${rCurto(mesAtual?.receita ?? 0)} · incentivo ${rCurto(mesAtual?.incentivo ?? 0)}${incentivoProj ? ` · fecha em ${rCurto(receitaProj.projetado + incentivoProj.total)}` : ''}`,
-              incentivoProj ? contraAnterior(receitaProj.projetado + incentivoProj.total, receitaComIncentivoAnt) : `giro ${rCurto(mesAtual?.receita ?? 0)} · incentivo ${rCurto(mesAtual?.incentivo ?? 0)}`,
+              `giro ${rCurto(mesAtual?.receita ?? 0)} · incentivo ${rCurto(mesAtual?.incentivo ?? 0)}${bovMes > 0 ? ` · Bovespa ${rCurto(bovMes)}` : ''}${protMes > 0 ? ` · consórcio e seguro ${rCurto(protMes)}` : ''}${incentivoProj ? ` · fecha em ${rCurto(receitaProj.projetado + incentivoProj.total + foraPrevisto)}` : ''}`,
+              // no celular, o Bovespa e o consórcio e seguro numa parte só ("fora dos lotes"), para caber no cartão
+              incentivoProj ? contraAnterior(receitaProj.projetado + incentivoProj.total + foraPrevisto, receitaComIncentivoAnt) : `giro ${rCurto(mesAtual?.receita ?? 0)} · incentivo ${rCurto(mesAtual?.incentivo ?? 0)}${bovMes + protMes > 0 ? ` · fora dos lotes ${rCurto(bovMes + protMes)}` : ''}`,
             )}
             delta={variacaoMensal(receitaComIncentivo, receitaComIncentivoAnt, proj.mesAnterior, proj.parcial, rCurto)} />
         )}
@@ -313,7 +345,7 @@ export async function AbaResumo({ ctx }: { ctx: Contexto }) {
           title={`Onde ${mesLongo(mesRef)} deve fechar`}
           subtitle={<>{diasLancados}<span className="max-md:hidden"> · {metodoDaPrevisao}</span>.
             {/* no celular, o "fecha perto de" da frase e do cartão aparece aqui somado (no BTG a lista já tem a linha de total) */}
-            {incentivoProj && !repasseProj && <span className="md:hidden"> Receita total: {rCurto(receitaProj.projetado + incentivoProj.total)}, a soma da receita e do incentivo.</span>}</>}
+            {incentivoProj && !repasseProj && <span className="md:hidden"> Receita total: {rCurto(receitaProj.projetado + incentivoProj.total + foraPrevisto)}, a soma {eLista(['da receita', 'do incentivo', ...(bovProj > 0 ? ['do Bovespa'] : []), ...(protMes > 0 ? ['do consórcio e seguro'] : [])])}.</span>}</>}
         >
           {/* No celular cada indicador é um item: o previsto à direita e, embaixo, o mês anterior e a variação
               (que antes só aparecia no computador). O realizado até a data, a faixa e o ritmo linear ficam a um

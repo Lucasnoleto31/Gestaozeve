@@ -4,6 +4,7 @@
 // na aba Mês a mês. Só funções puras (testes em contaDoMes.test.ts).
 import type { Participacao, Repasse } from './btg'
 import type { TotaisBanking } from './banking'
+import type { ProtecoesDoMes } from './consorcioSeguro'
 import { resultadoDepoisDosCustos, type CustosDoMes, type ItemCustoMes } from './custos'
 
 export type LinhaConta = {
@@ -30,6 +31,8 @@ export type DadosContaRepasse = {
   impostoPct: number
   fora: TotaisBanking | null     // produtos fora do giro gravados para o mês
   banking: TotaisBanking | null  // Banking gravado para o mês
+  // consórcio e seguro do mês (S65): a parte da Zeve menos o imposto, já sem a parte do parceiro
+  protecoes?: ProtecoesDoMes | null
   participacoes: Participacao[]  // divisão entre os sócios
   // comissão por conta (abertura e ativação), paga à parte; nos meses com equipe nos custos, chega sem a parte
   // de quem já está em Equipe (com valor)
@@ -55,7 +58,8 @@ export function contaComRepasse(d: DadosContaRepasse): LinhaConta[] {
   const terceiros = r.parceiros.reduce((s, p) => s + p.terceiros, 0)
   const impostoParceiros = r.parceiros.reduce((s, p) => s + p.imposto, 0)
   const aRepassar = r.parceiros.filter(p => p.parceiro > 0)
-  const extras = (d.fora?.liquida ?? 0) + (d.banking?.liquida ?? 0)
+  const protecoes = d.protecoes && (d.protecoes.comissao > 0 || d.protecoes.liquida > 0) ? d.protecoes : null
+  const extras = (d.fora?.liquida ?? 0) + (d.banking?.liquida ?? 0) + (protecoes?.liquida ?? 0)
   const total = r.liquido + extras
   const linhas: LinhaConta[] = [
     { tipo: 'titulo', rotulo: 'Giro (lotes e zeragem)', valor: null },
@@ -72,11 +76,18 @@ export function contaComRepasse(d: DadosContaRepasse): LinhaConta[] {
   ]
   if (aRepassar.length) linhas.push({ tipo: 'menos', rotulo: 'Parceiros, a repassar', valor: r.repasseParceiros, nota: `a parte de ${lista(aRepassar.map(p => p.nome))} na comissão dos clientes deles` })
   // sem nada gravado fora dos lotes, o líquido do giro já é o total: uma linha só
-  if (d.fora || d.banking) {
+  if (d.fora || d.banking || protecoes) {
     linhas.push({ tipo: 'subtotal', rotulo: 'Líquido do giro', valor: r.liquido })
     linhas.push({ tipo: 'titulo', rotulo: 'Fora dos lotes', valor: null })
     if (d.fora) linhas.push({ tipo: 'mais', rotulo: 'Fora do giro', valor: d.fora.liquida, nota: `CDB, saldo remunerado, aluguel e fundos · comissão de ${brl(d.fora.comissao)}, já sem a parte de terceiros e o imposto` })
     if (d.banking) linhas.push({ tipo: 'mais', rotulo: 'Banking', valor: d.banking.liquida, nota: `cartão e saldo remunerado · comissão de ${brl(d.banking.comissao)}, já sem a parte de terceiros e o imposto` })
+    if (protecoes) {
+      // a nota diz quanto da comissão fica com o escritório, para a conta fechar à vista (parte − imposto = valor)
+      linhas.push({
+        tipo: 'mais', rotulo: 'Consórcio e seguro', valor: protecoes.liquida,
+        nota: `comissão de ${brl(protecoes.comissao)} pela regra de Parâmetros; ${protecoes.parceiro > 0 ? `os parceiros levam ${brl(protecoes.parceiro)} e ` : ''}o escritório fica com ${brl(protecoes.parte)}, menos o imposto`,
+      })
+    }
   }
   const custos = d.custos?.temCusto ? d.custos : null
   if (!custos) {
@@ -122,9 +133,14 @@ export type DadosContaReceita = {
   incentivo: number | null      // null = a corretora não paga incentivo por pontos
   clientesComFaixa: number
   comissaoParceiros: number
+  // fora dos lotes (S67 e S65): a receita de Bovespa pela regra e a comissão de consórcio e seguro do mês
+  bovespa?: number
+  bovespaNota?: string          // a regra por extenso ("0,5 % do financeiro negociado, desde 11/2026")
+  protecoes?: number
 }
 
-// Corretora sem cadeia de repasse no sistema (Genial, XP): a receita bruta do giro e o incentivo
+// Corretora sem cadeia de repasse no sistema (Genial, XP): a receita bruta do giro, o incentivo e o que entra
+// fora dos lotes (Bovespa, consórcio e seguro). Sem incentivo e sem nada fora dos lotes, a receita do giro é o total.
 export function contaDaReceita(d: DadosContaReceita): LinhaConta[] {
   const linhas: LinhaConta[] = [
     { tipo: 'titulo', rotulo: 'Giro (lotes e zeragem)', valor: null },
@@ -132,13 +148,22 @@ export function contaDaReceita(d: DadosContaReceita): LinhaConta[] {
     { tipo: 'mais', rotulo: 'Zeragem', valor: d.zeragem, nota: 'contratos zerados × valor da zeragem' },
   ]
   if (d.fixa > 0) linhas.push({ tipo: 'mais', rotulo: 'Corretagem fixa', valor: d.fixa, nota: 'ações, cripto e posições' })
-  if (d.incentivo == null) {
+  const bovespa = d.bovespa ?? 0, protecoes = d.protecoes ?? 0
+  const temFora = bovespa > 0 || protecoes > 0
+  if (d.incentivo == null && !temFora) {
     linhas.push({ tipo: 'total', rotulo: 'Receita do giro', valor: d.receita })
   } else {
     linhas.push({ tipo: 'subtotal', rotulo: 'Receita do giro', valor: d.receita })
-    linhas.push({ tipo: 'titulo', rotulo: 'Incentivo', valor: null })
-    linhas.push({ tipo: 'mais', rotulo: `Incentivo ${d.corretora}`, valor: d.incentivo, nota: `pontos por cliente · ${d.clientesComFaixa.toLocaleString('pt-BR')} ${d.clientesComFaixa === 1 ? 'cliente com faixa' : 'clientes com faixa'}` })
-    linhas.push({ tipo: 'total', rotulo: 'Receita total', valor: d.receita + d.incentivo })
+    if (d.incentivo != null) {
+      linhas.push({ tipo: 'titulo', rotulo: 'Incentivo', valor: null })
+      linhas.push({ tipo: 'mais', rotulo: `Incentivo ${d.corretora}`, valor: d.incentivo, nota: `pontos por cliente · ${d.clientesComFaixa.toLocaleString('pt-BR')} ${d.clientesComFaixa === 1 ? 'cliente com faixa' : 'clientes com faixa'}` })
+    }
+    if (temFora) {
+      linhas.push({ tipo: 'titulo', rotulo: 'Fora dos lotes', valor: null })
+      if (bovespa > 0) linhas.push({ tipo: 'mais', rotulo: 'Bovespa (ações)', valor: bovespa, nota: d.bovespaNota ?? 'negócios em ações do arquivo BOVESPA' })
+      if (protecoes > 0) linhas.push({ tipo: 'mais', rotulo: 'Consórcio e seguro', valor: protecoes, nota: 'comissão do mês pela regra de Parâmetros' })
+    }
+    linhas.push({ tipo: 'total', rotulo: 'Receita total', valor: d.receita + (d.incentivo ?? 0) + bovespa + protecoes })
   }
   if (d.comissaoParceiros > 0) linhas.push({ tipo: 'info', rotulo: 'Comissão de parceiros por conta', valor: d.comissaoParceiros, nota: 'abertura e ativação de conta: paga à parte, não está descontada acima' })
   return linhas

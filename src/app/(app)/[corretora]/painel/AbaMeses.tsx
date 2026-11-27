@@ -68,7 +68,12 @@ export async function AbaMeses({ ctx, todas }: { ctx: Contexto; todas: boolean }
   // o valor de cada pessoa da equipe só para o admin (em Comissões, só o admin e a própria pessoa veem)
   const verEquipe = profile?.role === 'admin'
   const { cfg, atp, comRepasse, mensal, mensalPorMes, repasseDe, foraDe, bankingDe, liquidoCom, temFora, temBanking, parceirosComReceita, pctGeralSempre } = eco
-  const temExtras = temFora || temBanking
+  // Bovespa e consórcio e seguro (S67 e S65): na Genial, linhas da receita; no BTG, o consórcio e o seguro entram na
+  // comissão líquida como o fora do giro (o Bovespa do BTG já está nos lotes)
+  const { bovespaDe, protecoesDe, protecoesNaComissao } = eco
+  const bovespaNaReceita = !comRepasse && eco.temBovespa, protecoesNaReceita = !comRepasse && eco.temProtecoes
+  const temProtecoesNaComissao = comRepasse && eco.temProtecoes
+  const temExtras = temFora || temBanking || temProtecoesNaComissao
   const temLivros = parceirosComReceita.length > 0
 
   // Só os meses com dados da corretora: do primeiro com base ou giro até o mês de referência
@@ -130,6 +135,8 @@ export async function AbaMeses({ ctx, todas }: { ctx: Contexto; todas: boolean }
         { label: 'operações de ações e cripto (day trade)', valores: col(m => m?.acoes_operacoes ?? null), fmt: nn, destaque: 'sub', total: true, so: 'todas' } as Linha,
       ] : []),
       ...(atp ? [] : [{ label: `Incentivo ${ctx.label}`, valores: col(m => m?.incentivo ?? null), fmt: rr, total: true } as Linha]),
+      ...(bovespaNaReceita ? [{ label: 'Bovespa (ações)', valores: porMes(m => bovespaDe(m)), fmt: rr, total: true } as Linha] : []),
+      ...(protecoesNaReceita ? [{ label: 'Consórcio e seguro', valores: porMes(m => protecoesDe(m)?.parte ?? 0), fmt: rr, total: true } as Linha] : []),
       // com cadeia de repasse o resultado vem no bloco seguinte; sem ela, a receita total é o resultado
       { label: comRepasse ? 'Receita do giro' : 'Receita total', valores: col(m => (m ? eco.receitaTotal(m) : null)), fmt: rr, destaque: comRepasse ? 'bold' : 'total', total: true },
     ],
@@ -137,8 +144,8 @@ export async function AbaMeses({ ctx, todas }: { ctx: Contexto; todas: boolean }
 
   // A mesma ordem do fechamento mensal: bruta → líquida → comissão → Delta → imposto → parceiros → líquida
   const rep = (fn: (r: ReturnType<typeof repasseDe>, m: PainelMensalRow) => number | null) => col(m => (m ? fn(repasseDe(m), m) : null))
-  // fora do giro e Banking: uma linha no essencial (o líquido) e os quatro passos em "todas as linhas"
-  const quatro = (nome: string, curto: string, de: (mes: string) => ReturnType<typeof foraDe>, rotulo: string): Linha[] => [
+  // fora do giro, Banking e consórcio e seguro: uma linha no essencial (o líquido) e os quatro passos em "todas as linhas"
+  const quatro = (nome: string, curto: string, de: (mes: string) => { comissao: number; parte: number; imposto: number; liquida: number } | null, rotulo: string): Linha[] => [
     { label: `${nome} (líquido)`, valores: porMes(m => de(m)?.liquida ?? null), fmt: rc, total: true, so: 'principal' },
     { label: `${nome}: comissão do ${ctx.label} (${rotulo})`, valores: porMes(m => de(m)?.comissao ?? null), fmt: rc, total: true, so: 'todas' },
     { label: `parte do escritório no ${curto}`, valores: porMes(m => de(m)?.parte ?? null), fmt: rc, destaque: 'sub', total: true, so: 'todas' },
@@ -227,6 +234,7 @@ export async function AbaMeses({ ctx, todas }: { ctx: Contexto; todas: boolean }
       ...(temExtras ? [{ label: 'Líquido do giro', valores: rep(r => r.liquido), fmt: rr, destaque: 'bold', total: true } as Linha] : []),
       ...(temFora ? quatro('Fora do giro', 'fora do giro', foraDe, 'CDB, saldo remunerado, aluguel, fundos…') : []),
       ...(temBanking ? quatro('Banking', 'Banking', bankingDe, 'cartão, saldo remunerado e outros produtos bancários') : []),
+      ...(temProtecoesNaComissao ? quatro('Consórcio e seguro', 'consórcio e seguro', protecoesNaComissao, 'cartas e parcelas de seguro') : []),
       { label: 'Comissão líquida do escritório', valores: rep((r, m) => liquidoCom(m.mes_ref, r.liquido)), fmt: rr, destaque: 'total', total: true },
       ...linhasCustos,
       // nos meses com custo, cada sócio leva a sua parte do resultado depois dos custos (negativa = quanto cobre)
@@ -285,7 +293,8 @@ export async function AbaMeses({ ctx, todas }: { ctx: Contexto; todas: boolean }
       A comissão segue o fechamento mensal do {ctx.label} (Parâmetros): no mês já fechado vale o percentual que o {ctx.label} pagou; nos outros, as faixas.
       {todas && ` A receita bruta do ${ctx.label} é maior que a receita do giro porque o preço cobrado do cliente embute ${fmtPct(cfg.impostosEmbutidosPct, 2)} de impostos e a tarifa cadastrada (R$/lote) é o valor sem eles.`}
       {todas && temLivros && ' Os clientes de parceiros com participação na comissão seguem a divisão combinada com cada parceiro: imposto, parte do parceiro e o que fica para o escritório.'}
-      {temExtras && ' O fora do giro e o Banking vêm das planilhas do mês (Importar), já com a parte do escritório e o imposto de lá.'}
+      {(temFora || temBanking) && ' O fora do giro e o Banking vêm das planilhas do mês (Importar), já com a parte do escritório e o imposto de lá.'}
+      {temProtecoesNaComissao && ' O consórcio e o seguro vêm do cadastro na ficha do cliente (aba Carteira), pela regra de Parâmetros; no cliente de parceiro, pela divisão do fora do giro.'}
       {temCustos && (nomesEquipe.length
         ? ' Os custos do escritório vêm de Parâmetros. No mês em andamento, os custos mensais são os do mês inteiro e a equipe é o valor de hoje.'
         : ' Os custos do escritório vêm de Parâmetros; no mês em andamento entram os do mês inteiro.')}
@@ -308,7 +317,7 @@ export async function AbaMeses({ ctx, todas }: { ctx: Contexto; todas: boolean }
 
       <Panel className="max-md:order-last" title="Lotes, receita e clientes ativos"
         subtitle={<>
-          <span className="max-md:hidden">{`${periodo} · receita = corretagem + zeragem${atp ? '' : ' + incentivo'}`}</span>
+          <span className="max-md:hidden">{`${periodo} · receita = corretagem + zeragem${atp ? '' : ' + incentivo'}${bovespaNaReceita ? ' + Bovespa' : ''}${protecoesNaReceita ? ' + consórcio e seguro' : ''}`}</span>
           {/* no celular os dois eixos não dizem o que medem: uma linha curta diz */}
           <span className="md:hidden">Barras: lotes. Linha: receita em R$.</span>
         </>}>

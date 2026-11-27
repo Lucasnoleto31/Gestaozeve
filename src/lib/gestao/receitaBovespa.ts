@@ -132,13 +132,21 @@ export function comBovespa<T extends ClienteRow>(clientes: T[], porCliente: Map<
 // diaBov = até que dia o Bovespa do mês foi lançado. No mesmo dia dos lotes (ou sem saber), o Bovespa segue o
 // ritmo do giro; em outro dia, segue o ritmo linear dos dias úteis até ele: no começo do mês o fator do giro passa
 // de 10, e um dia de diferença entre o arquivo de lotes e o BOVESPA dobraria ou cortaria o Bovespa previsto.
+// O fator que leva o Bovespa do mês ao fim do mês (1 fora do mês parcial) e a fração do mês que o Bovespa já cobre
+// (para o "mesmo ponto" do mês anterior): pelo ritmo do giro quando o BOVESPA foi lançado até o dia dos lotes (ou
+// não se sabe); pelo ritmo linear dos dias úteis até o último dia dele, quando é outro dia
+export function fatorDoBovespa(p: ProjecaoMes, diaBov?: string | null): { fator: number; fracao: number | null } {
+  const outroDia = p.parcial && !!diaBov && !!p.ultimaData && diaBov !== p.ultimaData && `${diaBov.slice(0, 7)}-01` === p.mesRef
+  if (!outroDia) return { fator: p.fator.receita, fracao: null }
+  const k = Math.min(p.diasTotal, Math.max(1, diasUteis(p.mesRef, diaBov!)))
+  return { fator: p.diasTotal / k, fracao: k / p.diasTotal }
+}
+
 export function projecaoComBovespa(p: ProjecaoMes, bovMes: number, bovAnterior: number, diaBov?: string | null): ProjecaoMes {
   if (!(bovMes > 0) && !(bovAnterior > 0)) return p
   const r = p.receita
-  const outroDia = p.parcial && !!diaBov && !!p.ultimaData && diaBov !== p.ultimaData && `${diaBov.slice(0, 7)}-01` === p.mesRef
-  const kBov = outroDia ? Math.min(p.diasTotal, Math.max(1, diasUteis(p.mesRef, diaBov!))) : 0
-  const f = outroDia ? p.diasTotal / kBov : p.fator.receita
-  const fracAnterior = outroDia ? kBov / p.diasTotal : r.anteriorTotal && r.anteriorMesmoPonto != null ? r.anteriorMesmoPonto / r.anteriorTotal : 1
+  const { fator: f, fracao } = fatorDoBovespa(p, diaBov)
+  const fracAnterior = fracao ?? (r.anteriorTotal && r.anteriorMesmoPonto != null ? r.anteriorMesmoPonto / r.anteriorTotal : 1)
   const realizado = r.realizado + bovMes, projetado = r.projetado + bovMes * f
   return {
     ...p,

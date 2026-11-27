@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  REGRAS_PADRAO, comissaoConsorcio, comissaoSeguro, doMes, gravarRegraConsorcio, gravarRegraSeguro,
-  lerRegraConsorcio, lerRegraSeguro, somaParcelas, textoRegraConsorcio, textoRegraSeguro,
+  REGRAS_PADRAO, comParceiro, comissaoConsorcio, comissaoSeguro, dividirComParceiro, doMes, gravarRegraConsorcio, gravarRegraSeguro,
+  lerRegraConsorcio, lerRegraSeguro, parcelasDaCorretora, protecoesPorMes, somaParcelas, textoRegraConsorcio, textoRegraSeguro,
 } from './consorcioSeguro'
 
 describe('regras de consórcio e seguro', () => {
@@ -72,5 +72,41 @@ describe('comissão do seguro', () => {
     const ps = comissaoSeguro({ premio_mensal: 200, inicio: '2026-11-05' }, { pctParcela: 50, meses: 24, pctZeve: 100 })
     expect(doMes(ps, '2027-01-01').liquida).toBe(100)
     expect(doMes(ps, '2030-01-01').liquida).toBe(0)
+  })
+})
+
+describe('cliente de parceiro do BTG (a divisão do fora do giro)', () => {
+  const ATUAL = { nome: 'Atual Capital', pctParceiro: 50, pctEscritorio: 70 }
+  it('consórcio de R$ 100 mil: parceiro R$ 835,00 e Zeve R$ 584,50 (cliente direto: Zeve R$ 835,00)', () => {
+    const [p] = comissaoConsorcio({ valor_carta: 100000, inicio: '2026-11-18' }, { pctCarta: 2, pctZeve: 50 }, 16.5)
+    expect(dividirComParceiro(p, ATUAL, 16.5)).toEqual({ mes: '2026-11-01', bruta: 2000, parte: 700, imposto: 115.5, liquida: 584.5, parceiro: 835 })
+    expect(comParceiro([p], null, 16.5)).toEqual([{ ...p, parceiro: 0 }])
+  })
+  it('seguro de R$ 200: parceiro R$ 41,75 por mês (cliente direto: Zeve R$ 25,05)', () => {
+    const [p] = comissaoSeguro({ premio_mensal: 200, inicio: '2026-11-05' }, { pctParcela: 50, meses: 24, pctZeve: 30 }, 16.5)
+    const d = dividirComParceiro(p, ATUAL, 16.5)
+    expect([d.bruta, d.parte, d.parceiro]).toEqual([100, 35, 41.75])
+    expect(d.liquida).toBeCloseTo(29.22, 2)   // 35 menos o imposto de 16,5 % (R$ 5,78), em centavos como a aba Carteira
+  })
+})
+
+describe('parcelas da corretora', () => {
+  const regras = { consorcio: { pctCarta: 2, pctZeve: 50 }, seguro: { pctParcela: 50, meses: 24, pctZeve: 30 }, impostoPct: 16.5 }
+  it('cada consórcio e seguro vira parcelas até o mês corrente; o cliente de parceiro leva a divisão dele', () => {
+    const ps = parcelasDaCorretora(
+      [{ cliente_id: 'a', valor_carta: 100000, inicio: '2026-11-18' }, { cliente_id: 'b', valor_carta: 50000, inicio: '2027-02-01' }],
+      [{ cliente_id: 'a', premio_mensal: 200, inicio: '2026-11-05', fim: null }],
+      regras, id => (id === 'a' ? { nome: 'Atual Capital', pctParceiro: 50, pctEscritorio: 70 } : null), '2026-12-01',
+    )
+    expect(ps.map(p => `${p.tipo} ${p.cliente_id} ${p.mes} ${p.liquida} ${p.parceiro}`)).toEqual([
+      'consorcio a 2026-11-01 584.5 835', 'seguro a 2026-11-01 29.22 41.75', 'seguro a 2026-12-01 29.22 41.75',
+    ])
+    const m = protecoesPorMes(ps)
+    expect(m.get('2026-11-01')).toEqual({ comissao: 2100, parte: 735, imposto: 121.28, liquida: 613.72, parceiro: 876.75 })
+    expect(m.get('2026-12-01')?.liquida).toBe(29.22)
+    expect(protecoesPorMes([]).size).toBe(0)
+  })
+  it('sem regra (XP) nada entra', () => {
+    expect(parcelasDaCorretora([{ cliente_id: 'a', valor_carta: 100000, inicio: '2026-11-18' }], [], { consorcio: null, seguro: null, impostoPct: 0 }, () => null, '2026-12-01')).toEqual([])
   })
 })

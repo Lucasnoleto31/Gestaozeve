@@ -105,3 +105,58 @@ export function somaParcelas(ps: readonly Parcela[]): Omit<Parcela, 'mes'> {
 
 // As parcelas de um mês ('AAAA-MM-01'), somadas; zero quando não há
 export const doMes = (ps: readonly Parcela[], mes: string) => somaParcelas(ps.filter(p => p.mes === mes))
+
+// ── Cliente de parceiro com participação (BTG) ─────────────────────────────────
+// Lucas, 27/11/2026 ("Confirmo, pode seguir"): consórcio e seguro de cliente de parceiro seguem a mesma divisão do
+// fora do giro no Fechamento (gruposDasLinhas, banking.ts): da bruta (o que o BTG paga ao escritório) o parceiro
+// leva pctParceiro % do que sobra depois do imposto, e a Zeve fica com pctEscritorio % do restante, menos o imposto.
+// Carta de R$ 100 mil (2 % = R$ 2.000) de cliente da Atual Capital (50:70): parceiro R$ 835,00, Zeve R$ 584,50.
+export type ParcelaDividida = Parcela & { parceiro: number }
+export type ParceiroDaParcela = { nome: string; pctParceiro: number; pctEscritorio: number }
+export function dividirComParceiro(p: Parcela, parceiro: ParceiroDaParcela, impostoPct: number): ParcelaDividida {
+  const q = parcela(p.mes, p.bruta, ((100 - parceiro.pctParceiro) * parceiro.pctEscritorio) / 100, impostoPct)
+  return { ...q, parceiro: centavos((p.bruta * (1 - impostoPct / 100) * parceiro.pctParceiro) / 100) }
+}
+// Sem parceiro, a parcela fica como está (parte do parceiro zero)
+export const comParceiro = (ps: readonly Parcela[], parceiro: ParceiroDaParcela | null, impostoPct: number): ParcelaDividida[] =>
+  ps.map(p => (parceiro ? dividirComParceiro(p, parceiro, impostoPct) : { ...p, parceiro: 0 }))
+
+// ── As parcelas de uma corretora ───────────────────────────────────────────────
+// Cada consórcio e seguro vendido pela corretora vira parcelas por mês, pela regra dela (e, no cliente de parceiro,
+// pela divisão acima), até o mês `ate` (o seguro tem parcelas futuras, que ainda não entraram).
+export type ParcelaCliente = ParcelaDividida & { cliente_id: string; tipo: 'consorcio' | 'seguro' }
+export type RegrasDeUmaCorretora = { consorcio: RegraConsorcio | null; seguro: RegraSeguro | null; impostoPct: number }
+export function parcelasDaCorretora(
+  consorcios: readonly { cliente_id: string; valor_carta: number; inicio: string }[],
+  seguros: readonly { cliente_id: string; premio_mensal: number; inicio: string; fim: string | null }[],
+  regras: RegrasDeUmaCorretora,
+  parceiroDe: (clienteId: string) => ParceiroDaParcela | null,
+  ate: string,
+): ParcelaCliente[] {
+  const out: ParcelaCliente[] = []
+  for (const c of consorcios) {
+    for (const p of comParceiro(comissaoConsorcio(c, regras.consorcio, regras.impostoPct), parceiroDe(c.cliente_id), regras.impostoPct)) {
+      if (p.mes <= ate) out.push({ ...p, cliente_id: c.cliente_id, tipo: 'consorcio' })
+    }
+  }
+  for (const s of seguros) {
+    for (const p of comParceiro(comissaoSeguro(s, regras.seguro, regras.impostoPct), parceiroDe(s.cliente_id), regras.impostoPct)) {
+      if (p.mes <= ate) out.push({ ...p, cliente_id: s.cliente_id, tipo: 'seguro' })
+    }
+  }
+  return out
+}
+
+// Por mês, somando os clientes: comissao = a bruta (o que a corretora paga), parte e líquida da Zeve, a do parceiro
+export type ProtecoesDoMes = { comissao: number; parte: number; imposto: number; liquida: number; parceiro: number }
+export function protecoesPorMes(ps: readonly ParcelaCliente[]): Map<string, ProtecoesDoMes> {
+  const out = new Map<string, ProtecoesDoMes>()
+  for (const p of ps) {
+    const m = out.get(p.mes) ?? { comissao: 0, parte: 0, imposto: 0, liquida: 0, parceiro: 0 }
+    out.set(p.mes, {
+      comissao: centavos(m.comissao + p.bruta), parte: centavos(m.parte + p.parte), imposto: centavos(m.imposto + p.imposto),
+      liquida: centavos(m.liquida + p.liquida), parceiro: centavos(m.parceiro + p.parceiro),
+    })
+  }
+  return out
+}

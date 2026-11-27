@@ -4,10 +4,13 @@
 // servidor. A posição de cada corretora (ações, renda fixa, fundos…) entra quando os arquivos de posição
 // (DIVERSIFICADOR da Genial, relatório do BTG) forem importados.
 import type { Contexto } from '@/lib/gestao/pagina'
-import { protecoesDoCliente, regrasDeProtecao, type RegrasDaCorretora } from '@/lib/gestao/consultasCarteira'
-import { comissaoConsorcio, comissaoSeguro, somaParcelas, textoRegraConsorcio, textoRegraSeguro, type Parcela } from '@/lib/gestao/consorcioSeguro'
+import { parceiroDoCliente, protecoesDoCliente, regrasDeProtecao, type RegrasDaCorretora } from '@/lib/gestao/consultasCarteira'
+import {
+  comParceiro, comissaoConsorcio, comissaoSeguro, somaParcelas, textoRegraConsorcio, textoRegraSeguro,
+  type Parcela, type ParcelaDividida, type ParceiroDaParcela,
+} from '@/lib/gestao/consorcioSeguro'
 import { mesCurto } from '@/lib/gestao/meses'
-import { CORRETORA_LABEL } from '@/lib/corretoras'
+import { CORRETORA_LABEL, type Corretora } from '@/lib/corretoras'
 import { r0 } from '@/components/gestao/Celulas'
 import { Panel } from '@/components/ui/Panel'
 import { ConsorciosSeguros, type ItemProtecao } from './ConsorciosSeguros'
@@ -24,32 +27,41 @@ function textoDaComissao(ps: Parcela[]): string {
   const iguais = ps.every(p => p.liquida === ps[0].liquida)
   return `${iguais ? `${r0(ps[0].liquida)} por mês` : `${ps.length} parcelas`}, de ${mesCurto(ps[0].mes)} a ${mesCurto(ps[ps.length - 1].mes)}`
 }
-// a regra e, onde há imposto do escritório (BTG), quanto era antes dele
-function dicaDaComissao(regraTexto: string | null, ps: Parcela[], r: RegrasDaCorretora): string {
-  const t = somaParcelas(ps)
-  return [regraTexto ? `Regra: ${regraTexto}.` : null, r.impostoPct > 0 && ps.length ? `Antes do imposto de ${pct(r.impostoPct)}: ${r0(t.parte)}.` : null].filter(Boolean).join(' ')
+// a regra, no cliente de parceiro do BTG a parte do parceiro (a divisão do fora do giro) e, onde há imposto do
+// escritório (BTG), quanto era antes dele
+function dicaDaComissao(regraTexto: string | null, ps: ParcelaDividida[], r: RegrasDaCorretora, parceiro: ParceiroDaParcela | null): string {
+  const t = somaParcelas(ps), doParceiro = ps.reduce((s, p) => s + p.parceiro, 0)
+  return [
+    regraTexto ? `Regra: ${regraTexto}.` : null,
+    parceiro && ps.length ? `Cliente de ${parceiro.nome}: o parceiro leva ${r0(doParceiro)}, e a Zeve ${pct(((100 - parceiro.pctParceiro) * parceiro.pctEscritorio) / 100)} da comissão, pela divisão do fora do giro.` : null,
+    r.impostoPct > 0 && ps.length ? `Antes do imposto de ${pct(r.impostoPct)}: ${r0(t.parte)}.` : null,
+  ].filter(Boolean).join(' ')
 }
 
 export async function AbaCarteira({ ctx, id, admin }: { ctx: Contexto; id: string; admin: boolean }) {
   const [protecoes, regras] = await Promise.all([protecoesDoCliente(id), regrasDeProtecao()])
+  // o parceiro com participação do cliente em cada corretora que vendeu (só o BTG tem a divisão)
+  const vendedoras = [...new Set([...protecoes.consorcios, ...protecoes.seguros].map(x => x.vendido_por))]
+  const parceiros = new Map<Corretora, ParceiroDaParcela | null>(await Promise.all(vendedoras.map(async v => [v, await parceiroDoCliente(v, id)] as const)))
+  const parceiroDe = (v: Corretora) => parceiros.get(v) ?? null
 
   const itens: ItemProtecao[] = [
     ...protecoes.consorcios.map(c => {
-      const r = regras[c.vendido_por], ps = comissaoConsorcio(c, r.consorcio, r.impostoPct)
+      const r = regras[c.vendido_por], ps = comParceiro(comissaoConsorcio(c, r.consorcio, r.impostoPct), parceiroDe(c.vendido_por), r.impostoPct)
       return {
         tipo: 'consorcio' as const, id: c.id, vendido_por: c.vendido_por, titulo: c.administradora ? `Consórcio · ${c.administradora}` : 'Consórcio',
         valor: c.valor_carta, rotuloValor: 'carta', mensal: c.parcela, inicio: c.inicio, fim: c.fim, observacao: c.observacao,
-        comissao: somaParcelas(ps).liquida, comissaoTexto: textoDaComissao(ps), comissaoDica: dicaDaComissao(r.consorcio ? textoRegraConsorcio(r.consorcio) : null, ps, r),
+        comissao: somaParcelas(ps).liquida, comissaoTexto: textoDaComissao(ps), comissaoDica: dicaDaComissao(r.consorcio ? textoRegraConsorcio(r.consorcio) : null, ps, r, parceiroDe(c.vendido_por)),
         campos: { vendido_por: c.vendido_por, administradora: c.administradora ?? '', valor_carta: valorDoForm(c.valor_carta), parcela: valorDoForm(c.parcela), inicio: c.inicio, fim: c.fim ?? '', observacao: c.observacao ?? '' },
       }
     }),
     ...protecoes.seguros.map(s => {
-      const r = regras[s.vendido_por], ps = comissaoSeguro(s, r.seguro, r.impostoPct)
+      const r = regras[s.vendido_por], ps = comParceiro(comissaoSeguro(s, r.seguro, r.impostoPct), parceiroDe(s.vendido_por), r.impostoPct)
       const nome = s.tipo ? `Seguro ${s.tipo.toLowerCase()}` : 'Seguro'
       return {
         tipo: 'seguro' as const, id: s.id, vendido_por: s.vendido_por, titulo: s.seguradora ? `${nome} · ${s.seguradora}` : nome,
         valor: s.capital_segurado, rotuloValor: 'capital', mensal: s.premio_mensal, inicio: s.inicio, fim: s.fim, observacao: s.observacao,
-        comissao: somaParcelas(ps).liquida, comissaoTexto: textoDaComissao(ps), comissaoDica: dicaDaComissao(r.seguro ? textoRegraSeguro(r.seguro) : null, ps, r),
+        comissao: somaParcelas(ps).liquida, comissaoTexto: textoDaComissao(ps), comissaoDica: dicaDaComissao(r.seguro ? textoRegraSeguro(r.seguro) : null, ps, r, parceiroDe(s.vendido_por)),
         campos: { vendido_por: s.vendido_por, tipo: s.tipo ?? '', seguradora: s.seguradora ?? '', capital_segurado: valorDoForm(s.capital_segurado), premio_mensal: valorDoForm(s.premio_mensal), inicio: s.inicio, fim: s.fim ?? '', observacao: s.observacao ?? '' },
       }
     }),

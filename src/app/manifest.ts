@@ -11,7 +11,7 @@ export default function manifest(): MetadataRoute.Manifest {
     scope: '/',
     display: 'standalone',
     orientation: 'portrait',
-    background_color: '#ffffff',
+    background_color: '#0d1e95',   // o azul do logotipo: a tela de abertura do app no Android fica da cor do ícone
     theme_color: '#0b0b0b',
     lang: 'pt-BR',
     icons: [

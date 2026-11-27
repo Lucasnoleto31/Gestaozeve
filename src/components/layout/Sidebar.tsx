@@ -121,7 +121,7 @@ export function Sidebar({ role, nome, corretoraPadrao, corretoras }: { role: Rol
     >
       {/* Marca */}
       <div className="flex h-14 items-center gap-2.5 px-4">
-        <Marca className="h-6 w-8 shrink-0" />
+        <Marca className="h-7 w-7 shrink-0" />
         <div className="min-w-0 leading-tight">
           <p className="text-dense font-semibold tracking-tight">Zeve Controle</p>
           <p className="text-micro text-fg-subtle">Genial · XP · BTG</p>

@@ -78,16 +78,18 @@ export type ColunaCliente =
   | 'nome' | 'momento' | 'nivel' | 'media_3m' | 'documento' | 'conta' | 'contas' | 'status' | 'assessor' | 'responsavel' | 'ativador' | 'contato'
   | 'telefone' | 'tarifa' | 'grupo' | 'migracao' | 'entrada' | 'parceiro' | 'lotes_mes' | 'receita_mes' | 'lotes_12m' | 'receita_12m' | 'ultimo_giro' | 'alertas'
   | 'outra'   // giro em outra corretora do escritório
+  | 'saldo_conta' | 'saldo_variacao' | 'patrimonio'   // posição do BTG (S68)
 export type ColunaDaVisao = readonly [ColunaCliente, ('p2' | 'p3')?]
 
-export const VISOES_CLIENTES = ['resumo', 'atendimento', 'giro', 'cadastro'] as const
+export const VISOES_CLIENTES = ['resumo', 'atendimento', 'giro', 'cadastro', 'carteira'] as const
 export type VisaoClientes = (typeof VISOES_CLIENTES)[number]
-export const VISAO_ROTULO: Record<VisaoClientes, string> = { resumo: 'Resumo', atendimento: 'Atendimento', giro: 'Giro e receita', cadastro: 'Cadastro' }
+export const VISAO_ROTULO: Record<VisaoClientes, string> = { resumo: 'Resumo', atendimento: 'Atendimento', giro: 'Giro e receita', cadastro: 'Cadastro', carteira: 'Carteira' }
 // A escolha da pessoa fica num cookie de um ano (fora do prefixo dos filtros, que a saída apaga).
 // O nome mudou em 16/11/2026 junto com as visões: quem tinha "Todas" guardada volta para o Resumo.
+// A Carteira (27/11/2026) só existe onde há posição importada (comCarteira): fora dela, quem a guardou vê o Resumo.
 export const COOKIE_VISAO_CLIENTES = 'zv_clientes_visao'
-export const visaoClientes = (v: string | null | undefined): VisaoClientes =>
-  ((VISOES_CLIENTES as readonly string[]).includes(String(v)) ? (v as VisaoClientes) : 'resumo')
+export const visaoClientes = (v: string | null | undefined, comCarteira = false): VisaoClientes =>
+  ((VISOES_CLIENTES as readonly string[]).includes(String(v)) && (v !== 'carteira' || comCarteira) ? (v as VisaoClientes) : 'resumo')
 
 // No celular cabem o nome e mais uma coluna sem rolar de lado: por isso toda visão tem só duas colunas
 // sem marca. O estado ("Como está") é sempre p2; no celular ele desce para baixo do nome.
@@ -100,6 +102,10 @@ export const COLUNAS_DA_VISAO: Record<VisaoClientes, readonly ColunaDaVisao[]> =
   giro: [['nome'], ['momento', 'p2'], ['nivel', 'p2'], ['lotes_mes'], ['receita_mes', 'p2'], ['lotes_12m', 'p2'], ['receita_12m', 'p2'], ['ultimo_giro', 'p3'], ['outra', 'p3']],
   // os dados da conta
   cadastro: [['nome'], ['documento', 'p2'], ['conta'], ['contas', 'p3'], ['status', 'p2'], ['tarifa', 'p2'], ['grupo', 'p2'], ['migracao', 'p2'], ['entrada', 'p3'], ['parceiro', 'p3'], ['alertas', 'p2']],
+  // quem está com dinheiro na corretora (S68): o saldo em conta do dia, quanto mudou, o patrimônio e como falar
+  // com o cliente (Lucas, 27/11/2026: "procurar oportunidades para quem está com o saldo na corretora"). Sete
+  // colunas, o máximo do DESIGN.md; as classes de cada um ficam na ficha.
+  carteira: [['nome'], ['saldo_conta'], ['saldo_variacao', 'p2'], ['patrimonio', 'p2'], ['telefone', 'p2'], ['contato', 'p3'], ['responsavel', 'p3']],
 }
 
 // No Resumo as colunas acompanham o grupo escolhido: cada grupo mostra o que importa nele (quem nunca
@@ -131,6 +137,9 @@ const ORDEM_DO_GRUPO: Record<Momento, OrdemClientes> = {
   nunca: { col: 'data_migracao', dir: 'desc' }, abertura: { col: 'data_entrada', dir: 'desc' }, recusou: { col: 'nome', dir: 'asc' },
 }
 export const ordemDoGrupo = (momento: string): OrdemClientes => (ehMomento(momento) ? ORDEM_DO_GRUPO[momento] : { col: 'lotes_mes', dir: 'desc' })
+// Na Carteira, todo grupo abre por quem tem mais saldo em conta: é a lista das oportunidades
+export const ORDEM_CARTEIRA: OrdemClientes = { col: 'saldo_conta', dir: 'desc' }
+export const ordemPadrao = (visao: VisaoClientes, momento: string): OrdemClientes => (visao === 'carteira' ? ORDEM_CARTEIRA : ordemDoGrupo(momento))
 
 // Ordena sem mexer na lista original; quem não tem o valor vai para o fim nos dois sentidos, e o empate
 // mantém a ordem em que a lista chegou (do banco: mais lotes em 12 meses primeiro)

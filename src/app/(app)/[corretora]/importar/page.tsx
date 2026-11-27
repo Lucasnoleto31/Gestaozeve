@@ -8,6 +8,9 @@ import { extrasAplicados } from '@/lib/gestao/consultasBanking'
 import { getProfile } from '@/lib/auth/getProfile'
 import { temListaPropria } from '@/lib/corretoras'
 import { fmtDataHoraPt, fmtNum } from '@/lib/format'
+import { fmtDate, hojeBrasil } from '@/lib/periodo'
+import { posicaoPorDia, posicaoSemCliente } from '@/lib/gestao/consultasCarteira'
+import { resumoDaBase, temPosicao } from '@/lib/gestao/carteira'
 import { PageBody, PageHeader } from '@/components/ui/PageHeader'
 import { KpiCard, KpiRow } from '@/components/ui/Kpi'
 import { RecolheNoCelular } from '@/components/ui/RecolheNoCelular'
@@ -19,6 +22,7 @@ import { FechamentoBtg } from './FechamentoBtg'
 import { BankingDelta } from './BankingDelta'
 import { HistoricoImportacoes } from './HistoricoImportacoes'
 import { NaoCadastrados } from './NaoCadastrados'
+import { PosicaoBtg } from './PosicaoBtg'
 
 export default async function ImportarPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   const ctx = await contexto(params, searchParams)
@@ -26,11 +30,15 @@ export default async function ImportarPage({ params, searchParams }: { params: P
   if (profile?.role !== 'admin') redirect(`${ctx.base}/painel`)
   const { corretora, base } = ctx
   const fechamentoNaTela = temListaPropria(corretora)   // BTG: o fechamento mensal entra pela planilha do BTG
-  const [historico, naoCad, par, kpis, fechamentos, extras] = await Promise.all([
+  const posicaoNaTela = temPosicao(corretora)           // BTG: a posição e o saldo em conta de cada dia (S68)
+  const [historico, naoCad, par, kpis, fechamentos, extras, diasPosicao, semClientePosicao] = await Promise.all([
     importacoesLista(corretora), lotesNaoCadastrados(corretora), parametrosDaCorretora(corretora), painelKpis(corretora, null),
     fechamentoNaTela ? fechamentosAplicados(corretora) : Promise.resolve([]),
     fechamentoNaTela ? extrasAplicados(corretora) : Promise.resolve([]),   // o que o BTG paga fora dos lotes: fora do giro e Banking
+    posicaoNaTela ? posicaoPorDia(corretora) : Promise.resolve([]),
+    posicaoNaTela ? posicaoSemCliente(corretora) : Promise.resolve([]),
   ])
+  const posicao = posicaoNaTela ? resumoDaBase(diasPosicao) : null
   const modoZeragem = par.parametros.find(p => p.chave === 'modo_zeragem')?.valor ?? 'ZERAGEM'
   const zeragemManual = (par.parametros.find(p => p.chave === 'zeragem_manual')?.valor ?? '').trim().toUpperCase() === 'SIM'
   // A frase do celular usa só o que a página já carregou: os cartões, as contas sem cliente e o histórico
@@ -71,6 +79,11 @@ export default async function ImportarPage({ params, searchParams }: { params: P
         </KpiRow>
         </RecolheNoCelular>
         <Importador corretora={corretora} label={ctx.label} modoZeragem={modoZeragem} />
+        {/* BTG: o saldo em conta de cada dia e o patrimônio por classe (S68), logo depois dos lotes: também é de todo dia */}
+        {posicao && (
+          <PosicaoBtg corretora={corretora} base={base} hoje={fmtDate(hojeBrasil())}
+            ultimoSaldo={posicao.saldo?.data ?? null} ultimaBase={posicao.pl?.data ?? null} semCliente={semClientePosicao} />
+        )}
         {/* BTG: os dois envios do mês e o que já foi gravado ficam numa linha só no celular (é uma vez por mês);
             o espaçamento de dentro repete o da página, então o computador fica igual */}
         {fechamentoNaTela && (

@@ -16,7 +16,8 @@ const FMT: Record<Formato, (v: number) => string> = { num: fmtNum, brl: fmtBRL, 
 const compacto = (v: number) => (Math.abs(v) >= 1_000_000 ? `${(v / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}M`
   : Math.abs(v) >= 1000 ? `${(v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 0 })}k` : fmtNum(v))
 
-export type Serie = { key: string; nome: string; cor?: string; tipo?: 'bar' | 'line'; eixo?: 'esq' | 'dir'; empilhar?: string; formato?: Formato; tracejada?: boolean }
+// conectar: a linha passa por cima dos dias sem valor (a posição do BTG: o PL só existe nos dias com Base)
+export type Serie = { key: string; nome: string; cor?: string; tipo?: 'bar' | 'line'; eixo?: 'esq' | 'dir'; empilhar?: string; formato?: Formato; tracejada?: boolean; conectar?: boolean }
 // Linha de referência horizontal (uma meta, um teto) no eixo da esquerda. `ate` = rótulo da categoria onde a
 // linha termina (o prazo da meta); sem ele, atravessa o gráfico inteiro.
 export type LinhaDeReferencia = { valor: number; rotulo: string; ate?: string }
@@ -171,7 +172,7 @@ export function GraficoSeries({ dados, series, altura = 260, formato = 'num', fo
           const cor = corDe(s.cor, c, i, colorido)
           const rotulo = unica === s ? <LabelList dataKey={s.key} content={rotuloDoUltimo} /> : null
           return s.tipo === 'line'
-            ? <Line key={s.key} yAxisId={s.eixo === 'dir' ? 'dir' : 'esq'} type="monotone" dataKey={s.key} name={s.nome} stroke={cor} strokeWidth={2} strokeDasharray={s.tracejada ? '5 5' : undefined} dot={false} activeDot={{ r: 3 }} isAnimationActive={false}>{rotulo}</Line>
+            ? <Line key={s.key} yAxisId={s.eixo === 'dir' ? 'dir' : 'esq'} type="monotone" dataKey={s.key} name={s.nome} stroke={cor} strokeWidth={2} strokeDasharray={s.tracejada ? '5 5' : undefined} dot={false} activeDot={{ r: 3 }} connectNulls={s.conectar} isAnimationActive={false}>{rotulo}</Line>
             : <Bar key={s.key} yAxisId={s.eixo === 'dir' ? 'dir' : 'esq'} dataKey={s.key} name={s.nome} fill={`url(#${gradId(s.key)})`} stroke="none" background={s.empilhar || !comTrilho ? undefined : { fill: c.track }} stackId={s.empilhar} radius={s.empilhar ? 0 : [4, 4, 0, 0]} maxBarSize={36} isAnimationActive={false}>{rotulo}</Bar>
         })}
         {linhas?.map(l => {

@@ -20,16 +20,21 @@
 -- como era antes: SELECT public.recalcular_lotes('BTG');
 -- Depois deste script o aplicativo continua funcionando: a importação de Bovespa e o cadastro de consórcio e
 -- seguro voltam a avisar que a S65 ainda não rodou.
--- ORDEM: se a S66 (supabase-s66-giro-acoes.sql) estiver aplicada, rode antes o supabase-s66-giro-acoes-desfazer.sql.
+-- ORDEM: se a S66 (supabase-s66-giro-acoes.sql) estiver aplicada, rode antes o supabase-s66-giro-acoes-desfazer.sql;
+-- se a S68 (supabase-s68-posicao-saldo.sql) estiver aplicada, rode antes o supabase-s68-posicao-saldo-desfazer.sql.
 -- Sem isso este script para logo no começo, com um aviso, e não mexe em nada.
 -- ============================================================================
 
 -- 0. Trava: as contas da S66 leem bovespa_negocios e eh_futuro; apagar os dois com a S66 aplicada derrubaria
---    Clientes, ficha, Painel, Início, Ativação, Comissões e Funil
+--    Clientes, ficha, Painel, Início, Ativação, Comissões e Funil. A S68 grava importações do tipo 'carteira',
+--    que este script tira do CHECK: com ela aplicada, a posição ficaria sem como ser importada
 DO $$
 BEGIN
   IF to_regprocedure('public.giro_acoes(text)') IS NOT NULL OR to_regprocedure('public.eh_bolsa(text, date)') IS NOT NULL THEN
     RAISE EXCEPTION 'A S66 está aplicada: rode antes o supabase-s66-giro-acoes-desfazer.sql e depois este script';
+  END IF;
+  IF to_regclass('public.carteira_valores') IS NOT NULL THEN
+    RAISE EXCEPTION 'A S68 está aplicada: rode antes o supabase-s68-posicao-saldo-desfazer.sql e depois este script';
   END IF;
 END $$;
 

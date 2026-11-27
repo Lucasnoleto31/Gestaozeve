@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  COLUNAS_DA_VISAO, SEM_FILTRO_CLIENTES, VISOES_CLIENTES, chaveAlerta, colunasDaVisao, etiquetasDosFiltros, filtrosClientesDe, ordemDoGrupo, ordenarClientes, passaFiltros, semGrupo, telefoneCurto, visaoClientes,
+  COLUNAS_DA_VISAO, SEM_FILTRO_CLIENTES, VISOES_CLIENTES, chaveAlerta, colunasDaVisao, etiquetasDosFiltros, filtrosClientesDe, ordemDoGrupo, ordemPadrao, ordenarClientes, passaFiltros, semGrupo, telefoneCurto, visaoClientes,
   type FiltrosClientes,
 } from './listaClientes'
 
@@ -138,6 +138,21 @@ describe('visões de colunas', () => {
     expect(visaoClientes('todas')).toBe('resumo')
     expect(visaoClientes('xpto')).toBe('resumo')
     expect(visaoClientes(null)).toBe('resumo')
+  })
+
+  it('a Carteira só vale onde há posição; fora dela, quem a guardou vê o Resumo', () => {
+    expect(visaoClientes('carteira')).toBe('resumo')
+    expect(visaoClientes('carteira', false)).toBe('resumo')
+    expect(visaoClientes('carteira', true)).toBe('carteira')
+    expect(visaoClientes('giro', true)).toBe('giro')
+  })
+
+  it('a Carteira tem no máximo 7 colunas (DESIGN.md) e abre por quem tem mais saldo, em qualquer grupo', () => {
+    expect(COLUNAS_DA_VISAO.carteira.length).toBeLessThanOrEqual(7)
+    expect(COLUNAS_DA_VISAO.carteira.filter(([, prio]) => !prio).map(([id]) => id)).toEqual(['nome', 'saldo_conta'])
+    for (const m of ['', 'operando', 'risco', 'nunca']) expect(ordemPadrao('carteira', m)).toEqual({ col: 'saldo_conta', dir: 'desc' })
+    expect(ordemPadrao('resumo', 'risco')).toEqual(ordemDoGrupo('risco'))
+    expect(colunasDaVisao('carteira', 'operando')).toEqual(COLUNAS_DA_VISAO.carteira)
   })
 
   it('toda visão abre pelo nome, sem coluna repetida e com no máximo 11 colunas', () => {

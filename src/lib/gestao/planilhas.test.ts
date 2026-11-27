@@ -1,5 +1,54 @@
 import { describe, expect, it } from 'vitest'
-import { dataBR, dataHoraBR, lerClientes, lerLeads, lerLotes, numeroBR, resumoLotes } from './planilhas'
+import { dataBR, dataHoraBR, lerClientes, lerLeads, lerLotes, lerPosicaoBtg, numeroBR, resumoLotes } from './planilhas'
+
+// Posição do BTG (S68), com dado fictício no formato das planilhas (aba Export, conta com zeros à esquerda)
+describe('lerPosicaoBtg', () => {
+  const base = [
+    ['Conta', 'Nome', 'Assessor', 'PL Total', 'Conta Corrente', 'Fundos', 'Renda Fixa', 'Renda Variável', 'Previdência', 'Derivativos', 'Valor em Trânsito', 'Criptoativos', 'PL Declarado'],
+    ['000123456', 'Fulano', 'A1', 1000, 100, null, 600, 300, null, null, null, null, 50000],
+    ['000777', 'Beltrano', 'A1', null, null, null, null, null, null, null, null, null, null],
+    ['000888999', 'Ciclano', 'A1', 5000, -20, 0.001, null, null, null, null, null, null, null],
+    [null, null, null, null, null, null, null, null, null, null, null, null, null],
+  ]
+  it('reconhece a Base pelo PL e pelas classes; a conta perde os zeros; o nome e o PL declarado ficam de fora', () => {
+    const r = lerPosicaoBtg(base, 'Base BTG.xlsx')
+    if (!r.ok) throw new Error(r.erro)
+    expect(r.tipo).toBe('base')
+    expect(r.contas).toBe(3)
+    expect(r.total).toBe(6000)
+    expect(r.classes).toEqual(['pl', 'conta_corrente', 'fundos', 'renda_fixa', 'renda_variavel', 'previdencia', 'derivativos', 'transito', 'cripto'])
+    // a conta listada entra sempre no PL (vazio = zero); as outras classes só com valor (meio centavo não conta)
+    expect(r.linhas).toEqual([
+      { conta: '123456', classe: 'pl', valor: 1000 }, { conta: '123456', classe: 'conta_corrente', valor: 100 },
+      { conta: '123456', classe: 'renda_fixa', valor: 600 }, { conta: '123456', classe: 'renda_variavel', valor: 300 },
+      { conta: '777', classe: 'pl', valor: 0 },
+      { conta: '888999', classe: 'pl', valor: 5000 }, { conta: '888999', classe: 'conta_corrente', valor: -20 },
+    ])
+    expect(JSON.stringify(r)).not.toContain('Fulano')
+  })
+  it('reconhece o Saldo em CC pela coluna Saldo, com número em texto e linha de rodapé sem conta', () => {
+    const r = lerPosicaoBtg([['Conta', 'Nome', 'Saldo'], ['000123456', 'Fulano', '1.234,56'], [987654, 'Beltrano', -10], ['Total', null, 1224.56]], 'Saldo em CC (D 0).xlsx')
+    if (!r.ok) throw new Error(r.erro)
+    expect(r.tipo).toBe('saldo')
+    expect(r.linhas).toEqual([{ conta: '123456', classe: 'saldo', valor: 1234.56 }, { conta: '987654', classe: 'saldo', valor: -10 }])
+    expect(r.semConta).toBe(1)
+    expect(r.classes).toEqual(['saldo'])
+  })
+  it('o PL Total só tem "Valor": vale pelo nome do arquivo', () => {
+    const m = [['Conta', 'Nome', 'Valor'], ['000123456', 'Fulano', 1000], ['000123456', 'Fulano', 5]]
+    const r = lerPosicaoBtg(m, 'PL Total.xlsx')
+    if (!r.ok) throw new Error(r.erro)
+    expect(r.tipo).toBe('pl')
+    expect(r.repetidas).toBe(1)
+    expect(r.contas).toBe(1)
+    expect(lerPosicaoBtg(m, 'qualquer.xlsx').ok).toBe(false)
+  })
+  it('planilha sem conta ou sem valor reconhecido não passa (ex.: o cadastro)', () => {
+    expect(lerPosicaoBtg([['Conta', 'Nome', 'Cidade'], ['000123456', 'Fulano', 'X']], 'Informações.xlsx').ok).toBe(false)
+    expect(lerPosicaoBtg([['Cliente', 'Saldo'], ['Fulano', 10]], 'Saldo.xlsx').ok).toBe(false)
+    expect(lerPosicaoBtg([['Conta', 'Saldo']], 'Saldo.xlsx').ok).toBe(false)
+  })
+})
 
 describe('numeroBR / dataBR', () => {
   it('lê números em formato brasileiro e americano', () => {

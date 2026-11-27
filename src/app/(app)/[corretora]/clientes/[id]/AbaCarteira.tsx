@@ -1,10 +1,11 @@
 // Ficha do cliente › Carteira (pedido do Lucas, 27/11/2026: "o que ele tem e quanto % em cada classe").
-// Nesta primeira parte, o cadastro de consórcio e seguro (S65): são do cliente, aparecem nas fichas das duas
-// corretoras, e a comissão de cada um sai da regra de quem vendeu (consorcioSeguro.ts), calculada aqui no
-// servidor. A posição de cada corretora (ações, renda fixa, fundos…) entra quando os arquivos de posição
-// (DIVERSIFICADOR da Genial, relatório do BTG) forem importados.
+// Em cima, a posição: no BTG, o saldo em conta de cada dia e o patrimônio por classe (S68, Importar › Posição e
+// saldo do BTG); na Genial, quando o arquivo dela (DIVERSIFICADOR) chegar. Embaixo, o cadastro de consórcio e
+// seguro (S65): são do cliente, aparecem nas fichas das duas corretoras, e a comissão de cada um sai da regra de
+// quem vendeu (consorcioSeguro.ts), calculada aqui no servidor.
 import type { Contexto } from '@/lib/gestao/pagina'
-import { parceiroDoCliente, protecoesDoCliente, regrasDeProtecao, type RegrasDaCorretora } from '@/lib/gestao/consultasCarteira'
+import { parceiroDoCliente, posicaoDoClienteNaCorretora, protecoesDoCliente, regrasDeProtecao, type RegrasDaCorretora } from '@/lib/gestao/consultasCarteira'
+import { temPosicao } from '@/lib/gestao/carteira'
 import {
   comParceiro, comissaoConsorcio, comissaoSeguro, somaParcelas, textoRegraConsorcio, textoRegraSeguro,
   type Parcela, type ParcelaDividida, type ParceiroDaParcela,
@@ -14,6 +15,7 @@ import { CORRETORA_LABEL, type Corretora } from '@/lib/corretoras'
 import { r0 } from '@/components/gestao/Celulas'
 import { Panel } from '@/components/ui/Panel'
 import { ConsorciosSeguros, type ItemProtecao } from './ConsorciosSeguros'
+import { PosicaoCliente } from './PosicaoCliente'
 
 const pct = (n: number) => `${n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} %`
 const valorDoForm = (n: number | null) => (n == null ? '' : n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
@@ -39,7 +41,10 @@ function dicaDaComissao(regraTexto: string | null, ps: ParcelaDividida[], r: Reg
 }
 
 export async function AbaCarteira({ ctx, id, admin }: { ctx: Contexto; id: string; admin: boolean }) {
-  const [protecoes, regras] = await Promise.all([protecoesDoCliente(id), regrasDeProtecao()])
+  const comPosicao = temPosicao(ctx.corretora)
+  const [protecoes, regras, posicao] = await Promise.all([
+    protecoesDoCliente(id), regrasDeProtecao(), comPosicao ? posicaoDoClienteNaCorretora(ctx.corretora, id) : Promise.resolve(null),
+  ])
   // o parceiro com participação do cliente em cada corretora que vendeu (só o BTG tem a divisão)
   const vendedoras = [...new Set([...protecoes.consorcios, ...protecoes.seguros].map(x => x.vendido_por))]
   const parceiros = new Map<Corretora, ParceiroDaParcela | null>(await Promise.all(vendedoras.map(async v => [v, await parceiroDoCliente(v, id)] as const)))
@@ -70,10 +75,12 @@ export async function AbaCarteira({ ctx, id, admin }: { ctx: Contexto; id: strin
   return (
     <div className="grid gap-8">
       <Panel title={`Posição ${ctx.corretora === 'BTG' ? 'no' : 'na'} ${CORRETORA_LABEL[ctx.corretora]}`}
-        subtitle="Patrimônio, a data da posição e quanto há em cada classe (ações, renda fixa, fundos…).">
-        <p className="text-dense text-fg-muted">
-          A posição entra quando o arquivo da corretora for importado ({ctx.corretora === 'GENIAL' ? 'o DIVERSIFICADOR de cada dia' : 'o relatório de posição dos clientes'}).
-        </p>
+        subtitle={comPosicao ? 'O saldo em conta de cada dia (Saldo em CC D0) e o patrimônio por classe da última Base BTG.' : 'Patrimônio, a data da posição e quanto há em cada classe (ações, renda fixa, fundos…).'}>
+        {comPosicao ? <PosicaoCliente valores={posicao} /> : (
+          <p className="text-dense text-fg-muted">
+            A posição entra quando o arquivo da corretora for importado ({ctx.corretora === 'GENIAL' ? 'o DIVERSIFICADOR de cada dia' : 'o relatório de posição dos clientes'}).
+          </p>
+        )}
       </Panel>
       <ConsorciosSeguros clienteId={id} corretora={ctx.corretora} itens={itens} admin={admin} disponivel={protecoes.disponivel} />
     </div>

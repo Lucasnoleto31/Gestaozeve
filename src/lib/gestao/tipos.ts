@@ -53,6 +53,11 @@ export type ClienteRow = {
   ativador: string | null                    // atendente da campanha de ativação (S52); fora do responsável e da comissão
   contatos: number                           // contatos registrados com o cliente nesta corretora (cliente_contatos, S52)
   ultimo_contato: string | null              // data do último contato registrado
+  // Posição do BTG (S68; a tela Clientes mistura a leitura da carteira, carteira.ts › camposDaCarteira): o saldo em
+  // conta do último dia, a variação contra o dia anterior e o patrimônio da última Base. Sem posição, ficam de fora.
+  saldo_conta?: number | null
+  saldo_variacao?: number | null
+  patrimonio?: number | null
 }
 // Risco de inativação (S44, corrigido na S46): vale para quem girou nos 3 meses anteriores ou no mês.
 // parou = sem giro há N dias; em queda = no ritmo atual fecha o mês bem abaixo da média dos 3 meses
@@ -80,7 +85,10 @@ export const CAMPOS_CLIENTE_LINHA = [
   'cliente_id', 'nome', 'documento', 'telefone', 'email', 'n_contas', 'conta_principal', 'status', 'assessor_nome', 'responsavel', 'tarifa',
   'data_migracao', 'data_entrada', 'lotes_mes', 'receita_mes', 'lotes_12m', 'receita_12m', 'ultimo_giro', 'meses_sem_giro', 'situacao', 'alertas', 'parceiro', 'grupo_corretagem',
   'receita_total', 'lotes_mes_anterior', 'lotes_media_3m', 'dias_sem_giro', 'risco', 'nivel', 'ativador', 'contatos', 'ultimo_contato',
+  'saldo_conta', 'saldo_variacao', 'patrimonio',
 ] as const satisfies readonly (keyof ClienteRow)[]
+// os campos da posição (S68): sem posição na corretora, a página não manda essas colunas vazias para o navegador
+export const CAMPOS_CARTEIRA_LINHA: readonly string[] = ['saldo_conta', 'saldo_variacao', 'patrimonio']
 export type ClienteLinha = Pick<ClienteRow, (typeof CAMPOS_CLIENTE_LINHA)[number]>
 // Bovespa de cada cliente (S67; receitaBovespa.ts › comBovespa): na Genial a receita do mês, de 12 meses e do
 // histórico já trazem o Bovespa; no BTG ele está dentro da receita dos lotes e aparece só à parte.
@@ -572,7 +580,7 @@ export type AssessorNaoCadastrado = { assessor_nome: string; contas: number; lot
 export type Importacao = {
   id: string
   corretora: string
-  tipo: 'clientes' | 'lotes' | 'leads'
+  tipo: 'clientes' | 'lotes' | 'leads' | 'bovespa' | 'carteira'   // bovespa e carteira (posição e saldo) desde a S65
   nome_arquivo: string
   linhas: number
   linhas_novas: number

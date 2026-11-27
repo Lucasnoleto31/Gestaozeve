@@ -10,6 +10,8 @@ import { equipe, equipeLeads, falha, num, str, type Admin } from './guard'
 import { relacaoAusente } from './ativacao'
 import { lerParceirosRepasse, numeroParam } from './btg'
 import { mesAtual } from './meses'
+import { funcaoAusente, todasAsLinhas } from './consultas'
+import { ehClasseCarteira, temPosicao, type ClasseCarteira, type DiaCarteira, type LinhaCarteiraCliente, type ValorDoDia } from './carteira'
 import {
   CHAVE_CONSORCIO, CHAVE_SEGURO, REGRAS_PADRAO, lerRegraConsorcio, lerRegraSeguro, parcelasDaCorretora,
   type ParcelaCliente, type ParceiroDaParcela, type RegraConsorcio, type RegraSeguro,
@@ -126,6 +128,53 @@ async function parceirosDeRepasse(db: Admin, corretora: Corretora, ids: string[]
     }
   }
   return out
+}
+
+// ── Posição e saldo em conta por dia (S68) ──────────────────────────────────────
+// "Carteira é dado sensível: mesmas permissões da ficha": quem não vê a corretora não lê a posição dela (a lista de
+// Clientes e a ficha já barram o atendente). Sem a S68 as funções não existem: as leituras voltam vazias e as telas
+// ficam como antes.
+type Consulta = (de: number, ate: number) => PromiseLike<{ data: Row[] | null; error: { message: string } | null }>
+async function lerPosicao(corretora: Corretora, funcao: string, args: Record<string, unknown>): Promise<Row[] | null> {
+  if (!temPosicao(corretora)) return null
+  const { db, profile } = await equipe()
+  if (!podeVerCorretora(profile, corretora)) return null
+  try {
+    return await todasAsLinhas<Row>((de, ate) => db.rpc(funcao, args).range(de, ate) as unknown as ReturnType<Consulta>, funcao)
+  } catch (e) {
+    if (e instanceof Error && funcaoAusente({ message: e.message })) return null
+    throw e
+  }
+}
+const comClasse = (r: Row) => ehClasseCarteira(r.classe)
+
+// A base inteira, um total por dia e classe (a frase e o gráfico da visão Carteira de Clientes)
+export const posicaoPorDia = cache(async (corretora: Corretora): Promise<DiaCarteira[]> =>
+  ((await lerPosicao(corretora, 'carteira_por_dia', { p_corretora: corretora })) ?? []).filter(comClasse).map(r => ({
+    data: dia(r.data) ?? '', classe: r.classe as ClasseCarteira, valor: num(r.valor), contas: num(r.contas), positivos: num(r.positivos),
+    valorPositivo: num(r.valor_positivo), negativos: num(r.negativos), semCliente: num(r.sem_cliente), valorSemCliente: num(r.valor_sem_cliente),
+  })))
+
+// Cada cliente: o último dia de cada classe até `ate` e o dia anterior (as colunas da visão Carteira)
+export async function posicaoDosClientes(corretora: Corretora, ate: string): Promise<LinhaCarteiraCliente[]> {
+  return ((await lerPosicao(corretora, 'carteira_clientes', { p_corretora: corretora, p_ate: ate })) ?? []).filter(comClasse).map(r => ({
+    cliente_id: String(r.cliente_id), classe: r.classe as ClasseCarteira, data: dia(r.data) ?? '', valor: num(r.valor),
+    data_anterior: dia(r.data_anterior), valor_anterior: r.valor_anterior == null ? null : num(r.valor_anterior),
+  }))
+}
+
+// Um cliente, dia a dia (a aba Carteira da ficha). null = a S68 ainda não rodou (ou a corretora não tem posição)
+export async function posicaoDoClienteNaCorretora(corretora: Corretora, clienteId: string): Promise<ValorDoDia[] | null> {
+  const rows = await lerPosicao(corretora, 'carteira_do_cliente', { p_corretora: corretora, p_cliente_id: clienteId })
+  return rows == null ? null : rows.filter(comClasse).map(r => ({ data: dia(r.data) ?? '', classe: r.classe as ClasseCarteira, valor: num(r.valor) }))
+}
+
+// Contas das planilhas que não estão no cadastro (Importar), com o saldo e o PL do último dia de cada um
+export type ContaSemCliente = { conta: string; saldo: number | null; dataSaldo: string | null; pl: number | null; dataPl: string | null }
+export async function posicaoSemCliente(corretora: Corretora): Promise<ContaSemCliente[]> {
+  return ((await lerPosicao(corretora, 'carteira_sem_cliente', { p_corretora: corretora })) ?? []).map(r => ({
+    conta: String(r.conta), saldo: r.saldo == null ? null : num(r.saldo), dataSaldo: dia(r.data_saldo), pl: r.pl == null ? null : num(r.pl), dataPl: dia(r.data_pl),
+  }))
 }
 
 async function lerRegras(db: Admin): Promise<Record<Corretora, RegrasDaCorretora>> {

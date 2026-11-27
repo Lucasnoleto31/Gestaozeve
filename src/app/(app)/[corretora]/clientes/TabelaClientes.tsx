@@ -20,13 +20,15 @@ import { Resumo } from '@/components/gestao/Resumo'
 import { ExcluirClienteButton } from './ExcluirClienteButton'
 import { AtribuirCampanha } from './AtribuirCampanha'
 import type { Corretora } from '@/lib/corretoras'
-import { MomentoBadge, NivelMarca, TRACO, dataCurta, n0, n2, r0 } from '@/components/gestao/Celulas'
+import { MomentoBadge, NivelMarca, TRACO, dataCurta, n0, n2, r0, rCurto } from '@/components/gestao/Celulas'
+import { GraficoSeries, type Serie } from '@/components/gestao/Graficos'
 import { CAMPOS_CLIENTE_LINHA, GRUPOS_CORRETAGEM, NIVEIS, type ClienteEncontrado, type ClienteLinha } from '@/lib/gestao/tipos'
 import {
   COOKIE_VISAO_CLIENTES, SEM_FILTRO_CLIENTES, STATUS_CLIENTE, VISAO_ROTULO, VISOES_CLIENTES,
-  chaveAlerta, colunasDaVisao, etiquetasDosFiltros, filtrosClientesDe, ordemDoGrupo, ordenarClientes, passaFiltros, semGrupo, telefoneCurto, visaoClientes,
+  chaveAlerta, colunasDaVisao, etiquetasDosFiltros, filtrosClientesDe, ordemPadrao, ordenarClientes, passaFiltros, semGrupo, telefoneCurto, visaoClientes,
   type ColunaCliente, type ColunaDaVisao, type FiltrosClientes, type OrdemClientes, type VisaoClientes,
 } from '@/lib/gestao/listaClientes'
+import { brlComSinal, diaMes as diaDaPosicao, type CarteiraDaLista } from '@/lib/gestao/carteira'
 import { MOMENTOS, MOMENTO_EXPLICA, MOMENTO_GRUPO, MOMENTO_RESUMO, momentoDoCliente, rotuloMomento, type Momento } from '@/lib/gestao/momentoCliente'
 import { buscarClientesAction } from '@/lib/gestao/acoes'
 import { linkTelefone } from '@/lib/gestao/fila'
@@ -49,12 +51,12 @@ function lerOrdem(v: string | null | undefined): OrdemClientes | null {
   return null
 }
 
-// A visão de colunas guardada no navegador (no servidor quem lê o cookie é a página)
-function visaoNoNavegador(): VisaoClientes | null {
+// A visão de colunas guardada no navegador (no servidor quem lê o cookie é a página); a Carteira só onde há posição
+function visaoNoNavegador(comCarteira: boolean): VisaoClientes | null {
   if (typeof document === 'undefined') return null
   try {
     const v = lerCookie(document.cookie, COOKIE_VISAO_CLIENTES)
-    return v ? visaoClientes(v) : null
+    return v ? visaoClientes(v, comCarteira) : null
   } catch {
     return null
   }
@@ -68,6 +70,7 @@ function guardarVisao(v: VisaoClientes) {
 // ── Colunas ────────────────────────────────────────────────────────────────
 type Ctx = {
   base: string; mesParam?: string | null; nomeCookie: string; mesRef: MesRef; fora: Record<string, GiroFora>
+  carteira: CarteiraDaLista | null   // os dias da posição (S68), para os títulos das colunas da Carteira
 }
 type Coluna = {
   campo?: keyof ClienteLinha     // ordena por este campo ao clicar no cabeçalho
@@ -154,6 +157,25 @@ const COLUNAS: Record<ColunaCliente, Coluna> = {
       return <td className={cn('whitespace-nowrap', cls, !g ? 'subtle' : giraFora(g) ? 'font-medium' : 'muted')} title={g ? textoGiroFora(g) : undefined}>{g ? rotuloGiroFora(g) : TRACO}</td>
     },
   },
+  // posição do BTG (S68): o saldo em conta do último dia importado, quanto mudou desde o dia anterior e o patrimônio
+  saldo_conta: {
+    campo: 'saldo_conta', titulo: x => (x.carteira?.saldo ? `Saldo em ${diaDaPosicao(x.carteira.saldo)}` : 'Saldo em conta'), num: true,
+    dica: 'Saldo em conta corrente no dia (Saldo em CC D0 do BTG); sem saldo, a conta não vem no arquivo',
+    td: (c, cls) => <td className={cn('num font-medium', cls, !c.saldo_conta && 'subtle')}>{rCurto(c.saldo_conta)}</td>,
+  },
+  saldo_variacao: {
+    campo: 'saldo_variacao', titulo: x => (x.carteira?.saldoAnterior ? `Desde ${diaDaPosicao(x.carteira.saldoAnterior)}` : 'Variação'), num: true,
+    dica: 'Quanto o saldo em conta mudou desde o dia anterior importado',
+    td: (c, cls) => {
+      const v = c.saldo_variacao, nada = v == null || Math.round(v) === 0
+      return <td className={cn('num whitespace-nowrap', cls, nada ? 'subtle' : v > 0 ? 'text-gain' : 'text-loss')}>{nada ? TRACO : brlComSinal(v)}</td>
+    },
+  },
+  patrimonio: {
+    campo: 'patrimonio', titulo: x => (x.carteira?.pl && x.carteira.pl !== x.carteira.saldo ? `Patrimônio ${diaDaPosicao(x.carteira.pl)}` : 'Patrimônio'), num: true,
+    dica: 'Patrimônio total (PL) na última Base BTG importada; o que há em cada classe está na ficha, aba Carteira',
+    td: (c, cls) => <td className={cn('num', cls, !c.patrimonio && 'subtle')}>{rCurto(c.patrimonio)}</td>,
+  },
   alertas: {
     titulo: () => 'Alertas',
     td: (c, cls) => (
@@ -171,7 +193,7 @@ const COLUNAS: Record<ColunaCliente, Coluna> = {
 // colunas guardada: o nome; embaixo, o estado em palavras, uma data e o responsável; à direita, um número.
 // O número acompanha o grupo, como a primeira coluna de número do Resumo: lotes do mês em Todos e
 // Operando, a média em Em risco (é por ela que o grupo vem ordenado), os 12 meses em Inativos.
-type NumeroDaLinha = { id: 'lotes_mes' | 'media_3m' | 'lotes_12m'; valor: (c: ClienteLinha) => number }
+type NumeroDaLinha = { id: 'lotes_mes' | 'media_3m' | 'lotes_12m' | 'saldo_conta'; valor: (c: ClienteLinha) => number; fmt?: (n: number) => string }
 const NUMERO_DO_GRUPO: Record<Momento | '', NumeroDaLinha | null> = {
   '': { id: 'lotes_mes', valor: c => c.lotes_mes },
   operando: { id: 'lotes_mes', valor: c => c.lotes_mes },
@@ -179,6 +201,8 @@ const NUMERO_DO_GRUPO: Record<Momento | '', NumeroDaLinha | null> = {
   inativo: { id: 'lotes_12m', valor: c => c.lotes_12m },
   nunca: null, abertura: null, recusou: null,
 }
+// lista ordenada pelo saldo em conta (a visão Carteira, ou "Ordenar por" no celular): o número é o saldo
+const NUMERO_SALDO: NumeroDaLinha = { id: 'saldo_conta', valor: c => c.saldo_conta ?? 0, fmt: v => rCurto(v) }
 // Quem ainda não girou não tem número para mostrar: no lugar fica o atalho do WhatsApp
 const SEM_GIRO: readonly Momento[] = ['nunca', 'abertura', 'recusou']
 type Celular = {
@@ -216,7 +240,7 @@ function celulasDoCelular(c: ClienteLinha, cel: Celular) {
           quebra, para a linha de apoio só quebrar entre um fato e outro */}
       <td className={cn('cel-sub md:hidden', !data && 'vazio')} data-rotulo={data ? rotulo.replace(' ', NBSP) : undefined}>{data && diaMes(data, cel.ano)}</td>
       <td className={cn('cel-sub md:hidden', !c.responsavel && 'vazio')} data-rotulo="resp.">{c.responsavel}</td>
-      {valor != null && <td className="cel-valor md:hidden">{valor ? fmtNum(valor) : <span className="subtle font-normal">{TRACO}</span>}</td>}
+      {valor != null && <td className="cel-valor md:hidden">{valor ? (cel.numero?.fmt ?? fmtNum)(valor) : <span className="subtle font-normal">{TRACO}</span>}</td>}
       {wa && (
         // a linha abre a ficha; o WhatsApp é um alvo próprio, ao lado da seta. A palavra fica à vista: só o
         // balão, no lugar onde as outras linhas têm o número, não diz o que o toque faz
@@ -314,13 +338,14 @@ function ForaDaLista({ corretora, base, termo, mesParam }: { corretora: Corretor
   )
 }
 
-export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, filtrosSalvos, visaoInicial = 'resumo', fora = SEM_GIRO_FORA, corretora, comAcoes = false, podeExcluir = false, atendentes = [], movimento }: {
+export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, filtrosSalvos, visaoInicial = 'resumo', fora = SEM_GIRO_FORA, corretora, comAcoes = false, podeExcluir = false, atendentes = [], movimento, carteira = null }: {
   clientes: Compacto<ClienteLinha>; base: string; mesRef: MesRef; mesParam?: string | null; filtrosSalvos: ValoresFiltro; corretora: Corretora
   movimento?: string   // contas, entradas e migrações recentes (a página calcula): a segunda linha da frase no celular
   visaoInicial?: VisaoClientes   // a visão de colunas que a pessoa escolheu da última vez (cookie lido pela página)
   fora?: Record<string, GiroFora>   // por cliente, o giro dele em outra corretora do escritório (só quem tem)
   comAcoes?: boolean; podeExcluir?: boolean
   atendentes?: string[]   // quem pode trabalhar contas na campanha de ativação (S52); com a lista vem a seleção em lote
+  carteira?: CarteiraDaLista | null   // a posição do BTG (S68): com ela vem a visão Carteira; sem ela, nada muda
 }) {
   const router = useRouter()
   // a lista chega compacta (colunas + arrays) e vira objetos aqui
@@ -338,8 +363,10 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
   useRolarAteAberto(nomeCookie)
   // seleção em lote (campanha de ativação): ids marcados; sobrevive à troca de filtro, some depois de atribuir
   const [selecionados, setSelecionados] = useState<Set<string>>(() => new Set())
-  // visão de colunas: escolha da pessoa, guardada por um ano (não some com os filtros)
-  const [visao, setVisao] = useState<VisaoClientes>(() => visaoNoNavegador() ?? visaoInicial)
+  // visão de colunas: escolha da pessoa, guardada por um ano (não some com os filtros). A Carteira só vale onde há
+  // posição: sem ela, quem a escolheu vê o Resumo
+  const [visao, setVisao] = useState<VisaoClientes>(() => visaoNoNavegador(!!carteira) ?? visaoInicial)
+  const visaoAtiva: VisaoClientes = visao === 'carteira' && !carteira ? 'resumo' : visao
   const [filtrosAbertos, setFiltrosAbertos] = useState(false)
   const fileiraGrupos = useRef<HTMLDivElement>(null)
 
@@ -359,7 +386,7 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
   const indice = useMemo(() => new Map(clientes.map(c => [c.cliente_id, indexarBusca({
     textos: [c.nome, c.assessor_nome, c.parceiro], telefones: [c.telefone], documentos: [c.documento], contas: [c.conta_principal], emails: [c.email],
   })])), [clientes])
-  const ordem = ordemEscolhida ?? ordemDoGrupo(f.momento)
+  const ordem = ordemEscolhida ?? ordemPadrao(visaoAtiva, f.momento)
   // a lista filtrada e as contagens dos cartões: cada cartão conta com a busca e os outros filtros valendo,
   // sem o próprio grupo (quantos em risco há entre os clientes do responsável escolhido, por exemplo)
   const { filtrados, porMomento, total, giraram, emQueda, pararam, giramFora } = useMemo(() => {
@@ -392,11 +419,11 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
   const marcar = (ids: string[], on: boolean) => setSelecionados(s => { const n = new Set(s); for (const id of ids) { if (on) n.add(id); else n.delete(id) } return n })
 
   const ordenar = (col: keyof ClienteLinha) => setOrdemEscolhida(o => {
-    const atual = o ?? ordemDoGrupo(f.momento)
+    const atual = o ?? ordemPadrao(visaoAtiva, f.momento)
     return atual.col === col ? { col, dir: atual.dir === 'asc' ? 'desc' : 'asc' } : { col, dir: typeof clientes[0]?.[col] === 'number' ? 'desc' : 'asc' }
   })
-  const colunasVisao = colunasDaVisao(visao, f.momento)
-  const x: Ctx = { base, mesParam, nomeCookie, mesRef, fora }
+  const colunasVisao = colunasDaVisao(visaoAtiva, f.momento)
+  const x: Ctx = { base, mesParam, nomeCookie, mesRef, fora, carteira }
   // Cabeçalho de uma coluna, ordenável quando ela tem campo (função, não componente: evita remontar a cada render)
   const cabecalho = ([id, prio]: ColunaDaVisao) => {
     const col = COLUNAS[id]
@@ -410,11 +437,21 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
       </th>
     )
   }
-  const escolherVisao = (v: VisaoClientes) => { setVisao(v); guardarVisao(v) }
+  // entrar ou sair da Carteira volta para a ordem padrão (lá, o saldo; nas outras, a do grupo): a ordem escolhida
+  // por uma coluna de uma visão não segue para a outra
+  const escolherVisao = (v: VisaoClientes) => {
+    if ((v === 'carteira') !== (visaoAtiva === 'carteira')) setOrdemEscolhida(null)
+    setVisao(v); guardarVisao(v)
+  }
 
   const exportar = () => {
-    const cab = ['Cliente', 'Como está', 'Nível', 'Média de lotes 3 m', 'CPF/CNPJ', 'Conta principal', 'Contas', 'Status', 'Situação', 'Risco', 'Assessor', 'Responsável', 'Ativação', 'Último contato', 'Contatos', 'Tarifa', 'Grupo de corretagem', 'Migração', 'Entrada', 'Parceiro', `Lotes ${mesCurto(mesRef)}`, `Receita ${mesCurto(mesRef)}`, 'Lotes 12m', 'Receita 12m', 'Receita total', 'Último giro', 'Dias sem giro', 'Telefone', 'E-mail', 'Alertas', 'Outra corretora']
-    const linhas = filtrados.map(c => [c.nome, rotuloMomento(c), c.nivel ?? '', Math.round(c.lotes_media_3m), c.documento ?? '', c.conta_principal ?? '', c.n_contas, c.status, c.situacao, c.risco ?? '', c.assessor_nome ?? '', c.responsavel ?? '', c.ativador ?? '', c.ultimo_contato ?? '', c.contatos, c.tarifa, c.grupo_corretagem ?? '', c.data_migracao ?? '', c.data_entrada ?? '', c.parceiro ?? '', c.lotes_mes, c.receita_mes, c.lotes_12m, c.receita_12m, c.receita_total, c.ultimo_giro ?? '', c.dias_sem_giro ?? '', c.telefone ?? '', c.email ?? '', c.alertas.join('; '), fora[c.cliente_id] ? textoGiroFora(fora[c.cliente_id]) : ''])
+    // com posição (BTG), o saldo, a variação e o patrimônio vão no fim: as colunas de sempre não mudam de lugar
+    const cabCarteira = carteira ? [
+      `Saldo em conta${carteira.saldo ? ` ${diaDaPosicao(carteira.saldo)}` : ''}`, `Variação do saldo${carteira.saldoAnterior ? ` desde ${diaDaPosicao(carteira.saldoAnterior)}` : ''}`, `Patrimônio${carteira.pl ? ` ${diaDaPosicao(carteira.pl)}` : ''}`,
+    ] : []
+    const cab = ['Cliente', 'Como está', 'Nível', 'Média de lotes 3 m', 'CPF/CNPJ', 'Conta principal', 'Contas', 'Status', 'Situação', 'Risco', 'Assessor', 'Responsável', 'Ativação', 'Último contato', 'Contatos', 'Tarifa', 'Grupo de corretagem', 'Migração', 'Entrada', 'Parceiro', `Lotes ${mesCurto(mesRef)}`, `Receita ${mesCurto(mesRef)}`, 'Lotes 12m', 'Receita 12m', 'Receita total', 'Último giro', 'Dias sem giro', 'Telefone', 'E-mail', 'Alertas', 'Outra corretora', ...cabCarteira]
+    const linhas = filtrados.map(c => [c.nome, rotuloMomento(c), c.nivel ?? '', Math.round(c.lotes_media_3m), c.documento ?? '', c.conta_principal ?? '', c.n_contas, c.status, c.situacao, c.risco ?? '', c.assessor_nome ?? '', c.responsavel ?? '', c.ativador ?? '', c.ultimo_contato ?? '', c.contatos, c.tarifa, c.grupo_corretagem ?? '', c.data_migracao ?? '', c.data_entrada ?? '', c.parceiro ?? '', c.lotes_mes, c.receita_mes, c.lotes_12m, c.receita_12m, c.receita_total, c.ultimo_giro ?? '', c.dias_sem_giro ?? '', c.telefone ?? '', c.email ?? '', c.alertas.join('; '), fora[c.cliente_id] ? textoGiroFora(fora[c.cliente_id]) : '',
+      ...(carteira ? [c.saldo_conta ?? '', c.saldo_variacao ?? '', c.patrimonio ?? ''] : [])])
     const csv = [cab, ...linhas].map(l => l.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n')
     const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
@@ -437,24 +474,34 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
   const limparFiltros = () => setF(a => ({ ...SEM_FILTRO_CLIENTES, momento: a.momento, risco: a.risco }))
   // ── só no celular ──
   // a linha da lista: o estado entra onde ele muda de uma linha para outra (a mesma regra do Resumo)
-  const numero = NUMERO_DO_GRUPO[grupo ?? '']
+  // com a lista pelo saldo em conta (a Carteira, ou "Ordenar por"), o número da direita é o saldo
+  const numero = carteira && ordem.col === 'saldo_conta' ? NUMERO_SALDO : NUMERO_DO_GRUPO[grupo ?? '']
   const cel: Celular = { estado: colunasDaVisao('resumo', f.momento).some(([id]) => id === 'momento'), numero, ano: mesRef.slice(0, 4) }
   // a largura guardada à direita para o número (a linha do WhatsApp guarda a sua): o bastante para "182.340"; com número
-  // de milhão à mostra, um pouco mais. O resto da linha fica para o nome e a linha de apoio.
-  const larguraDoNumero = numero && visiveis.some(c => numero.valor(c) >= 1_000_000) ? '5.75rem' : '4.25rem'
-  // "Ordenar por", dentro de Filtros: mostra sempre a ordem que está valendo (a do grupo ou a escolhida)
+  // de milhão à mostra, um pouco mais (o saldo, em reais, pede mais). O resto da linha fica para o nome e a linha de apoio.
+  const milhao = !!numero && visiveis.some(c => Math.abs(numero.valor(c)) >= 1_000_000)
+  const larguraDoNumero = numero?.id === 'saldo_conta' ? (milhao ? '7rem' : '6rem') : milhao ? '5.75rem' : '4.25rem'
+  // "Ordenar por", dentro de Filtros: mostra sempre a ordem que está valendo (a do grupo ou a escolhida); com posição,
+  // o saldo em conta entra primeiro
+  const ordensDoCelular = carteira ? [{ id: 'saldo_conta' as const, dir: 'desc' as const, como: 'maior primeiro' }, ...ORDENS_DO_CELULAR] : ORDENS_DO_CELULAR
   const ordemTexto = `${String(ordem.col)}:${ordem.dir}`
-  const ordens = ORDENS_DO_CELULAR.map(o => ({ valor: `${String(COLUNAS[o.id].campo)}:${o.dir}`, texto: `${COLUNAS[o.id].titulo(x)} (${o.como})` }))
+  const ordens = ordensDoCelular.map(o => ({ valor: `${String(COLUNAS[o.id].campo)}:${o.dir}`, texto: `${COLUNAS[o.id].titulo(x)} (${o.como})` }))
   if (!ordens.some(o => o.valor === ordemTexto)) {
     // ordem escolhida num cabeçalho, no computador, que não está na lista curta do celular
-    const conhecida = ORDENS_DO_CELULAR.find(o => COLUNAS[o.id].campo === ordem.col)
+    const conhecida = ordensDoCelular.find(o => COLUNAS[o.id].campo === ordem.col)
     const col = conhecida ? COLUNAS[conhecida.id] : Object.values(COLUNAS).find(c => c.campo === ordem.col)
     ordens.unshift({ valor: ordemTexto, texto: `${col ? col.titulo(x) : String(ordem.col)} (${ordem.dir === 'asc' ? 'crescente' : 'decrescente'})` })
   }
   const escolherOrdem = (v: string) => {
-    const o = lerOrdem(v), padrao = ordemDoGrupo(f.momento)
+    const o = lerOrdem(v), padrao = ordemPadrao(visaoAtiva, f.momento)
     setOrdemEscolhida(o && (o.col !== padrao.col || o.dir !== padrao.dir) ? o : null)
   }
+  // a base inteira na Carteira: a frase e o gráfico do saldo em conta (e do patrimônio, onde houver Base)
+  const graficoBase = visaoAtiva === 'carteira' ? carteira?.grafico ?? null : null
+  const seriesBase: Serie[] = graficoBase ? [
+    ...(graficoBase.saldo ? [{ key: 'saldo', nome: 'Saldo em conta', tipo: 'line' as const, formato: 'brl' as const, conectar: true }] : []),
+    ...(graficoBase.pl ? [{ key: 'pl', nome: 'Patrimônio', tipo: 'line' as const, formato: 'brl' as const, conectar: true, eixo: graficoBase.saldo ? 'dir' as const : undefined }] : []),
+  ] : []
   // os grupos são uma fileira que rola de lado: o escolhido vem para a vista (ao voltar da ficha com
   // "Recusaram" guardado, por exemplo). Mexe só na rolagem lateral da fileira, nunca na da página.
   useEffect(() => {
@@ -505,6 +552,20 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
         ))}
       </div>
 
+      {/* Carteira (S68): o saldo em conta da base inteira, em uma frase e dia a dia; a lista abaixo vem por quem
+          tem mais saldo (Lucas, 27/11/2026: ver "se o saldo está aumentando ou diminuindo da nossa base") */}
+      {visaoAtiva === 'carteira' && carteira && (carteira.frase || graficoBase) && (
+        <Panel className="max-md:mb-4 md:mb-8" title="Saldo em conta da base"
+          subtitle="A soma do saldo em conta de todas as contas do arquivo do BTG, dia a dia. A lista abaixo vem por quem tem mais saldo.">
+          {carteira.frase && <p className="max-w-3xl text-dense">{carteira.frase}</p>}
+          {graficoBase && (
+            <div className="mt-4">
+              <GraficoSeries dados={graficoBase.dados} series={seriesBase} formato="brl" formatoDir="brl" altura={200} legenda={seriesBase.length > 1} />
+            </div>
+          )}
+        </Panel>
+      )}
+
       {/* no celular o cabeçalho do bloco some (o título da lista vai numa linha só, logo acima dela; o CSV, para
           dentro de Filtros) e o bloco se desfaz, para a busca poder subir para cima dos grupos */}
       <Panel
@@ -542,7 +603,7 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
             <div className="flex max-w-full items-center gap-2 sm:ml-auto max-md:hidden">
               <span className="label">Colunas</span>
               <div className="seg" role="group" aria-label="Colunas da tabela">
-                {VISOES_CLIENTES.map(v => <button key={v} type="button" data-active={visao === v} onClick={() => escolherVisao(v)}>{VISAO_ROTULO[v]}</button>)}
+                {VISOES_CLIENTES.filter(v => v !== 'carteira' || carteira).map(v => <button key={v} type="button" data-active={visaoAtiva === v} onClick={() => escolherVisao(v)}>{VISAO_ROTULO[v]}</button>)}
               </div>
             </div>
 

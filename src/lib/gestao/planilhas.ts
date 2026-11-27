@@ -3,6 +3,7 @@
 // já no formato que as funções importar_* do banco esperam.
 
 import { normalizarChave, normalizarNome } from '@/lib/texto'
+import { CLASSES_DO_ARQUIVO, CLASSES_DO_PL, contaSemZeros, type ArquivoPosicao, type ClasseCarteira, type ValorCarteira } from './carteira'
 
 export function numeroBR(value: unknown): number {
   if (value === null || value === undefined || value === '') return 0
@@ -427,4 +428,72 @@ export function lerLeads(raw: unknown[][]): Leitura<LeadImport> {
   }
   const faltando = (Object.keys(MAPA_LEADS) as (keyof LeadImport)[]).filter(c => idx[c] === undefined && !EQUIPE_LEAD.includes(c))
   return { ok: true, linhas, faltando, cabecalhos: cab.map(texto) }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Posição do BTG (S68): Base BTG (patrimônio por classe), PL Total e Saldo em CC (D 0)
+// ---------------------------------------------------------------------------
+// Os três vêm da mesma exportação do BTG (aba "Export", uma linha por conta, a conta com 9 dígitos e zeros à
+// esquerda). O nome do cliente não é lido: só a conta e os valores vão para o banco. Nenhum traz o dia da
+// posição: quem importa escolhe na tela. Qual é o arquivo sai do cabeçalho (o PL Total só tem "Valor", então
+// ali vale também o nome do arquivo).
+type CampoPosicao = 'conta' | 'valor' | ClasseCarteira
+const MAPA_POSICAO: Mapa<CampoPosicao> = {
+  conta: ['conta', 'numero conta', 'numero da conta', 'n conta', 'conta btg'],
+  saldo: ['saldo', 'saldo em cc', 'saldo em conta', 'saldo d0', 'saldo em cc d 0', 'saldo em cc d0'],
+  pl: ['pl total', 'pl', 'patrimonio total'],
+  valor: ['valor'],
+  conta_corrente: ['conta corrente'],
+  fundos: ['fundos'],
+  renda_fixa: ['renda fixa'],
+  renda_variavel: ['renda variavel'],
+  previdencia: ['previdencia'],
+  derivativos: ['derivativos'],
+  transito: ['valor em transito'],
+  cripto: ['criptoativos', 'cripto'],
+}
+
+// total = a soma da classe do arquivo (o saldo no Saldo D0, o PL na Base e no PL Total); semConta = linhas com
+// algo escrito e sem conta (rodapé, título); repetidas = contas que aparecem de novo (os valores somam)
+export type LeituraPosicao =
+  | { ok: true; tipo: ArquivoPosicao; linhas: ValorCarteira[]; contas: number; total: number; semConta: number; repetidas: number; classes: ClasseCarteira[] }
+  | { ok: false; erro: string }
+
+export function lerPosicaoBtg(raw: unknown[][], nomeArquivo = ''): LeituraPosicao {
+  if (!raw || raw.length < 2) return { ok: false, erro: 'Planilha vazia ou sem dados.' }
+  const h = acharCabecalho(raw, ['conta'])
+  const cab = raw[h] ?? []
+  const idx = indices(cab, MAPA_POSICAO)
+  if (idx.conta === undefined) return { ok: false, erro: `Não achei a coluna "Conta". Cabeçalhos lidos: ${cab.map(texto).filter(Boolean).join(', ')}` }
+  const classesDoPl = CLASSES_DO_PL.filter(c => idx[c] !== undefined)
+  const tipo: ArquivoPosicao | null = idx.pl !== undefined && classesDoPl.length >= 2 ? 'base'
+    : idx.saldo !== undefined ? 'saldo'
+      : idx.pl !== undefined || (idx.valor !== undefined && /(^|[^a-z])pl([^a-z]|$)|patrim/.test(chave(nomeArquivo))) ? 'pl'
+        : null
+  if (!tipo) return { ok: false, erro: 'Não reconheci a planilha. A Base BTG tem "PL Total" e as classes (Conta Corrente, Renda Fixa…); o Saldo em CC tem "Saldo"; o PL Total tem "Valor".' }
+  const principal: ClasseCarteira = tipo === 'saldo' ? 'saldo' : 'pl'
+  const colPrincipal = tipo === 'saldo' ? idx.saldo! : (idx.pl ?? idx.valor)!
+  const linhas: ValorCarteira[] = []
+  const vistas = new Set<string>()
+  let total = 0, semConta = 0, repetidas = 0
+  for (const row of raw.slice(h + 1)) {
+    if (linhaVazia(row)) continue
+    const conta = contaSemZeros(digitos(row[idx.conta]))
+    if (!conta) { semConta++; continue }
+    if (vistas.has(conta)) repetidas++
+    vistas.add(conta)
+    // a conta listada entra sempre na classe do arquivo (vazio = zero); na Base, as outras classes só com valor
+    // (o que arredonda a zero centavo também fica de fora)
+    const v = numeroBR(row[colPrincipal])
+    linhas.push({ conta, classe: principal, valor: v })
+    total += v
+    if (tipo === 'base') {
+      for (const c of classesDoPl) {
+        const x = numeroBR(row[idx[c]!])
+        if (Math.abs(x) >= 0.005) linhas.push({ conta, classe: c, valor: x })
+      }
+    }
+  }
+  if (!vistas.size) return { ok: false, erro: 'Nenhuma conta na planilha.' }
+  return { ok: true, tipo, linhas, contas: vistas.size, total, semConta, repetidas, classes: [...CLASSES_DO_ARQUIVO[tipo]] }
 }

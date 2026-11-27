@@ -4,13 +4,15 @@ import { cookies } from 'next/headers'
 import { CHAVES_FILTRO_CLIENTES, cookieFiltrosClientes, filtrosIniciais } from '@/lib/filtrosLista'
 import { contexto, type Params, type SearchParams } from '@/lib/gestao/pagina'
 import { assessoresPorCorretora, clientesLista, contatosClientesResumo, responsaveisAtivos } from '@/lib/gestao/consultas'
-import { mesCurto, somarDias } from '@/lib/gestao/meses'
+import { limitesDoMes, mesCurto, somarDias } from '@/lib/gestao/meses'
+import { posicaoDosClientes, posicaoPorDia } from '@/lib/gestao/consultasCarteira'
+import { camposDaCarteira, carteiraDaLista, resumoDaBase, temPosicao } from '@/lib/gestao/carteira'
 import { fmtDate, hojeBrasil } from '@/lib/periodo'
 import { fmtNum } from '@/lib/format'
 import { temListaPropria } from '@/lib/corretoras'
 import { getProfile } from '@/lib/auth/getProfile'
 import { compactar } from '@/lib/compacto'
-import { CAMPOS_CLIENTE_LINHA } from '@/lib/gestao/tipos'
+import { CAMPOS_CARTEIRA_LINHA, CAMPOS_CLIENTE_LINHA } from '@/lib/gestao/tipos'
 import { COOKIE_VISAO_CLIENTES, visaoClientes } from '@/lib/gestao/listaClientes'
 import { giroNasOutrasCorretoras } from '@/lib/gestao/consultasGiroFora'
 import type { GiroFora } from '@/lib/gestao/giroFora'
@@ -30,14 +32,26 @@ export default async function ClientesPage({ params, searchParams }: { params: P
   // filtros da tabela: os do endereço; sem nenhum no endereço (seta da ficha, menu), os últimos usados
   const guardados = await cookies()
   const fi = filtrosIniciais(q, guardados.get(cookieFiltrosClientes(corretora))?.value, CHAVES_FILTRO_CLIENTES)
-  // colunas à mostra: a visão que a pessoa escolheu da última vez
-  const visao = visaoClientes(guardados.get(COOKIE_VISAO_CLIENTES)?.value)
   const listaPropria = temListaPropria(corretora)
-  const [lista, responsaveis, assessores, profile, contatos, giroFora, opcoesOrigem] = await Promise.all([
+  // a posição do BTG (S68) até o fim do mês da tela: o saldo em conta de cada cliente, a variação e o patrimônio
+  const comPosicao = temPosicao(corretora)
+  const ateCarteira = limitesDoMes(mesRef).fim
+  const [lista, responsaveis, assessores, profile, contatos, giroFora, opcoesOrigem, diasPosicao, linhasPosicao] = await Promise.all([
     clientesLista(corretora, mesRef), responsaveisAtivos(), assessoresPorCorretora(), getProfile(), contatosClientesResumo(corretora), giroNasOutrasCorretoras(corretora), lerOpcoesOrigem(),
+    comPosicao ? posicaoPorDia(corretora) : Promise.resolve([]),
+    comPosicao ? posicaoDosClientes(corretora, ateCarteira) : Promise.resolve([]),
   ])
-  // contatos registrados com cada cliente (campanha de ativação, S52): quantos e o último
-  const clientes = lista.map(c => { const x = contatos.get(c.cliente_id); return x ? { ...c, contatos: x.contatos, ultimo_contato: x.ultimo_contato } : c })
+  const resumoPosicao = comPosicao ? resumoDaBase(diasPosicao, ateCarteira) : null
+  const carteira = resumoPosicao ? carteiraDaLista(resumoPosicao) : null
+  const camposPosicao = carteira && resumoPosicao ? camposDaCarteira(linhasPosicao, resumoPosicao) : null
+  // colunas à mostra: a visão que a pessoa escolheu da última vez (a Carteira só onde há posição)
+  const visao = visaoClientes(guardados.get(COOKIE_VISAO_CLIENTES)?.value, !!carteira)
+  // contatos registrados com cada cliente (campanha de ativação, S52): quantos e o último; e, com posição, o saldo
+  const clientes = lista.map(c => {
+    const x = contatos.get(c.cliente_id)
+    const comContatos = x ? { ...c, contatos: x.contatos, ultimo_contato: x.ultimo_contato } : c
+    return camposPosicao ? { ...comContatos, ...camposPosicao(c.cliente_id) } : comContatos
+  })
   // giro em outra corretora do escritório: só dos clientes desta lista (poucas dezenas)
   const fora: Record<string, GiroFora> = {}
   for (const c of clientes) { const g = giroFora.get(c.cliente_id); if (g) fora[c.cliente_id] = g }
@@ -69,10 +83,11 @@ export default async function ClientesPage({ params, searchParams }: { params: P
       />
       <PageBody>
         <TabelaClientes
-          clientes={compactar(clientes, CAMPOS_CLIENTE_LINHA)} base={base} mesRef={mesRef} corretora={corretora}
+          clientes={compactar(clientes, carteira ? CAMPOS_CLIENTE_LINHA : CAMPOS_CLIENTE_LINHA.filter(c => !CAMPOS_CARTEIRA_LINHA.includes(c)))} base={base} mesRef={mesRef} corretora={corretora}
           comAcoes podeExcluir={listaPropria && admin}
           atendentes={responsaveis.filter(x => x.atende_clientes).map(x => x.nome)}
           filtrosSalvos={fi} visaoInicial={visao} fora={fora} mesParam={ctx.mesEscolhido ? mesRef.slice(0, 7) : null} movimento={movimento}
+          carteira={carteira}
         />
       </PageBody>
     </>

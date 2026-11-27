@@ -181,7 +181,8 @@ export type PlanoFechamento = {
 }
 
 // WIN/WDO e vencimentos pelo radical; ações pelo código (PETR4F = fracionário de PETR4). Futuro é a regra de
-// ehFuturo (ativos.ts), a mesma do banco: com a data do negócio, FII e BDR (MXRF11, BERK34) ficam como ação.
+// ehFuturo (ativos.ts), a mesma do banco: com a data do negócio, FII e BDR (MXRF11, BERK34) ficam como ação
+// (até 2029; ver o prazo em ativos.ts).
 export function chaveAtivo(ativo: string | null | undefined, data?: string | null): string {
   const a = (ativo ?? '').toUpperCase().trim()
   if (ehFuturo(a, data)) return `FUT:${a.slice(0, 3)}`

@@ -2,7 +2,8 @@
 import { isCorretora, type Corretora } from '@/lib/corretoras'
 import { equipe, falha, num, str, type Admin } from './guard'
 import { clientesLista, giroDiario, todasAsLinhas } from './consultas'
-import { somarMeses, type MesRef } from './meses'
+import { diasDeAcoes } from './consultasGiroAcoes'
+import { somarDias, somarMeses, type MesRef } from './meses'
 import {
   MESES_SEM_GIRO_REATIVA, conhecidoAte, corretoraDoGanho, primeiroDiaOperado, quemAtivou, quemParou,
   type AtivadoDia, type FechadoDia, type FichaDoGanho, type ParouDia,
@@ -89,18 +90,27 @@ export async function clientesAtivados(corretoras: Corretora[], mes: MesRef, mes
   const anterior = somarMeses(mes, -1), fim = somarMeses(mes, 1)
   const partes = await Promise.all(corretoras.map(async corretora => {
     const [atual, antes] = await Promise.all([
-      listaDoMes(db, corretora, mes, 'cliente_id, nome, telefone, responsavel, lotes_mes, data_migracao'),
+      listaDoMes(db, corretora, mes, 'cliente_id, nome, telefone, responsavel, lotes_mes, ultimo_giro, data_migracao'),
       listaDoMes(db, corretora, anterior, 'cliente_id, ultimo_giro'),
     ])
     const giroAntes = new Map(antes.map(r => [String(r.cliente_id), str(r.ultimo_giro)]))
+    // S66: girou no mês também quem só fez negócio em ações (o último giro da lista do mês cai dentro dele)
     const candidatos = quemAtivou(atual.map(r => ({
-      cliente_id: String(r.cliente_id), nome: String(r.nome ?? ''), lotes_mes: num(r.lotes_mes), data_migracao: str(r.data_migracao), responsavel: str(r.responsavel), telefone: str(r.telefone),
+      cliente_id: String(r.cliente_id), nome: String(r.nome ?? ''), lotes_mes: num(r.lotes_mes), operou: (str(r.ultimo_giro) ?? '') >= mes,
+      data_migracao: str(r.data_migracao), responsavel: str(r.responsavel), telefone: str(r.telefone),
     })), giroAntes, corretora, mes, mesesInativo)
     if (!candidatos.length) return []
-    const lotes = (await Promise.all(emLotes(candidatos.map(c => c.cliente_id)).map(ids => todasAsLinhas<Row>((de, ate) => db.from('lotes')
-      .select('cliente_id, data, qtd, zeragem, posicao, acoes').eq('corretora', corretora).in('cliente_id', ids).eq('conta_para_receita', true)
-      .gte('data', mes).lt('data', fim).order('id').range(de, ate), 'lotes')))).flat()
-    const dia = primeiroDiaOperado(lotes.map(l => ({ cliente_id: str(l.cliente_id), data: String(l.data), qtd: num(l.qtd), zeragem: l.zeragem === true, posicao: l.posicao === true, acoes: l.acoes === true })))
+    const ids = new Set(candidatos.map(c => c.cliente_id))
+    const [lotes, acoes] = await Promise.all([
+      Promise.all(emLotes([...ids]).map(parte => todasAsLinhas<Row>((de, ate) => db.from('lotes')
+        .select('cliente_id, data, qtd, zeragem, posicao, acoes').eq('corretora', corretora).in('cliente_id', parte).eq('conta_para_receita', true)
+        .gte('data', mes).lt('data', fim).order('id').range(de, ate), 'lotes'))).then(x => x.flat()),
+      diasDeAcoes(db, corretora, mes, somarDias(fim, -1)),
+    ])
+    const dia = primeiroDiaOperado([
+      ...lotes.map(l => ({ cliente_id: str(l.cliente_id), data: String(l.data), qtd: num(l.qtd), zeragem: l.zeragem === true, posicao: l.posicao === true, acoes: l.acoes === true })),
+      ...acoes.filter(a => ids.has(a.cliente_id)).map(a => ({ cliente_id: a.cliente_id, data: a.data, qtd: 0, zeragem: false, posicao: false, acoes: false, bolsa: true })),
+    ])
     return candidatos.flatMap(c => { const d = dia.get(c.cliente_id); return d ? [{ ...c, dia: d }] : [] })
   }))
   return partes.flat().sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }))

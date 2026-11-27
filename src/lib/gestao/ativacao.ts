@@ -213,14 +213,16 @@ export function diasParadoDe(valor: string | null | undefined): number {
 
 // Lotes operados de cada cliente por dia, em ordem. As linhas já vêm do banco pelo predicado do giro (conta
 // para receita, sem zeragem, posição e ação, qtd > 0); aqui só se soma por dia, em todas as contas do cliente.
-export function girosPorCliente(lotes: readonly { cliente_id: string | null; data: string; qtd: number }[]): Map<string, GiroDoDia[]> {
+// Desde a S66 entram também os dias com negócio em ações (bolsa = true, sem lote): o dia conta como giro
+// (Lucas, 27/11/2026: quem só opera ações conta como ativação "em tudo"), com 0 lotes.
+export function girosPorCliente(lotes: readonly { cliente_id: string | null; data: string; qtd: number; bolsa?: boolean }[]): Map<string, GiroDoDia[]> {
   const soma = new Map<string, Map<string, number>>()
   for (const l of lotes) {
-    if (!l.cliente_id || !(l.qtd > 0)) continue
+    if (!l.cliente_id || !(l.qtd > 0 || l.bolsa)) continue
     const dia = l.data.slice(0, 10)
     let dias = soma.get(l.cliente_id)
     if (!dias) { dias = new Map(); soma.set(l.cliente_id, dias) }
-    dias.set(dia, (dias.get(dia) ?? 0) + l.qtd)
+    dias.set(dia, (dias.get(dia) ?? 0) + (l.qtd > 0 ? l.qtd : 0))
   }
   const out = new Map<string, GiroDoDia[]>()
   for (const [id, dias] of soma) out.set(id, [...dias].map(([dia, lotes]) => ({ dia, lotes })).sort((a, b) => a.dia.localeCompare(b.dia)))

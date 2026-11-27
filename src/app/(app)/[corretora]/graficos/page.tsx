@@ -195,9 +195,9 @@ export default async function GraficosPage({ params, searchParams }: { params: P
             </Panel>
             {/* gráfico secundário: linha discreta, para não parecer um bloco numerado a mais */}
             <RecolheNoCelular tamanho="linha" titulo="Quantos clientes operam em cada mês?"
-              resumo={ultimoMes ? `${mesCurto(ultimoMes.mes)}: ${fmtNum(ultimoMes.x?.clientes_ativos ?? 0)} clientes com lotes${mesCorrente ? ' (ainda em andamento)' : ''}` : undefined}>
+              resumo={ultimoMes ? `${mesCurto(ultimoMes.mes)}: ${fmtNum(ultimoMes.x?.clientes_ativos ?? 0)} clientes ativos${mesCorrente ? ' (ainda em andamento)' : ''}` : undefined}>
               <Panel title={soNoComputador('Quantos clientes operam em cada mês?')} subtitle={emAndamento ? soNoComputador(emAndamento) : undefined}>
-                {serieMes.length ? <GraficoSeries colorido dados={serieMes.map(l => ({ label: mesCurto(l.mes), ativos: l.x?.clientes_ativos ?? 0 }))} series={[{ key: 'ativos', nome: 'Clientes com lotes', tipo: 'bar' }]} altura={240} legenda={false} /> : vazio}
+                {serieMes.length ? <GraficoSeries colorido dados={serieMes.map(l => ({ label: mesCurto(l.mes), ativos: l.x?.clientes_ativos ?? 0 }))} series={[{ key: 'ativos', nome: 'Clientes ativos', tipo: 'bar' }]} altura={240} legenda={false} /> : vazio}
               </Panel>
             </RecolheNoCelular>
           </div>

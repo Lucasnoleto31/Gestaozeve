@@ -3,12 +3,13 @@
 // cliente da base, o incentivo, a parte de parceiro com participação na Genial e a cadeia do BTG. Só servidor.
 import { cache } from 'react'
 import { normTexto } from '@/lib/texto'
-import type { Corretora } from '@/lib/corretoras'
+import { CORRETORAS, type Corretora } from '@/lib/corretoras'
 import { equipe, equipeLeads, falha, num, responsavelDoUsuario, str, type Admin } from './guard'
 import { calcularRepasse, configBtg } from './btg'
 import { funcaoAusente } from './consultas'
+import { diasDeAcoes } from './consultasGiroAcoes'
 import { participacaoReceita, regrasReceita } from './consultasParticipacao'
-import { mesAtual, somarMeses } from './meses'
+import { mesAtual, somarDias, somarMeses } from './meses'
 import {
   NIVEIS_PADRAO, REGUA_PADRAO, chaveMes, contaDaPessoa, fatoresBtg, liquidoGenial, vigente,
   type ContaMes, type DadosRemuneracao, type EventoComissao, type FatoresBtg, type PessoaModelo, type Regua, type TabelaNiveis,
@@ -122,6 +123,16 @@ async function lerGiro(db: Admin, ids: string[], meses: string[]): Promise<GiroM
   return porMes.flat()
 }
 
+// Os meses em que cada cliente pedido fez negócio em ações (S66, giro_acoes_dias; antes dela, nenhum). Contam
+// como giro "em tudo" (Lucas, 27/11/2026): servem à permanência da reativação, não ao líquido nem ao bônus.
+async function lerMesesDeAcoes(db: Admin, ids: string[], mesIni: string, mesFim: string): Promise<{ cliente_id: string; corretora: Corretora; mes: string }[]> {
+  const pedidos = new Set(ids)
+  const fim = somarDias(somarMeses(mesFim, 1), -1)
+  const porCorretora = await Promise.all(CORRETORAS.map(async corretora =>
+    (await diasDeAcoes(db, corretora, mesIni, fim)).filter(d => pedidos.has(d.cliente_id)).map(d => ({ cliente_id: d.cliente_id, corretora, mes: `${d.data.slice(0, 7)}-01` }))))
+  return porCorretora.flat()
+}
+
 // Incentivo da Genial por cliente, mês a mês (a mesma conta da tela Incentivo)
 async function lerIncentivo(db: Admin, meses: string[]): Promise<Map<string, number>> {
   const out = new Map<string, number>()
@@ -200,15 +211,17 @@ async function carregar(db: Admin, comParceirosGenial: boolean, configLida?: Con
   const ids = [...new Set(eventos.map(e => e.cliente_id))]
   const meses: string[] = []
   for (let m = mesIni; m <= mesFim; m = somarMeses(m, 1)) meses.push(m)
-  const [giro, incentivo, partes, btg, parceiroBtg] = await Promise.all([
+  const [giro, incentivo, partes, btg, parceiroBtg, mesesDeAcoes] = await Promise.all([
     ids.length ? lerGiro(db, ids, meses) : Promise.resolve([]),
     ids.length ? lerIncentivo(db, meses) : Promise.resolve(new Map<string, number>()),
     ids.length && comParceirosGenial ? lerPartesGenial() : Promise.resolve(new Map<string, number>()),
     ids.length ? lerFatoresBtg(db, meses, mesFim) : Promise.resolve({ fatores: new Map<string, FatoresBtg>(), parceiros: [] as string[] }),
     ids.length ? lerParceiroDaFicha(db, ids) : Promise.resolve(new Map<string, string>()),
+    ids.length ? lerMesesDeAcoes(db, ids, mesIni, mesFim) : Promise.resolve([]),
   ])
   const liquido = new Map<string, number>()
-  const girou = new Set<string>()
+  // girou no mês: com lote de futuro ou (S66) com negócio em ações
+  const girou = new Set<string>(mesesDeAcoes.map(a => chaveMes(a.cliente_id, a.corretora, a.mes)))
   for (const g of giro) {
     const k = chaveMes(g.cliente_id, g.corretora, g.mes)
     if (g.lotes > 0) girou.add(k)

@@ -12,6 +12,7 @@ import { fmtDate, hojeBrasil } from '@/lib/periodo'
 import { normTexto } from '@/lib/texto'
 import { clientesLista, funcaoAusente, mapCliente, responsaveisAtivos, todasAsLinhas } from './consultas'
 import { equipe, falha, num, str, type Admin } from './guard'
+import { diasDeAcoes } from './consultasGiroAcoes'
 import { somarDias, somarMeses, type MesRef } from './meses'
 import {
   datasPorCliente, diasParadoDe, girosPorCliente, montarAtivados, montarParaChamar, relacaoAusente,
@@ -232,14 +233,16 @@ async function ativadosDoMes(db: Admin, corretora: Corretora, mes: MesRef, mesPa
     const porPessoa = await Promise.all(pessoas.map(p => lerEventosDeComissao(db, p, corretora)))
     return { pessoas, eventos: porPessoa.flat().filter(e => (e.tipo === 'ativacao' || e.tipo === 'reativacao') && e.data >= mes && e.data < fim) }
   }
-  const [clientes, giroAntes, lotes, dias, diasParado, vinculos, historico, contatos, comissoes] = await Promise.all([
-    listaAtual(corretora, mesPadrao), giroAntesDoMes(db, corretora, mes), lotesDoMes(db, corretora, mes), diasLancados(db, corretora, mes),
+  const [clientes, giroAntes, lotes, acoes, dias, diasParado, vinculos, historico, contatos, comissoes] = await Promise.all([
+    listaAtual(corretora, mesPadrao), giroAntesDoMes(db, corretora, mes), lotesDoMes(db, corretora, mes),
+    // S66: o dia com negócio em ações também é giro ("em tudo"); antes da S66, nenhum
+    diasDeAcoes(db, corretora, mes, somarDias(fim, -1)), diasLancados(db, corretora, mes),
     diasParadoDaCorretora(db, corretora), vinculosDeHoje(db, corretora), historicoDoResponsavel(db, corretora),
     completo ? datasDeContato(corretora) : undefined,
     completo ? comissoesDoMes() : undefined,
   ])
   const linhas = montarAtivados({
-    clientes, giros: girosPorCliente(lotes), giroAntes, diasLancados: dias, diasParado, vinculos,
+    clientes, giros: girosPorCliente([...lotes, ...acoes.map(a => ({ ...a, qtd: 0, bolsa: true }))]), giroAntes, diasLancados: dias, diasParado, vinculos,
     historico: historico ?? [], contatos, comissoes: comissoes?.eventos,
   })
   return { linhas, semS64: historico == null, pessoas: comissoes?.pessoas ?? [] }

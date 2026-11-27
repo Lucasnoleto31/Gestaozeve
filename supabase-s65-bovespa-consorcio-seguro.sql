@@ -14,7 +14,8 @@
 -- O que este script faz:
 --   1. eh_futuro(ativo, data): futuro = 3 letras + mês de vencimento + ano com 2 dígitos (com ou sem o "F"
 --      do BTG: WINFZ26), e o ano tem de ser de vencimento: do ano do negócio − 1 até + 4. Pela forma,
---      MXRF11, HGLG11, KLBN11, BITH11 e BERK34 passavam como futuro; pelo ano, não passam mais.
+--      MXRF11, HGLG11, KLBN11, BITH11 e BERK34 passavam como futuro; pelo ano, não passam mais até 2029
+--      (em 2030 a janela alcança o final 34 dos BDRs: antes disso a regra precisa da lista de raízes de futuro).
 --   2. recalcular_lotes: o texto da S60 com uma troca só, a regra de futuro pela eh_futuro. Hoje isso não
 --      muda nenhuma linha (conferência no fim): no BTG os FIIs com esse formato entraram como posição, e a
 --      Genial não separa ações (lotes_apenas_futuros = NAO).

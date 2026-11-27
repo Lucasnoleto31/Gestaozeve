@@ -23,8 +23,10 @@ export function momentoDoCliente(c: ClienteDoMomento): Momento {
   if (c.situacao === 'Ativo') return 'operando'
   // A situação vira "Inativo" assim que o mês troca e o cliente ainda não girou nele. Quem girou nos 3
   // meses anteriores e não entrou em risco está só no começo do mês: em poucos dias gira de novo ou vira
-  // "parou". Continua operando; inativo é quem está sem giro há mais de 3 meses.
-  if (c.situacao === 'Inativo') return (c.lotes_media_3m ?? 0) > 0 ? 'operando' : 'inativo'
+  // "parou". Continua operando; inativo é quem está sem giro há mais de 3 meses. Desde a S66 o negócio em
+  // ações também é giro ("Em tudo", Lucas, 27/11/2026): a média é só de lotes, mas meses_sem_giro já junta
+  // as ações (para quem só tem lote, os dois critérios dão o mesmo).
+  if (c.situacao === 'Inativo') return (c.lotes_media_3m ?? 0) > 0 || (c.meses_sem_giro != null && c.meses_sem_giro <= 3) ? 'operando' : 'inativo'
   if (c.situacao === 'Nunca girou') return 'nunca'
   if (c.situacao === 'Recusou') return 'recusou'
   return 'abertura'

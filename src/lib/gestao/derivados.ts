@@ -5,13 +5,18 @@ import type { ClienteRow, Situacao, StatusConta } from './tipos'
 export const SEM_RESP = 'Sem responsável'
 export const SEM_ASSESSOR = 'Sem assessor'
 
+// Ativo no mês = girou nele, com lote de futuro ou (S66) com negócio em ações: meses_sem_giro 0 é o último giro
+// no próprio mês, e ele já junta as ações. Para quem só tem lote é o mesmo que lotes_mes > 0. A mesma conta do
+// cartão "Ativos no mês" do Painel e do Início (painel_resumo e painel_kpis na S66).
+export const ativoNoMes = (r: Pick<ClienteRow, 'lotes_mes' | 'meses_sem_giro'>) => r.lotes_mes > 0 || r.meses_sem_giro === 0
+
 export function resumoClientes(rows: ClienteRow[]) {
   const levados = rows.length
   const contas = rows.reduce((s, r) => s + r.n_contas, 0)
   const migrados = rows.filter(r => r.status === 'Migrado').length
   const emProcessamento = rows.filter(r => r.status === 'Em processamento').length
   const recusaram = rows.filter(r => r.status === 'Recusou').length
-  const ativos = rows.filter(r => r.lotes_mes > 0).length
+  const ativos = rows.filter(ativoNoMes).length
   const lotesMes = rows.reduce((s, r) => s + r.lotes_mes, 0)
   const zeradosMes = rows.reduce((s, r) => s + r.zerados_mes, 0)
   const receitaMes = rows.reduce((s, r) => s + r.receita_mes, 0)
@@ -60,7 +65,7 @@ function agrupar(rows: ClienteRow[], chave: (r: ClienteRow) => string): GrupoCli
     if (r.status === 'Migrado') g.migrados++
     if (r.status === 'Em processamento') g.emProcessamento++
     if (r.status === 'Recusou') g.recusaram++
-    if (r.lotes_mes > 0) g.ativos++
+    if (ativoNoMes(r)) g.ativos++
     if (r.receita_mes > 0) g.comReceita++
     g.lotesMes += r.lotes_mes; g.receitaMes += r.receita_mes; g.lotes12m += r.lotes_12m; g.receita12m += r.receita_12m
   }

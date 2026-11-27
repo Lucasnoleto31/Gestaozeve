@@ -274,7 +274,7 @@ export type DadosRemuneracao = {
   reguas: Regua[]
   eventos: EventoComissao[]                // de todas as pessoas, toda a história
   liquido: ReadonlyMap<string, number>     // chaveMes → líquido do escritório (só quem girou)
-  girou: ReadonlySet<string>               // chaveMes de quem girou (lotes > 0)
+  girou: ReadonlySet<string>               // chaveMes de quem girou (lotes > 0 ou, S66, negócio em ações)
 }
 
 const ultimoDia = (mes: string) => { const prox = somarMeses(mes, 1); const d = new Date(`${prox}T12:00:00Z`); d.setUTCDate(0); return d.toISOString().slice(0, 10) }

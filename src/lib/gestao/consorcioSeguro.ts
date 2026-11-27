@@ -45,8 +45,10 @@ export function lerRegraSeguro(valor: string | null | undefined): RegraSeguro | 
   return { pctParcela, meses, pctZeve }
 }
 
-export const gravarRegraConsorcio = (r: RegraConsorcio) => (r.pctZeve === 100 ? `${r.pctCarta}` : `${r.pctCarta}:${r.pctZeve}`)
-export const gravarRegraSeguro = (r: RegraSeguro) => (r.pctZeve === 100 ? `${r.pctParcela}:${r.meses}` : `${r.pctParcela}:${r.meses}:${r.pctZeve}`)
+// Grava com vírgula: numeroParam lê "2.125" como milhar (2125) e a regra sumiria na leitura
+const virgula = (n: number) => String(n).replace('.', ',')
+export const gravarRegraConsorcio = (r: RegraConsorcio) => (r.pctZeve === 100 ? virgula(r.pctCarta) : `${virgula(r.pctCarta)}:${virgula(r.pctZeve)}`)
+export const gravarRegraSeguro = (r: RegraSeguro) => (r.pctZeve === 100 ? `${virgula(r.pctParcela)}:${r.meses}` : `${virgula(r.pctParcela)}:${r.meses}:${virgula(r.pctZeve)}`)
 
 const pct = (n: number) => `${n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} %`
 // "3 % da carta, de uma vez, no mês da venda" · "2 % da carta para o escritório; a Zeve fica com 50 %"

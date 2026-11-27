@@ -84,10 +84,13 @@ function estadoDoCliente(c: ClienteDoPasso, a: AtendimentoDoPasso, contato: stri
     }
   }
   if (c.risco === 'parou') {
+    // sem média de lotes (S66: quem girava só em ações): diz só quando foi o último giro
+    const girava = c.lotes_media_3m > 0 ? `Girava em média ${inteiro(c.lotes_media_3m)} lotes por mês nos 3 meses anteriores` : ''
+    const ultimo = c.ultimo_giro ? (girava ? `; o último giro foi em ${dataBr(c.ultimo_giro)}` : `O último giro foi em ${dataBr(c.ultimo_giro)}`) : ''
     return {
       tom: 'loss',
       titulo: c.dias_sem_giro != null ? `Parou há ${nDias(c.dias_sem_giro)}` : 'Parou de girar',
-      texto: `Girava em média ${inteiro(c.lotes_media_3m)} lotes por mês nos 3 meses anteriores${c.ultimo_giro ? `; o último giro foi em ${dataBr(c.ultimo_giro)}` : ''}. ${contato}`,
+      texto: girava || ultimo ? `${girava}${ultimo}. ${contato}` : contato,
     }
   }
   if (c.risco === 'em queda') {
@@ -98,12 +101,12 @@ function estadoDoCliente(c: ClienteDoPasso, a: AtendimentoDoPasso, contato: stri
     }
   }
   // começo do mês: ainda sem giro nele, mas girou nos 3 meses anteriores e não entrou em risco (o mesmo
-  // critério do selo "Operando" em momentoCliente.ts)
-  if (c.situacao === 'Inativo' && c.lotes_media_3m > 0) {
+  // critério do selo "Operando" em momentoCliente.ts; desde a S66 vale também o giro em ações)
+  if (c.situacao === 'Inativo' && (c.lotes_media_3m > 0 || (c.meses_sem_giro != null && c.meses_sem_giro <= 3))) {
     return {
       tom: 'gain',
       titulo: 'Operando normalmente',
-      texto: `Ainda sem giro em ${a.mes}${c.ultimo_giro ? `; o último foi em ${dataBr(c.ultimo_giro)}` : ''}. A média dos 3 meses anteriores foi de ${inteiro(c.lotes_media_3m)} lotes por mês.`,
+      texto: `Ainda sem giro em ${a.mes}${c.ultimo_giro ? `; o último foi em ${dataBr(c.ultimo_giro)}` : ''}.${c.lotes_media_3m > 0 ? ` A média dos 3 meses anteriores foi de ${inteiro(c.lotes_media_3m)} lotes por mês.` : ''}`,
     }
   }
   if (c.situacao === 'Inativo') {
@@ -118,8 +121,11 @@ function estadoDoCliente(c: ClienteDoPasso, a: AtendimentoDoPasso, contato: stri
     return {
       tom: 'gain',
       titulo: 'Operando normalmente',
-      // mês em andamento: o número ainda vai crescer, então não se compara de igual para igual
-      texto: c.lotes_media_3m <= 0
+      // mês em andamento: o número ainda vai crescer, então não se compara de igual para igual. Girou no mês
+      // (meses sem giro 0) sem lote: foi em ações (S66)
+      texto: c.lotes_mes <= 0 && c.meses_sem_giro === 0
+        ? `Operou em ações em ${a.mes}${a.mesParcial ? ' até agora' : ''}, sem lotes de futuro${c.ultimo_giro ? `; o último negócio foi em ${dataBr(c.ultimo_giro)}` : ''}.${c.lotes_media_3m > 0 ? ` A média dos 3 meses anteriores foi de ${inteiro(c.lotes_media_3m)} lotes por mês.` : ''}`
+        : c.lotes_media_3m <= 0
         ? `${inteiro(c.lotes_mes)} lotes em ${a.mes}${a.mesParcial ? ' até agora' : ''} (ainda sem média dos meses anteriores).`
         : a.mesParcial
           ? `${inteiro(c.lotes_mes)} lotes em ${a.mes} até agora; a média dos 3 meses anteriores foi de ${inteiro(c.lotes_media_3m)} por mês.`

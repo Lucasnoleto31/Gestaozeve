@@ -95,13 +95,14 @@ export function tipoDeQuemOperou(mes: MesRef, ultimoGiroAntes: string | null, da
 
 // Quem operou no mês e é novo, ativado ou reativado (ainda sem o dia). `ultimoGiroAntes` = o último giro de
 // cada cliente até o fim do mês anterior.
+// `operou` = girou no mês sem lote de futuro (negócio em ações, S66: conta como giro "em tudo"); sem ele, só os lotes.
 export function quemAtivou(
-  clientes: { cliente_id: string; nome: string; lotes_mes: number; data_migracao: string | null; responsavel: string | null; telefone?: string | null }[],
+  clientes: { cliente_id: string; nome: string; lotes_mes: number; operou?: boolean; data_migracao: string | null; responsavel: string | null; telefone?: string | null }[],
   ultimoGiroAntes: ReadonlyMap<string, string | null>, corretora: Corretora, mes: MesRef, mesesInativo = MESES_SEM_GIRO_REATIVA,
 ): Omit<AtivadoDia, 'dia'>[] {
   const out: Omit<AtivadoDia, 'dia'>[] = []
   for (const c of clientes) {
-    if (!(c.lotes_mes > 0)) continue
+    if (!(c.lotes_mes > 0) && !c.operou) continue
     const antes = ultimoGiroAntes.get(c.cliente_id) ?? null
     const tipo = tipoDeQuemOperou(mes, antes, c.data_migracao, mesesInativo)
     if (tipo !== 'carteira') out.push({ cliente_id: c.cliente_id, corretora, nome: c.nome, tipo, ultimo_giro: antes, data_migracao: c.data_migracao, responsavel: c.responsavel, telefone: c.telefone ?? null, lotes_mes: c.lotes_mes })
@@ -109,11 +110,13 @@ export function quemAtivou(
   return out
 }
 
-// O primeiro dia com lote operado de cada cliente (zeragem, posição e ação não são lote operado)
-export function primeiroDiaOperado(lotes: { cliente_id: string | null; data: string; qtd: number; zeragem: boolean; posicao: boolean; acoes: boolean }[]): Map<string, string> {
+// O primeiro dia com lote operado de cada cliente (zeragem, posição e ação não são lote operado). Desde a S66
+// o dia com negócio em ações também conta (bolsa = true): é giro "em tudo".
+export function primeiroDiaOperado(lotes: { cliente_id: string | null; data: string; qtd: number; zeragem: boolean; posicao: boolean; acoes: boolean; bolsa?: boolean }[]): Map<string, string> {
   const m = new Map<string, string>()
   for (const l of lotes) {
-    if (!l.cliente_id || l.zeragem || l.posicao || l.acoes || !(l.qtd > 0)) continue
+    const lote = !l.zeragem && !l.posicao && !l.acoes && l.qtd > 0
+    if (!l.cliente_id || (!lote && !l.bolsa)) continue
     const d = l.data.slice(0, 10), x = m.get(l.cliente_id)
     if (!x || d < x) m.set(l.cliente_id, d)
   }

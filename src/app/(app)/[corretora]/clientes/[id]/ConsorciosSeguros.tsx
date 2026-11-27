@@ -3,8 +3,8 @@
 // Consórcio e seguro do cliente (aba Carteira): a lista, com a comissão de cada um já calculada no servidor,
 // e o cadastro com editar e excluir (só o administrador). Os botões têm nomes próprios ("Salvar consórcio",
 // "Salvar seguro"): a ficha já tem outros "Salvar" e uma rotina automática do Lucas procura botões pelo nome.
-// No celular (DESIGN.md §8) cada item é uma linha da tbl-lista: o produto em cima, quem vendeu, o valor e o
-// período embaixo, a comissão à direita.
+// No celular (DESIGN.md §8) cada item é uma linha da tbl-lista: o produto em cima, quem vendeu, o valor, a
+// parcela ou o prêmio e o período embaixo, a comissão à direita (para o administrador, à esquerda dos botões).
 import { useState, type CSSProperties } from 'react'
 import { useRouter } from 'next/navigation'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
@@ -31,9 +31,9 @@ export type ItemProtecao = {
   inicio: string
   fim: string | null
   observacao: string | null
-  comissao: number                // a parte da Zeve, somando todas as parcelas
+  comissao: number                // a parte da Zeve depois do imposto do escritório (BTG), somando todas as parcelas
   comissaoTexto: string           // "R$ 3.000,00 em nov/26" · "R$ 100,00 por mês, de nov/26 a out/28"
-  comissaoDica: string            // a regra e, no BTG, a líquida depois do imposto
+  comissaoDica: string            // a regra e, no BTG, quanto era antes do imposto
   campos: Record<string, string>  // o que o formulário precisa para editar
 }
 
@@ -96,7 +96,9 @@ export function ConsorciosSeguros({ clienteId, corretora, itens, admin, disponiv
       {!disponivel && <Alert tone="warn" className="mb-3">Consórcio e seguro ainda não estão no banco: falta rodar o script S65 no Supabase.</Alert>}
       {erro && !aberto && <Alert tone="loss" className="mb-3">{erro}</Alert>}
       <div className="tbl-wrap">
-        <table className="tbl tbl-dense tbl-lista" style={{ '--lista-direita': admin ? '9rem' : '7.5rem' } as CSSProperties}>
+        {/* administrador: a comissão fica à esquerda dos dois botões (cerca de 6rem no toque), e a reserva à direita
+            cobre os dois */}
+        <table className="tbl tbl-dense tbl-lista" style={{ '--lista-direita': admin ? '13rem' : '7.5rem' } as CSSProperties}>
           <thead>
             <tr>
               <th>Produto</th><th>Vendido por</th><th className="num">Valor</th><th className="num col-p2">Parcela ou prêmio</th>
@@ -110,9 +112,9 @@ export function ConsorciosSeguros({ clienteId, corretora, itens, admin, disponiv
                 <td className="cel-titulo font-medium">{it.titulo}{it.observacao && <span className="block text-micro font-normal text-fg-muted max-md:hidden">{it.observacao}</span>}</td>
                 <td className="cel-sub muted">{CORRETORA_LABEL[it.vendido_por]}</td>
                 <td className="cel-sub num">{it.valor ? <>{r0(it.valor)}<span className="text-fg-muted md:hidden"> de {it.rotuloValor}</span></> : TRACO}</td>
-                <td className={cn('num col-p2', !it.mensal && 'subtle')}>{it.mensal ? r0(it.mensal) : TRACO}</td>
-                <td className="col-p2 whitespace-nowrap tabular-nums">{dataCurta(it.inicio)}{it.fim ? ` a ${dataCurta(it.fim)}` : ' em diante'}</td>
-                <td className="cel-valor num" title={it.comissaoDica} data-rotulo="comissão">
+                <td className={cn('num col-p2 cel-sub', !it.mensal && 'subtle vazio')} data-sufixo="por mês">{it.mensal ? r0(it.mensal) : TRACO}</td>
+                <td className="col-p2 cel-sub whitespace-nowrap tabular-nums">{dataCurta(it.inicio)}{it.fim ? ` a ${dataCurta(it.fim)}` : ' em diante'}</td>
+                <td className={cn('cel-valor num', admin && 'max-md:right-24!')} title={it.comissaoDica} data-rotulo="comissão">
                   <span className="font-medium">{r0(it.comissao)}</span>
                   <span className="block text-micro font-normal text-fg-muted max-md:hidden">{it.comissaoTexto}</span>
                 </td>

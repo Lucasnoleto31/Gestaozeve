@@ -41,6 +41,18 @@ describe('proximoPasso', () => {
     expect(p).toEqual({ tom: 'gain', titulo: 'Operando normalmente', texto: 'Ainda sem giro em nov/26; o último foi em 30/10/26. A média dos 3 meses anteriores foi de 3.610 lotes por mês.' })
   })
 
+  it('S66: quem gira só em ações (sem lote de futuro) fala de ações, não de "0 lotes"', () => {
+    // girou no mês sem lote
+    expect(proximoPasso(cli({ meses_sem_giro: 0, lotes_mes: 0, lotes_media_3m: 0, ultimo_giro: '2026-11-09' }), at({ mesParcial: true })))
+      .toEqual({ tom: 'gain', titulo: 'Operando normalmente', texto: 'Operou em ações em nov/26 até agora, sem lotes de futuro; o último negócio foi em 09/11/26.' })
+    // começo do mês, girou só em ações no mês anterior
+    expect(proximoPasso(cli({ situacao: 'Inativo', meses_sem_giro: 1, dias_sem_giro: 3, ultimo_giro: '2026-10-30', lotes_mes: 0, lotes_media_3m: 0 }), at()))
+      .toEqual({ tom: 'gain', titulo: 'Operando normalmente', texto: 'Ainda sem giro em nov/26; o último foi em 30/10/26.' })
+    // parou: sem média de lotes, só o último giro
+    expect(proximoPasso(cli({ situacao: 'Inativo', risco: 'parou', meses_sem_giro: 1, dias_sem_giro: 12, ultimo_giro: '2026-10-29', lotes_mes: 0, lotes_media_3m: 0 }), at()))
+      .toEqual({ tom: 'loss', titulo: 'Parou há 12 dias', texto: 'O último giro foi em 29/10/26. Ainda sem contato registrado.' })
+  })
+
   it('migrado que nunca girou: há quantos dias migrou', () => {
     const p = proximoPasso(cli({ situacao: 'Nunca girou', ultimo_giro: null, data_migracao: '2026-10-21' }), at())
     expect(p).toEqual({ tom: 'warn', titulo: 'Migrou há 20 dias e ainda não operou', texto: 'Falar com o cliente para a primeira operação. Ainda sem contato registrado.' })

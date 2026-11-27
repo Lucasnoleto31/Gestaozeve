@@ -4,7 +4,7 @@ import type { CSSProperties } from 'react'
 import Link from 'next/link'
 import { contexto, type Params, type SearchParams } from '@/lib/gestao/pagina'
 import { clientesLista, giroDiario, painelMensal, ultimaData } from '@/lib/gestao/consultas'
-import { mediana, porResponsavel, valorDoCliente, valorPorGrupo, valorPorSafra, SEM_RESP } from '@/lib/gestao/derivados'
+import { ativoNoMes, mediana, porResponsavel, valorDoCliente, valorPorGrupo, valorPorSafra, SEM_RESP } from '@/lib/gestao/derivados'
 import { MOMENTO_GRUPO, MOMENTO_RESUMO, somarPorMomento } from '@/lib/gestao/momentoCliente'
 import { projetarMes, variacaoDe } from '@/lib/gestao/projecao'
 import { apoioDaReceita, doPrimeiroComDado, fraseDaReceita, maiores } from '@/lib/gestao/receitaTela'
@@ -70,7 +70,7 @@ export default async function ReceitaPage({ params, searchParams }: { params: Pa
   const lotesMes = clientes.reduce((s, c) => s + c.lotes_mes, 0)
   const zeradosMes = clientes.reduce((s, c) => s + c.zerados_mes, 0)
   const comReceita = clientes.filter(c => c.receita_mes > 0)
-  const ativos = clientes.filter(c => c.lotes_mes > 0)
+  const ativos = clientes.filter(ativoNoMes)
   const tarifaMedia = clientes.length ? clientes.reduce((s, c) => s + c.tarifa, 0) / clientes.length : 0
   const maiorEmLotes = [...clientes].sort((a, b) => b.lotes_12m - a.lotes_12m)[0]
   const mensalMap = new Map(mensal.map(m => [m.mes_ref, m]))

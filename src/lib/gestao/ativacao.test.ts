@@ -281,6 +281,16 @@ describe('ativados do mês (R6)', () => {
     expect(m.has('c')).toBe(false)
     expect(m.size).toBe(2)
   })
+  it('dia com negócio em ações é giro, com 0 lotes (S66); no mesmo dia dos lotes, soma só os lotes', () => {
+    const m = girosPorCliente([
+      { cliente_id: 'a', data: '2026-11-10', qtd: 0, bolsa: true },
+      { cliente_id: 'b', data: '2026-11-12', qtd: 0, bolsa: true }, { cliente_id: 'b', data: '2026-11-12', qtd: 5 },
+      { cliente_id: 'c', data: '2026-11-12', qtd: 0 },
+    ])
+    expect(m.get('a')).toEqual([{ dia: '2026-11-10', lotes: 0 }])
+    expect(m.get('b')).toEqual([{ dia: '2026-11-12', lotes: 5 }])
+    expect(m.has('c')).toBe(false)
+  })
   it('lê o parâmetro Risco "parou" como a lista de clientes lê: vazio ou inválido vale 10', () => {
     expect(diasParadoDe('10')).toBe(10)
     expect(diasParadoDe('7')).toBe(7)

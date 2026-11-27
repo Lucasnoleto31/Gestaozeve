@@ -15,17 +15,19 @@ import { ConsorciosSeguros, type ItemProtecao } from './ConsorciosSeguros'
 const pct = (n: number) => `${n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} %`
 const valorDoForm = (n: number | null) => (n == null ? '' : n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
 
+// A comissão é a da Zeve depois do imposto do escritório (no BTG; na Genial não há imposto e as duas são iguais),
+// como a "Comissão líquida" do fora do giro e do Banking no Fechamento do BTG.
 // "R$ 3.000,00 em nov/26" · "R$ 100,00 por mês, de nov/26 a out/28"
 function textoDaComissao(ps: Parcela[]): string {
   if (!ps.length) return 'sem regra de comissão para esta corretora'
-  if (ps.length === 1) return `${r0(ps[0].parte)} em ${mesCurto(ps[0].mes)}`
-  const iguais = ps.every(p => p.parte === ps[0].parte)
-  return `${iguais ? `${r0(ps[0].parte)} por mês` : `${ps.length} parcelas`}, de ${mesCurto(ps[0].mes)} a ${mesCurto(ps[ps.length - 1].mes)}`
+  if (ps.length === 1) return `${r0(ps[0].liquida)} em ${mesCurto(ps[0].mes)}`
+  const iguais = ps.every(p => p.liquida === ps[0].liquida)
+  return `${iguais ? `${r0(ps[0].liquida)} por mês` : `${ps.length} parcelas`}, de ${mesCurto(ps[0].mes)} a ${mesCurto(ps[ps.length - 1].mes)}`
 }
-// a regra e, onde há imposto do escritório (BTG), quanto fica depois dele
+// a regra e, onde há imposto do escritório (BTG), quanto era antes dele
 function dicaDaComissao(regraTexto: string | null, ps: Parcela[], r: RegrasDaCorretora): string {
   const t = somaParcelas(ps)
-  return [regraTexto ? `Regra: ${regraTexto}.` : null, r.impostoPct > 0 && ps.length ? `Depois do imposto de ${pct(r.impostoPct)}: ${r0(t.liquida)}.` : null].filter(Boolean).join(' ')
+  return [regraTexto ? `Regra: ${regraTexto}.` : null, r.impostoPct > 0 && ps.length ? `Antes do imposto de ${pct(r.impostoPct)}: ${r0(t.parte)}.` : null].filter(Boolean).join(' ')
 }
 
 export async function AbaCarteira({ ctx, id, admin }: { ctx: Contexto; id: string; admin: boolean }) {
@@ -37,7 +39,7 @@ export async function AbaCarteira({ ctx, id, admin }: { ctx: Contexto; id: strin
       return {
         tipo: 'consorcio' as const, id: c.id, vendido_por: c.vendido_por, titulo: c.administradora ? `Consórcio · ${c.administradora}` : 'Consórcio',
         valor: c.valor_carta, rotuloValor: 'carta', mensal: c.parcela, inicio: c.inicio, fim: c.fim, observacao: c.observacao,
-        comissao: somaParcelas(ps).parte, comissaoTexto: textoDaComissao(ps), comissaoDica: dicaDaComissao(r.consorcio ? textoRegraConsorcio(r.consorcio) : null, ps, r),
+        comissao: somaParcelas(ps).liquida, comissaoTexto: textoDaComissao(ps), comissaoDica: dicaDaComissao(r.consorcio ? textoRegraConsorcio(r.consorcio) : null, ps, r),
         campos: { vendido_por: c.vendido_por, administradora: c.administradora ?? '', valor_carta: valorDoForm(c.valor_carta), parcela: valorDoForm(c.parcela), inicio: c.inicio, fim: c.fim ?? '', observacao: c.observacao ?? '' },
       }
     }),
@@ -47,7 +49,7 @@ export async function AbaCarteira({ ctx, id, admin }: { ctx: Contexto; id: strin
       return {
         tipo: 'seguro' as const, id: s.id, vendido_por: s.vendido_por, titulo: s.seguradora ? `${nome} · ${s.seguradora}` : nome,
         valor: s.capital_segurado, rotuloValor: 'capital', mensal: s.premio_mensal, inicio: s.inicio, fim: s.fim, observacao: s.observacao,
-        comissao: somaParcelas(ps).parte, comissaoTexto: textoDaComissao(ps), comissaoDica: dicaDaComissao(r.seguro ? textoRegraSeguro(r.seguro) : null, ps, r),
+        comissao: somaParcelas(ps).liquida, comissaoTexto: textoDaComissao(ps), comissaoDica: dicaDaComissao(r.seguro ? textoRegraSeguro(r.seguro) : null, ps, r),
         campos: { vendido_por: s.vendido_por, tipo: s.tipo ?? '', seguradora: s.seguradora ?? '', capital_segurado: valorDoForm(s.capital_segurado), premio_mensal: valorDoForm(s.premio_mensal), inicio: s.inicio, fim: s.fim ?? '', observacao: s.observacao ?? '' },
       }
     }),

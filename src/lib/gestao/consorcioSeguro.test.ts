@@ -21,6 +21,10 @@ describe('regras de consórcio e seguro', () => {
     expect(gravarRegraConsorcio({ pctCarta: 2, pctZeve: 50 })).toBe('2:50')
     expect(gravarRegraSeguro({ pctParcela: 50, meses: 24, pctZeve: 100 })).toBe('50:24')
     expect(gravarRegraSeguro({ pctParcela: 50, meses: 24, pctZeve: 30 })).toBe('50:24:30')
+    // casas decimais com vírgula: lidas de volta iguais (com ponto, "2.125" viraria 2125 e a regra sumiria)
+    expect(gravarRegraConsorcio({ pctCarta: 2.125, pctZeve: 100 })).toBe('2,125')
+    expect(lerRegraConsorcio(gravarRegraConsorcio({ pctCarta: 2.125, pctZeve: 100 }))).toEqual({ pctCarta: 2.125, pctZeve: 100 })
+    expect(lerRegraSeguro(gravarRegraSeguro({ pctParcela: 50, meses: 24, pctZeve: 33.333 }))).toEqual({ pctParcela: 50, meses: 24, pctZeve: 33.333 })
   })
   it('diz a regra por extenso', () => {
     expect(textoRegraConsorcio({ pctCarta: 3, pctZeve: 100 })).toBe('3 % da carta, de uma vez, no mês da venda')

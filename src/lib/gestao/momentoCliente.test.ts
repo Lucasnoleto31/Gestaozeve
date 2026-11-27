@@ -24,6 +24,11 @@ describe('momentoDoCliente', () => {
     // quando passa o prazo, o banco marca "parou" e o risco vem na frente
     expect(momentoDoCliente(c({ situacao: 'Inativo', risco: 'parou', dias_sem_giro: 12, lotes_media_3m: 800 }))).toBe('risco')
   })
+  it('S66: quem girou só em ações nos 3 meses anteriores (média de lotes zero) também segue operando no começo do mês', () => {
+    expect(momentoDoCliente(c({ situacao: 'Inativo', meses_sem_giro: 1, lotes_media_3m: 0 }))).toBe('operando')
+    expect(momentoDoCliente(c({ situacao: 'Inativo', meses_sem_giro: 3, lotes_media_3m: 0 }))).toBe('operando')
+    expect(momentoDoCliente(c({ situacao: 'Inativo', meses_sem_giro: 4, lotes_media_3m: 0 }))).toBe('inativo')
+  })
   it('situação que não existe ainda fica com quem não tem conta migrada', () => {
     expect(momentoDoCliente(c({ situacao: 'Em análise' }))).toBe('abertura')
   })
@@ -37,7 +42,7 @@ describe('rotuloMomento e tomDoMomento', () => {
     expect(rotuloMomento(c({ risco: 'parou', dias_sem_giro: 1 }))).toBe('Parou há 1 dia')
     expect(rotuloMomento(c({ risco: 'parou' }))).toBe('Parou')
     expect(rotuloMomento(c({ situacao: 'Inativo', meses_sem_giro: 5 }))).toBe('Inativo há 5 meses')
-    expect(rotuloMomento(c({ situacao: 'Inativo', meses_sem_giro: 1 }))).toBe('Inativo há 1 mês')
+    expect(rotuloMomento(c({ situacao: 'Inativo', meses_sem_giro: 4 }))).toBe('Inativo há 4 meses')
     expect(rotuloMomento(c({ situacao: 'Inativo' }))).toBe('Inativo')
     expect(rotuloMomento(c({ situacao: 'Nunca girou' }))).toBe('Nunca operou')
     expect(rotuloMomento(c({ situacao: 'Em processamento' }))).toBe('Em abertura')

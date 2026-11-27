@@ -97,6 +97,23 @@ describe('ativados no dia', () => {
     expect(r.map(x => [x.cliente_id, x.tipo, x.ultimo_giro])).toEqual([['a', 'novo', null], ['c', 'reativado', '2026-05-29'], ['e', 'ativado', null]])
     expect(r[0]).toMatchObject({ corretora: 'GENIAL', responsavel: 'Aikon', telefone: '62999990000', lotes_mes: 50 })
   })
+  it('quem só fez negócio em ações no mês também entra (S66: giro "em tudo")', () => {
+    const antes = new Map<string, string | null>([['a', null], ['b', '2026-10-20']])
+    const r = quemAtivou([
+      { cliente_id: 'a', nome: 'A', lotes_mes: 0, operou: true, data_migracao: '2026-09-10', responsavel: null },
+      { cliente_id: 'b', nome: 'B', lotes_mes: 0, operou: true, data_migracao: '2026-09-10', responsavel: null },
+      { cliente_id: 'c', nome: 'C', lotes_mes: 0, operou: false, data_migracao: '2026-09-10', responsavel: null },
+    ], antes, 'BTG', NOV)
+    expect(r.map(x => [x.cliente_id, x.tipo])).toEqual([['a', 'ativado']])
+  })
+  it('o dia de quem só operou ações é o do primeiro negócio em ações', () => {
+    const base = { qtd: 0, zeragem: false, posicao: false, acoes: false }
+    const dias = primeiroDiaOperado([
+      { ...base, cliente_id: 'a', data: '2026-11-12', bolsa: true }, { ...base, cliente_id: 'a', data: '2026-11-06', bolsa: true },
+      { ...base, cliente_id: 'b', data: '2026-11-03', bolsa: true }, { ...base, cliente_id: 'b', data: '2026-11-02', qtd: 4 },
+    ])
+    expect([...dias.entries()].sort()).toEqual([['a', '2026-11-06'], ['b', '2026-11-02']])
+  })
   it('o dia é o da primeira operação de verdade: zeragem, posição e ação não contam', () => {
     const l = (cliente_id: string | null, data: string, x: Partial<{ qtd: number; zeragem: boolean; posicao: boolean; acoes: boolean }> = {}) => ({ cliente_id, data, qtd: 10, zeragem: false, posicao: false, acoes: false, ...x })
     const dias = primeiroDiaOperado([l('a', '2026-11-09'), l('a', '2026-11-04'), l('b', '2026-11-03', { zeragem: true }), l('b', '2026-11-05'), l('c', '2026-11-06', { acoes: true }), l('d', '2026-11-06', { qtd: 0 }), l(null, '2026-11-02')])

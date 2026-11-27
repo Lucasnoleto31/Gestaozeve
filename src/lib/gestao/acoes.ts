@@ -12,6 +12,7 @@ import { buscarClientes, clienteContatos, funcaoAusente, leadContatos, lotesNoPe
 import { esquecerMesReferencia } from './pagina'
 import { ehIso, parseMes } from './meses'
 import { faixasValidas } from './comissao'
+import { relacaoAusente } from './ativacao'
 import { fmtDate, hojeBrasil } from '@/lib/periodo'
 import { GRUPOS_CORRETAGEM, NIVEL_ALTO_PADRAO, NIVEL_MEDIO_PADRAO, type ClienteDuplicado, type LeadCampos, type NovoClienteCampos, type Resultado } from './tipos'
 
@@ -391,13 +392,18 @@ export async function excluirClienteDaCorretora(corretoraIn: string, clienteId: 
     await passo(db.from('tarifas_cliente').delete().eq('corretora', corretora).eq('cliente_id', clienteId), 'tarifas_cliente')
     await passo(db.from('cliente_corretora').delete().eq('corretora', corretora).eq('cliente_id', clienteId), 'cliente_corretora')
 
-    // Ainda existe em outra corretora? Senão, sai do cadastro básico também
-    const [c1, c2, c3] = await Promise.all([
+    // Ainda existe em outra corretora, ou tem consórcio ou seguro (S65: são do cliente, não da corretora, e
+    // sairiam junto com o cadastro)? Senão, sai do cadastro básico também
+    const [c1, c2, c3, c4, c5] = await Promise.all([
       db.from('contas').select('id', { count: 'exact', head: true }).eq('cliente_id', clienteId),
       db.from('cliente_corretora').select('cliente_id', { count: 'exact', head: true }).eq('cliente_id', clienteId),
       db.from('lotes').select('id', { count: 'exact', head: true }).eq('cliente_id', clienteId),
+      db.from('cliente_consorcios').select('id', { count: 'exact', head: true }).eq('cliente_id', clienteId),
+      db.from('cliente_seguros').select('id', { count: 'exact', head: true }).eq('cliente_id', clienteId),
     ])
-    const emOutras = (c1.count ?? 0) + (c2.count ?? 0) + (c3.count ?? 0)
+    // sem a S65 as duas tabelas não existem: contam zero; qualquer outro erro para antes de apagar
+    for (const [r, tabela] of [[c4, 'cliente_consorcios'], [c5, 'cliente_seguros']] as const) if (r.error && !relacaoAusente(r.error)) falha(r.error, tabela)
+    const emOutras = (c1.count ?? 0) + (c2.count ?? 0) + (c3.count ?? 0) + (c4.error ? 0 : c4.count ?? 0) + (c5.error ? 0 : c5.count ?? 0)
     if (emOutras === 0) await passo(db.from('clientes').delete().eq('id', clienteId), 'clientes')
 
     await recalcular(db, corretora)

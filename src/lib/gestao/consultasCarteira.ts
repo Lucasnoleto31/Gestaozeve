@@ -1,7 +1,7 @@
 // Leituras da aba Carteira da ficha (só servidor). Consórcio e seguro são do cliente (S65): aparecem nas
 // fichas de todas as corretoras, e a regra da comissão é a da corretora que vendeu (consorcioSeguro.ts).
 // Enquanto a S65 não rodou as tabelas não existem: as leituras voltam vazias, com disponivel = false.
-import { CORRETORAS, isCorretora, temListaPropria, type Corretora } from '@/lib/corretoras'
+import { CORRETORAS, isCorretora, podeVerCorretora, temListaPropria, type Corretora } from '@/lib/corretoras'
 import { equipe, falha, num, str } from './guard'
 import { relacaoAusente } from './ativacao'
 import { numeroParam } from './btg'
@@ -36,9 +36,12 @@ const dia = (v: unknown) => (v == null ? null : String(v).slice(0, 10))
 const corretora = (v: unknown): Corretora => (isCorretora(v) ? v : 'GENIAL')
 const numOuNulo = (v: unknown) => (v == null ? null : Number(v))
 
-// Consórcios e seguros do cliente, do mais novo para o mais antigo
+// Consórcios e seguros do cliente, do mais novo para o mais antigo. "Carteira é dado sensível: mesmas permissões
+// da ficha" (Lucas, 27/11/2026): quem só pode ver algumas corretoras vê só o que elas venderam, como o resto da
+// ficha esconde as corretoras que ele não vê.
 export async function protecoesDoCliente(clienteId: string): Promise<{ consorcios: Consorcio[]; seguros: Seguro[]; disponivel: boolean }> {
-  const { db } = await equipe()
+  const { db, profile } = await equipe()
+  const visivel = (v: Corretora) => podeVerCorretora(profile, v)
   const [c, s] = await Promise.all([
     db.from('cliente_consorcios').select('id, vendido_por, administradora, valor_carta, parcela, inicio, fim, observacao').eq('cliente_id', clienteId).order('inicio', { ascending: false }),
     db.from('cliente_seguros').select('id, vendido_por, tipo, seguradora, capital_segurado, premio_mensal, inicio, fim, observacao').eq('cliente_id', clienteId).order('inicio', { ascending: false }),
@@ -51,11 +54,11 @@ export async function protecoesDoCliente(clienteId: string): Promise<{ consorcio
     consorcios: ((c.data ?? []) as Row[]).map(r => ({
       id: String(r.id), vendido_por: corretora(r.vendido_por), administradora: str(r.administradora), valor_carta: num(r.valor_carta),
       parcela: numOuNulo(r.parcela), inicio: dia(r.inicio) ?? '', fim: dia(r.fim), observacao: str(r.observacao),
-    })),
+    })).filter(x => visivel(x.vendido_por)),
     seguros: ((s.data ?? []) as Row[]).map(r => ({
       id: String(r.id), vendido_por: corretora(r.vendido_por), tipo: str(r.tipo), seguradora: str(r.seguradora), capital_segurado: numOuNulo(r.capital_segurado),
       premio_mensal: num(r.premio_mensal), inicio: dia(r.inicio) ?? '', fim: dia(r.fim), observacao: str(r.observacao),
-    })),
+    })).filter(x => visivel(x.vendido_por)),
     disponivel: true,
   }
 }

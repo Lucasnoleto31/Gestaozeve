@@ -20,7 +20,18 @@
 -- como era antes: SELECT public.recalcular_lotes('BTG');
 -- Depois deste script o aplicativo continua funcionando: a importação de Bovespa e o cadastro de consórcio e
 -- seguro voltam a avisar que a S65 ainda não rodou.
+-- ORDEM: se a S66 (supabase-s66-giro-acoes.sql) estiver aplicada, rode antes o supabase-s66-giro-acoes-desfazer.sql.
+-- Sem isso este script para logo no começo, com um aviso, e não mexe em nada.
 -- ============================================================================
+
+-- 0. Trava: as contas da S66 leem bovespa_negocios e eh_futuro; apagar os dois com a S66 aplicada derrubaria
+--    Clientes, ficha, Painel, Início, Ativação, Comissões e Funil
+DO $$
+BEGIN
+  IF to_regprocedure('public.giro_acoes(text)') IS NOT NULL OR to_regprocedure('public.eh_bolsa(text, date)') IS NOT NULL THEN
+    RAISE EXCEPTION 'A S66 está aplicada: rode antes o supabase-s66-giro-acoes-desfazer.sql e depois este script';
+  END IF;
+END $$;
 
 -- 1. Importações de Bovespa e de carteira (os negócios saem junto, pela chave da importação) ----------
 DO $$

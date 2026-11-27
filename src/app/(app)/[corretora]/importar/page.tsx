@@ -10,7 +10,7 @@ import { temListaPropria } from '@/lib/corretoras'
 import { fmtDataHoraPt, fmtNum } from '@/lib/format'
 import { fmtDate, hojeBrasil } from '@/lib/periodo'
 import { posicaoPorDia, posicaoSemCliente } from '@/lib/gestao/consultasCarteira'
-import { resumoDaBase, temPosicao } from '@/lib/gestao/carteira'
+import { resumoDaBase, temPosicao, ultimoDiaDeBase } from '@/lib/gestao/carteira'
 import { PageBody, PageHeader } from '@/components/ui/PageHeader'
 import { KpiCard, KpiRow } from '@/components/ui/Kpi'
 import { RecolheNoCelular } from '@/components/ui/RecolheNoCelular'
@@ -82,7 +82,7 @@ export default async function ImportarPage({ params, searchParams }: { params: P
         {/* BTG: o saldo em conta de cada dia e o patrimônio por classe (S68), logo depois dos lotes: também é de todo dia */}
         {posicao && (
           <PosicaoBtg corretora={corretora} base={base} hoje={fmtDate(hojeBrasil())}
-            ultimoSaldo={posicao.saldo?.data ?? null} ultimaBase={posicao.pl?.data ?? null} semCliente={semClientePosicao} />
+            ultimoSaldo={posicao.saldo?.data ?? null} ultimaBase={ultimoDiaDeBase(diasPosicao)} semCliente={semClientePosicao} />
         )}
         {/* BTG: os dois envios do mês e o que já foi gravado ficam numa linha só no celular (é uma vez por mês);
             o espaçamento de dentro repete o da página, então o computador fica igual */}

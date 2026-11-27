@@ -22,13 +22,14 @@ import { AtribuirCampanha } from './AtribuirCampanha'
 import type { Corretora } from '@/lib/corretoras'
 import { MomentoBadge, NivelMarca, TRACO, dataCurta, n0, n2, r0, rCurto } from '@/components/gestao/Celulas'
 import { GraficoSeries, type Serie } from '@/components/gestao/Graficos'
-import { CAMPOS_CLIENTE_LINHA, GRUPOS_CORRETAGEM, NIVEIS, type ClienteEncontrado, type ClienteLinha } from '@/lib/gestao/tipos'
+import { CAMPOS_CARTEIRA_LINHA, CAMPOS_CLIENTE_LINHA, GRUPOS_CORRETAGEM, NIVEIS, type ClienteEncontrado, type ClienteLinha } from '@/lib/gestao/tipos'
 import {
   COOKIE_VISAO_CLIENTES, SEM_FILTRO_CLIENTES, STATUS_CLIENTE, VISAO_ROTULO, VISOES_CLIENTES,
   chaveAlerta, colunasDaVisao, etiquetasDosFiltros, filtrosClientesDe, ordemPadrao, ordenarClientes, passaFiltros, semGrupo, telefoneCurto, visaoClientes,
   type ColunaCliente, type ColunaDaVisao, type FiltrosClientes, type OrdemClientes, type VisaoClientes,
 } from '@/lib/gestao/listaClientes'
 import { brlComSinal, diaMes as diaDaPosicao, type CarteiraDaLista } from '@/lib/gestao/carteira'
+import { useCelular } from '@/lib/useCelular'
 import { MOMENTOS, MOMENTO_EXPLICA, MOMENTO_GRUPO, MOMENTO_RESUMO, momentoDoCliente, rotuloMomento, type Momento } from '@/lib/gestao/momentoCliente'
 import { buscarClientesAction } from '@/lib/gestao/acoes'
 import { linkTelefone } from '@/lib/gestao/fila'
@@ -215,8 +216,10 @@ const NBSP = '\u00A0'
 // "18/11" quando a data é do ano da tela; de outro ano, "02/12/25" (na linha de apoio cada letra conta)
 const diaMes = (iso: string | null | undefined, ano: string) => (!iso ? null : iso.slice(0, 4) === ano ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : dataCurta(iso))
 
-// O WhatsApp de quem ainda não girou (no celular, no lugar do número); null quando não há telefone
-const whatsDaLinha = (c: ClienteLinha) => (SEM_GIRO.includes(momentoDoCliente(c)) ? linkTelefone(c.telefone) : null)
+// O WhatsApp de quem ainda não girou (no celular, no lugar do número); null quando não há telefone. Com a lista
+// pelo saldo em conta, toda linha mostra o saldo (quem nunca operou e tem dinheiro parado é a oportunidade) e o
+// WhatsApp fica na ficha.
+const whatsDaLinha = (c: ClienteLinha, numero?: NumeroDaLinha | null) => (numero?.id !== 'saldo_conta' && SEM_GIRO.includes(momentoDoCliente(c)) ? linkTelefone(c.telefone) : null)
 // O botão com a palavra "WhatsApp" é mais largo que o número: a linha que o tem guarda mais espaço à direita
 // (a seta fica a 1,1 rem da borda e o botão começa depois dela), para ele não cobrir o nome
 const DIREITA_DO_WHATSAPP = '5.75rem'
@@ -231,8 +234,9 @@ function celulasDoCelular(c: ClienteLinha, cel: Celular) {
   // estado (o dia exato está na ficha)
   const estadoDizQuando = cel.estado && (m === 'inativo' ? !!c.meses_sem_giro : c.risco === 'parou' && !!c.dias_sem_giro)
   const [rotulo, data] = m === 'nunca' ? ['migrou em', c.data_migracao] : m === 'abertura' ? ['entrou em', c.data_entrada] : m === 'recusou' || estadoDizQuando ? ['', null] : ['último giro', c.ultimo_giro]
-  const valor = !semGiro && cel.numero ? cel.numero.valor(c) : null
-  const wa = whatsDaLinha(c)
+  const pelaSaldo = cel.numero?.id === 'saldo_conta'
+  const valor = (pelaSaldo || !semGiro) && cel.numero ? cel.numero.valor(c) : null
+  const wa = whatsDaLinha(c, cel.numero)
   return (
     <>
       {cel.estado && <td className="cel-sub md:hidden"><MomentoBadge cliente={c} /></td>}
@@ -367,6 +371,12 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
   // posição: sem ela, quem a escolheu vê o Resumo
   const [visao, setVisao] = useState<VisaoClientes>(() => visaoNoNavegador(!!carteira) ?? visaoInicial)
   const visaoAtiva: VisaoClientes = visao === 'carteira' && !carteira ? 'resumo' : visao
+  // as visões de colunas são do computador (DESIGN.md §8.8): no celular a guardada não muda a ordem da lista (lá
+  // a lista vai pelo saldo só quando a pessoa escolhe em "Ordenar por")
+  const celular = useCelular()
+  const ordemPadraoDaTela = ordemPadrao(celular ? 'resumo' : visaoAtiva, f.momento)
+  // ordem por uma coluna da posição sem posição na tela (outro mês, outra corretora): vale a ordem padrão
+  const ordemValida = ordemEscolhida && !carteira && CAMPOS_CARTEIRA_LINHA.includes(String(ordemEscolhida.col)) ? null : ordemEscolhida
   const [filtrosAbertos, setFiltrosAbertos] = useState(false)
   const fileiraGrupos = useRef<HTMLDivElement>(null)
 
@@ -386,7 +396,7 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
   const indice = useMemo(() => new Map(clientes.map(c => [c.cliente_id, indexarBusca({
     textos: [c.nome, c.assessor_nome, c.parceiro], telefones: [c.telefone], documentos: [c.documento], contas: [c.conta_principal], emails: [c.email],
   })])), [clientes])
-  const ordem = ordemEscolhida ?? ordemPadrao(visaoAtiva, f.momento)
+  const ordem = ordemValida ?? ordemPadraoDaTela
   // a lista filtrada e as contagens dos cartões: cada cartão conta com a busca e os outros filtros valendo,
   // sem o próprio grupo (quantos em risco há entre os clientes do responsável escolhido, por exemplo)
   const { filtrados, porMomento, total, giraram, emQueda, pararam, giramFora } = useMemo(() => {
@@ -419,7 +429,7 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
   const marcar = (ids: string[], on: boolean) => setSelecionados(s => { const n = new Set(s); for (const id of ids) { if (on) n.add(id); else n.delete(id) } return n })
 
   const ordenar = (col: keyof ClienteLinha) => setOrdemEscolhida(o => {
-    const atual = o ?? ordemPadrao(visaoAtiva, f.momento)
+    const atual = (o && (carteira || !CAMPOS_CARTEIRA_LINHA.includes(String(o.col))) ? o : null) ?? ordemPadraoDaTela
     return atual.col === col ? { col, dir: atual.dir === 'asc' ? 'desc' : 'asc' } : { col, dir: typeof clientes[0]?.[col] === 'number' ? 'desc' : 'asc' }
   })
   const colunasVisao = colunasDaVisao(visaoAtiva, f.momento)
@@ -493,11 +503,16 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
     ordens.unshift({ valor: ordemTexto, texto: `${col ? col.titulo(x) : String(ordem.col)} (${ordem.dir === 'asc' ? 'crescente' : 'decrescente'})` })
   }
   const escolherOrdem = (v: string) => {
-    const o = lerOrdem(v), padrao = ordemPadrao(visaoAtiva, f.momento)
+    const o = lerOrdem(v), padrao = ordemPadraoDaTela
     setOrdemEscolhida(o && (o.col !== padrao.col || o.dir !== padrao.dir) ? o : null)
   }
-  // a base inteira na Carteira: a frase e o gráfico do saldo em conta (e do patrimônio, onde houver Base)
-  const graficoBase = visaoAtiva === 'carteira' ? carteira?.grafico ?? null : null
+  // a base inteira: a frase e o gráfico do saldo em conta (e do patrimônio, onde houver Base). No computador com a
+  // visão Carteira; no celular, onde não há visão, com a lista pelo saldo
+  const baseNoComputador = visaoAtiva === 'carteira'
+  const baseNoCelular = ordem.col === 'saldo_conta'
+  const mostraBase = !!carteira && (baseNoComputador || baseNoCelular) && (!!carteira.frase || !!carteira.grafico)
+  const graficoBase = mostraBase ? carteira?.grafico ?? null : null
+  const ajudaBase = `A soma do saldo em conta de todas as contas do arquivo do BTG, dia a dia.${ordem.col === 'saldo_conta' ? ' A lista abaixo vem por quem tem mais saldo.' : ''}`
   const seriesBase: Serie[] = graficoBase ? [
     ...(graficoBase.saldo ? [{ key: 'saldo', nome: 'Saldo em conta', tipo: 'line' as const, formato: 'brl' as const, conectar: true }] : []),
     ...(graficoBase.pl ? [{ key: 'pl', nome: 'Patrimônio', tipo: 'line' as const, formato: 'brl' as const, conectar: true, eixo: graficoBase.saldo ? 'dir' as const : undefined }] : []),
@@ -554,9 +569,10 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
 
       {/* Carteira (S68): o saldo em conta da base inteira, em uma frase e dia a dia; a lista abaixo vem por quem
           tem mais saldo (Lucas, 27/11/2026: ver "se o saldo está aumentando ou diminuindo da nossa base") */}
-      {visaoAtiva === 'carteira' && carteira && (carteira.frase || graficoBase) && (
-        <Panel className="max-md:mb-4 md:mb-8" title="Saldo em conta da base"
-          subtitle="A soma do saldo em conta de todas as contas do arquivo do BTG, dia a dia. A lista abaixo vem por quem tem mais saldo.">
+      {mostraBase && carteira && (
+        <Panel className={cn('max-md:mb-4 md:mb-8', !baseNoComputador && 'md:hidden', !baseNoCelular && 'max-md:hidden')}
+          title={<>Saldo em conta da base <Dica texto={ajudaBase} className="md:hidden" /></>}
+          subtitle={<span className="max-md:hidden">{ajudaBase}</span>}>
           {carteira.frase && <p className="max-w-3xl text-dense">{carteira.frase}</p>}
           {graficoBase && (
             <div className="mt-4">
@@ -752,7 +768,7 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
               )}
               {visiveis.map(c => (
                 <tr key={c.cliente_id} data-linha={c.cliente_id} className={cn(selecionados.has(c.cliente_id) && 'bg-accent-soft')}
-                  style={whatsDaLinha(c) ? { '--lista-direita': DIREITA_DO_WHATSAPP } as CSSProperties : undefined}>
+                  style={whatsDaLinha(c, numero) ? { '--lista-direita': DIREITA_DO_WHATSAPP } as CSSProperties : undefined}>
                   {comAcoes && (
                     <td className="col-p2">
                       <input type="checkbox" checked={selecionados.has(c.cliente_id)} onChange={e => marcar([c.cliente_id], e.target.checked)} aria-label={`Marcar ${c.nome}`} />

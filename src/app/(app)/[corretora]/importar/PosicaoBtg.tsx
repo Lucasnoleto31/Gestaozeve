@@ -59,10 +59,14 @@ export function PosicaoBtg({ corretora, base, hoje, ultimoSaldo, ultimaBase, sem
   const lidos = estado.fase === 'lido' || estado.fase === 'gravando' ? estado.lidos : []
   const preparo = estado.fase === 'lido' || estado.fase === 'gravando' ? estado.preparo : null
   const { validos, escolha, usados } = usadosDe(lidos)
-  const podeGravar = estado.fase === 'lido' && !!data && data <= hoje && !escolha.erro && usados.length > 0 && !!preparo?.disponivel
+  // o dia: vazio ou depois de hoje não confere nada no banco (o aviso é daqui)
+  const diaOk = !!data && data <= hoje
+  const podeGravar = estado.fase === 'lido' && diaOk && !escolha.erro && usados.length > 0 && !!preparo?.disponivel
+  // conferindo no banco o que já existe no dia: o botão espera
+  const conferindo = estado.fase === 'lido' && diaOk && usados.length > 0 && !preparo && !estado.erro
   // o que já existe no dia, nas classes que estas planilhas trazem (saldo e PL dizem o bastante)
   const classesDoEnvio = new Set(usados.flatMap(l => l.leitura.classes))
-  const jaGravado = (preparo?.existentes ?? []).filter(e => classesDoEnvio.has(e.classe) && (e.classe === 'saldo' || e.classe === 'pl'))
+  const jaGravado = diaOk ? (preparo?.existentes ?? []).filter(e => classesDoEnvio.has(e.classe) && (e.classe === 'saldo' || e.classe === 'pl')) : []
   // contas sem cliente: quanto elas têm em conta (ou de patrimônio, quando não veio o saldo)
   const semClienteAgora = new Set(preparo?.semCliente ?? [])
   const principal = usados.find(l => l.leitura.tipo === 'saldo') ?? usados[0]
@@ -95,15 +99,15 @@ export function PosicaoBtg({ corretora, base, hoje, ultimoSaldo, ultimaBase, sem
       }
     }
     setEstado({ fase: 'lido', lidos: ls, preparo: null })
-    await preparar(ls, data)
+    if (data && data <= hoje) await preparar(ls, data)
   }
 
-  // trocar o dia refaz a conferência do que já existe naquele dia
+  // trocar o dia refaz a conferência do que já existe naquele dia (dia vazio ou depois de hoje: só o aviso daqui)
   const trocarDia = (v: string) => {
     setData(v)
-    if (estado.fase === 'lido' && v) {
+    if (estado.fase === 'lido') {
       setEstado({ ...estado, preparo: null, erro: undefined })
-      preparar(estado.lidos, v)
+      if (v && v <= hoje) preparar(estado.lidos, v)
     }
   }
 
@@ -121,7 +125,8 @@ export function PosicaoBtg({ corretora, base, hoje, ultimoSaldo, ultimaBase, sem
     router.refresh()
   }
 
-  // abre Clientes já na visão Carteira (a escolha de colunas fica num cookie)
+  // abre Clientes pelo saldo: no computador na visão Carteira (a escolha de colunas fica num cookie); no celular,
+  // onde não há visão, a lista pelo saldo (o endereço leva a ordem)
   const abrirCarteira = () => { try { document.cookie = `${COOKIE_VISAO_CLIENTES}=carteira; path=/; max-age=${60 * 60 * 24 * 365}; samesite=lax` } catch { /* sem cookie: abre na visão de antes */ } }
 
   return (
@@ -183,7 +188,9 @@ export function PosicaoBtg({ corretora, base, hoje, ultimoSaldo, ultimaBase, sem
               {diaMes(data)} já tem {jaGravado.map(e => `${ROTULO_CLASSE[e.classe].toLowerCase()} de ${contasCom(e.valores)}`).join(' e ')} gravado. Gravar de novo troca o que estas planilhas trazem para esse dia.
             </Alert>
           )}
+          {!data && <Alert tone="warn">Escolha o dia da posição.</Alert>}
           {data > hoje && <Alert tone="loss">O dia da posição não pode ser depois de hoje.</Alert>}
+          {conferindo && <p className="text-label text-fg-subtle">Conferindo o que já existe nesse dia…</p>}
           {estado.fase === 'lido' && estado.erro && <Alert tone="loss">{estado.erro}</Alert>}
           <div className="flex flex-wrap items-center gap-2">
             <Button onClick={gravar} loading={estado.fase === 'gravando'} disabled={!podeGravar && estado.fase !== 'gravando'}>Gravar a posição de {data ? diaMes(data) : TRACO}</Button>
@@ -196,18 +203,18 @@ export function PosicaoBtg({ corretora, base, hoje, ultimoSaldo, ultimaBase, sem
       {estado.fase === 'gravado' && (
         <Alert tone="gain" title={`Posição de ${diaMes(estado.data)} gravada`}>
           {estado.texto.charAt(0).toUpperCase() + estado.texto.slice(1)}{' '}
-          <Link href={`${base}/clientes`} onClick={abrirCarteira} className="link inline-flex items-center gap-1">Ver em Clientes › Carteira <ArrowRight className="h-3.5 w-3.5" aria-hidden /></Link>
+          <Link href={`${base}/clientes?ordem=saldo_conta%3Adesc`} onClick={abrirCarteira} className="link inline-flex items-center gap-1">Ver em Clientes › Carteira <ArrowRight className="h-3.5 w-3.5" aria-hidden /></Link>
         </Alert>
       )}
 
       {semCliente.length > 0 && (
         <details className="mt-4 text-dense">
           <summary className="cursor-pointer text-fg-muted">{contasCom(semCliente.length)} das planilhas sem cliente no sistema</summary>
-          <p className="mt-2 text-label text-fg-subtle">Cadastre a conta na ficha do cliente (aba Contas e tarifas) e ela passa a aparecer na carteira dele, com os dias já importados.</p>
+          <p className="mt-2 text-label text-fg-subtle">Cadastre a conta na ficha do cliente (Editar › Contas na BTG › Adicionar conta) e ela passa a aparecer na carteira dele, com os dias já importados.</p>
           <div className="tbl-wrap mt-2">
             {/* no celular: a conta em cima e, embaixo, o saldo e o patrimônio com o nome de cada um */}
             <table className="tbl tbl-dense tbl-lista">
-              <thead><tr><th>Conta</th><th className="num">Saldo em conta{diaSaldoSem ? ` (${diaMes(diaSaldoSem)})` : ''}</th><th className="num">Patrimônio{diaPlSem ? ` (Base de ${diaMes(diaPlSem)})` : ''}</th></tr></thead>
+              <thead><tr><th>Conta</th><th className="num">Saldo em conta{diaSaldoSem ? ` (${diaMes(diaSaldoSem)})` : ''}</th><th className="num">Patrimônio{diaPlSem ? ` (${diaMes(diaPlSem)})` : ''}</th></tr></thead>
               <tbody>
                 {semCliente.map(c => (
                   <tr key={c.conta}>

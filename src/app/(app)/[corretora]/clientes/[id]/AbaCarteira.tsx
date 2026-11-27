@@ -4,8 +4,9 @@
 // seguro (S65): são do cliente, aparecem nas fichas das duas corretoras, e a comissão de cada um sai da regra de
 // quem vendeu (consorcioSeguro.ts), calculada aqui no servidor.
 import type { Contexto } from '@/lib/gestao/pagina'
-import { parceiroDoCliente, posicaoDoClienteNaCorretora, protecoesDoCliente, regrasDeProtecao, type RegrasDaCorretora } from '@/lib/gestao/consultasCarteira'
-import { temPosicao } from '@/lib/gestao/carteira'
+import { parceiroDoCliente, posicaoDoClienteNaCorretora, posicaoPorDia, protecoesDoCliente, regrasDeProtecao, type RegrasDaCorretora } from '@/lib/gestao/consultasCarteira'
+import { temPosicao, ultimoDiaDeBase } from '@/lib/gestao/carteira'
+import { Dica } from '@/components/ui/Dica'
 import {
   comParceiro, comissaoConsorcio, comissaoSeguro, somaParcelas, textoRegraConsorcio, textoRegraSeguro,
   type Parcela, type ParcelaDividida, type ParceiroDaParcela,
@@ -18,6 +19,7 @@ import { ConsorciosSeguros, type ItemProtecao } from './ConsorciosSeguros'
 import { PosicaoCliente } from './PosicaoCliente'
 
 const pct = (n: number) => `${n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} %`
+const AJUDA_POSICAO = 'O saldo em conta de cada dia (Saldo em CC D0) e o patrimônio por classe da última Base BTG.'
 const valorDoForm = (n: number | null) => (n == null ? '' : n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
 
 // A comissão é a da Zeve depois do imposto do escritório (no BTG; na Genial não há imposto e as duas são iguais),
@@ -42,8 +44,10 @@ function dicaDaComissao(regraTexto: string | null, ps: ParcelaDividida[], r: Reg
 
 export async function AbaCarteira({ ctx, id, admin }: { ctx: Contexto; id: string; admin: boolean }) {
   const comPosicao = temPosicao(ctx.corretora)
-  const [protecoes, regras, posicao] = await Promise.all([
+  // a posição do cliente e os dias da corretora (o último dia de Base dá a composição por classe)
+  const [protecoes, regras, posicao, diasPosicao] = await Promise.all([
     protecoesDoCliente(id), regrasDeProtecao(), comPosicao ? posicaoDoClienteNaCorretora(ctx.corretora, id) : Promise.resolve(null),
+    comPosicao ? posicaoPorDia(ctx.corretora) : Promise.resolve([]),
   ])
   // o parceiro com participação do cliente em cada corretora que vendeu (só o BTG tem a divisão)
   const vendedoras = [...new Set([...protecoes.consorcios, ...protecoes.seguros].map(x => x.vendido_por))]
@@ -74,9 +78,10 @@ export async function AbaCarteira({ ctx, id, admin }: { ctx: Contexto; id: strin
 
   return (
     <div className="grid gap-8">
-      <Panel title={`Posição ${ctx.corretora === 'BTG' ? 'no' : 'na'} ${CORRETORA_LABEL[ctx.corretora]}`}
-        subtitle={comPosicao ? 'O saldo em conta de cada dia (Saldo em CC D0) e o patrimônio por classe da última Base BTG.' : 'Patrimônio, a data da posição e quanto há em cada classe (ações, renda fixa, fundos…).'}>
-        {comPosicao ? <PosicaoCliente valores={posicao} /> : (
+      {/* no BTG, a explicação das duas planilhas fica no subtítulo no computador e no "i" no celular */}
+      <Panel title={<>Posição {ctx.corretora === 'BTG' ? 'no' : 'na'} {CORRETORA_LABEL[ctx.corretora]}{comPosicao && <> <Dica texto={AJUDA_POSICAO} className="md:hidden" /></>}</>}
+        subtitle={comPosicao ? <span className="max-md:hidden">{AJUDA_POSICAO}</span> : 'Patrimônio, a data da posição e quanto há em cada classe (ações, renda fixa, fundos…).'}>
+        {comPosicao ? <PosicaoCliente valores={posicao} diaDaBase={ultimoDiaDeBase(diasPosicao)} /> : (
           <p className="text-dense text-fg-muted">
             A posição entra quando o arquivo da corretora for importado ({ctx.corretora === 'GENIAL' ? 'o DIVERSIFICADOR de cada dia' : 'o relatório de posição dos clientes'}).
           </p>

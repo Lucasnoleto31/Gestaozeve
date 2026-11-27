@@ -28,6 +28,8 @@ export type ArquivoPosicao = 'base' | 'pl' | 'saldo'
 // as classes que cada arquivo traz: gravar um dia troca, naquele dia, só essas classes
 export const CLASSES_DO_ARQUIVO: Record<ArquivoPosicao, readonly ClasseCarteira[]> = { saldo: ['saldo'], pl: ['pl'], base: ['pl', ...CLASSES_DO_PL] }
 export const ROTULO_ARQUIVO: Record<ArquivoPosicao, string> = { saldo: 'Saldo em conta (D0)', base: 'Patrimônio por classe (Base BTG)', pl: 'Patrimônio (PL Total)' }
+// o nome da planilha como o BTG manda, para as frases
+export const NOME_ARQUIVO: Record<ArquivoPosicao, string> = { saldo: 'Saldo em CC (D0)', base: 'Base BTG', pl: 'PL Total' }
 // um valor para gravar: a conta só com dígitos e sem os zeros à esquerda
 export type ValorCarteira = { conta: string; classe: ClasseCarteira; valor: number }
 export const contaSemZeros = (v: string) => v.replace(/\D/g, '').replace(/^0+/, '')
@@ -39,7 +41,7 @@ export function arquivosDoDia(arqs: EscolhaDeArquivo[]): { usar: EscolhaDeArquiv
   const porTipo = new Map<ArquivoPosicao, EscolhaDeArquivo[]>()
   for (const a of arqs) porTipo.set(a.tipo, [...(porTipo.get(a.tipo) ?? []), a])
   const repetido = [...porTipo.entries()].find(([, v]) => v.length > 1)
-  if (repetido) return { usar: [], ignorados: [], erro: `Dois arquivos de ${ROTULO_ARQUIVO[repetido[0]].toLowerCase()} (${repetido[1].map(a => a.nome).join(' e ')}): escolha um só por dia.` }
+  if (repetido) return { usar: [], ignorados: [], erro: `Duas planilhas do tipo ${NOME_ARQUIVO[repetido[0]]}: ${repetido[1].map(a => a.nome).join(' e ')}. Escolha uma só por dia.` }
   const ignorados = porTipo.has('base') ? (porTipo.get('pl') ?? []).map(a => ({ nome: a.nome, motivo: 'o PL já vem na Base BTG' })) : []
   return { usar: arqs.filter(a => !(a.tipo === 'pl' && porTipo.has('base'))), ignorados, erro: null }
 }
@@ -84,12 +86,21 @@ export function resumoDaBase(dias: DiaCarteira[], ate?: string | null, maxDias =
   return { saldo: foto('saldo'), pl: foto('pl'), serie: serieDe(dias, ate, maxDias) }
 }
 
+// O último dia em que a corretora gravou a Base BTG (algum valor de classe), até `ate`. O PL também vem do PL
+// Total, que não traz as classes: a composição por classe é sempre a do último dia de Base.
+export function ultimoDiaDeBase(dias: readonly { data: string; classe: ClasseCarteira }[], ate?: string | null): string | null {
+  let ultimo: string | null = null
+  for (const d of dias) if ((CLASSES_DO_PL as readonly string[]).includes(d.classe) && (!ate || d.data <= ate) && (!ultimo || d.data > ultimo)) ultimo = d.data
+  return ultimo
+}
+
 // "27/11"
 export const diaMes = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
-// "R$ 12.300 a mais que" · "R$ 500 a menos que" · "o mesmo que"
+// "R$ 12.300 a mais que" · "R$ 500 a menos que" · "o mesmo que" (quando a diferença some no formato da frase:
+// sem centavos, menos de R$ 0,50 é "o mesmo")
 function comparado(atual: number, anterior: number, fmt: (n: number) => string): string {
   const d = atual - anterior
-  return Math.round(d * 100) === 0 ? 'o mesmo que' : `${fmt(Math.abs(d))} a ${d > 0 ? 'mais' : 'menos'} que`
+  return fmt(Math.abs(d)) === fmt(0) ? 'o mesmo que' : `${fmt(Math.abs(d))} a ${d > 0 ? 'mais' : 'menos'} que`
 }
 const variacaoPct = (atual: number, anterior: number) => {
   const d = atual - anterior
@@ -98,7 +109,7 @@ const variacaoPct = (atual: number, anterior: number) => {
 const plural = (n: number, um: string, varios: string) => `${fmtNum(n)} ${n === 1 ? um : varios}`
 
 // A resposta da visão Carteira em uma frase: o saldo em conta da base no último dia, contra o dia anterior, quantas
-// contas têm saldo e quanto está em conta sem cliente; e o patrimônio da última Base. null sem posição.
+// contas têm saldo e quanto está em conta sem cliente; e o último patrimônio (da Base ou do PL Total). null sem posição.
 export function fraseDaBase(r: ResumoDaBase): string | null {
   const partes: string[] = []
   if (r.saldo) {
@@ -109,7 +120,7 @@ export function fraseDaBase(r: ResumoDaBase): string | null {
   }
   if (r.pl) {
     const p = r.pl
-    partes.push(`Patrimônio de ${fmtBRL(p.valor)} na Base de ${diaMes(p.data)}${p.anterior ? `, ${comparado(p.valor, p.anterior.valor, fmtBRL)} na de ${diaMes(p.anterior.data)}` : ''}.`)
+    partes.push(`Patrimônio de ${fmtBRL(p.valor)} em ${diaMes(p.data)}${p.anterior ? `, ${comparado(p.valor, p.anterior.valor, fmtBRL)} em ${diaMes(p.anterior.data)}` : ''}.`)
   }
   return partes.length ? partes.join(' ') : null
 }
@@ -139,13 +150,17 @@ export function camposDaCarteira(linhas: LinhaCarteiraCliente[], r: ResumoDaBase
 export type ClasseNaPosicao = { classe: ClasseDoPl | 'outros'; valor: number; pct: number | null }
 export type PosicaoDoCliente = {
   saldo: (Ponto & { anterior: Ponto | null }) | null
-  pl: (Ponto & { anterior: Ponto | null; classes: ClasseNaPosicao[] }) | null
+  pl: (Ponto & { anterior: Ponto | null }) | null
+  // as classes do último dia de Base, com o PL daquele dia (o percentual e "Outros" são contra ele)
+  composicao: { data: string; pl: number; classes: ClasseNaPosicao[] } | null
   serie: SerieDaCarteira
 }
 
-// O saldo do último dia (contra o anterior), o patrimônio da última Base com cada classe e o quanto ela pesa no PL
-// (o que o PL tiver além das classes vira "Outros") e a série dos últimos dias. null quando não há nada.
-export function posicaoDoCliente(valores: ValorDoDia[], maxDias = 120): PosicaoDoCliente | null {
+// O saldo do último dia (contra o anterior), o último patrimônio (da Base ou do PL Total), a composição por classe
+// do último dia de Base (diaDaBase, o da corretora; sem ele, o último dia com classe do cliente) com o quanto cada
+// classe pesa no PL daquele dia (o que o PL tiver além das classes vira "Outros") e a série dos últimos dias. null
+// quando não há nada.
+export function posicaoDoCliente(valores: ValorDoDia[], diaDaBase?: string | null, maxDias = 120): PosicaoDoCliente | null {
   if (!valores.length) return null
   const ponto = (classe: ClasseCarteira) => {
     const ds = valores.filter(v => v.classe === classe).sort((a, b) => a.data.localeCompare(b.data))
@@ -154,21 +169,22 @@ export function posicaoDoCliente(valores: ValorDoDia[], maxDias = 120): PosicaoD
     const a = ds.at(-2)
     return { data: u.data, valor: u.valor, anterior: a ? { data: a.data, valor: a.valor } : null }
   }
-  const saldo = ponto('saldo')
-  const ultimoPl = ponto('pl')
-  let pl: PosicaoDoCliente['pl'] = null
-  if (ultimoPl) {
-    const doDia = valores.filter(v => v.data === ultimoPl.data && (CLASSES_DO_PL as readonly string[]).includes(v.classe) && v.valor !== 0)
+  const ehClasseDoPl = (c: ClasseCarteira) => (CLASSES_DO_PL as readonly string[]).includes(c)
+  const dia = diaDaBase ?? ultimoDiaDeBase(valores)
+  let composicao: PosicaoDoCliente['composicao'] = null
+  if (dia) {
+    const doDia = valores.filter(v => v.data === dia && ehClasseDoPl(v.classe) && v.valor !== 0)
     const classes: ClasseNaPosicao[] = CLASSES_DO_PL.map(c => ({ classe: c, valor: doDia.filter(v => v.classe === c).reduce((s, v) => s + v.valor, 0) }))
       .filter(c => c.valor !== 0)
       .sort((a, b) => b.valor - a.valor)
       .map(c => ({ ...c, pct: null }))
-    const outros = ultimoPl.valor - classes.reduce((s, c) => s + c.valor, 0)
+    const plDoDia = valores.find(v => v.data === dia && v.classe === 'pl')?.valor ?? classes.reduce((s, c) => s + c.valor, 0)
+    const outros = plDoDia - classes.reduce((s, c) => s + c.valor, 0)
     if (Math.abs(outros) >= 0.01) classes.push({ classe: 'outros', valor: outros, pct: null })
-    for (const c of classes) c.pct = ultimoPl.valor > 0 ? (c.valor / ultimoPl.valor) * 100 : null
-    pl = { ...ultimoPl, classes }
+    for (const c of classes) c.pct = plDoDia > 0 ? (c.valor / plDoDia) * 100 : null
+    composicao = { data: dia, pl: plDoDia, classes }
   }
-  return { saldo, pl, serie: serieDe(valores, null, maxDias) }
+  return { saldo: ponto('saldo'), pl: ponto('pl'), composicao, serie: serieDe(valores, null, maxDias) }
 }
 
 // A posição do cliente em frases curtas: o saldo em conta e o patrimônio, cada um contra o dia anterior
@@ -181,17 +197,21 @@ export function frasesDoCliente(p: PosicaoDoCliente): string[] {
   }
   if (p.pl) {
     const a = p.pl.anterior
-    out.push(`Patrimônio de ${fmtBRL2(p.pl.valor)} na Base de ${diaMes(p.pl.data)}${a ? `, ${comparado(p.pl.valor, a.valor, fmtBRL2)} na de ${diaMes(a.data)}` : ''}.`)
+    out.push(`Patrimônio de ${fmtBRL2(p.pl.valor)} em ${diaMes(p.pl.data)}${a ? `, ${comparado(p.pl.valor, a.valor, fmtBRL2)} em ${diaMes(a.data)}` : ''}.`)
   }
   return out
 }
 
-// Os pontos do gráfico (dia a dia): só as chaves com valor, para a linha não cair a zero num dia sem o dado. O
-// saldo só aparece se houver dia com saldo; o PL, se houver dia com PL. Com menos de dois dias, sem gráfico.
+// Os pontos do gráfico (dia a dia): só as chaves com valor, para a linha não cair a zero num dia sem o dado. Cada
+// linha só entra com dois dias ou mais (com um ponto só ela não aparece, e a legenda e a escala ficariam sobrando);
+// sem nenhuma linha assim, sem gráfico.
 export function graficoDaCarteira(serie: SerieDaCarteira): { dados: Record<string, string | number>[]; saldo: boolean; pl: boolean } | null {
-  if (serie.length < 2) return null
-  const dados = serie.map(d => ({ label: diaMes(d.data), ...(d.saldo != null ? { saldo: d.saldo } : {}), ...(d.pl != null ? { pl: d.pl } : {}) }))
-  return { dados, saldo: serie.some(d => d.saldo != null), pl: serie.some(d => d.pl != null) }
+  const saldo = serie.filter(d => d.saldo != null).length >= 2
+  const pl = serie.filter(d => d.pl != null).length >= 2
+  if (!saldo && !pl) return null
+  const dias = serie.filter(d => (saldo && d.saldo != null) || (pl && d.pl != null))
+  const dados = dias.map(d => ({ label: diaMes(d.data), ...(saldo && d.saldo != null ? { saldo: d.saldo } : {}), ...(pl && d.pl != null ? { pl: d.pl } : {}) }))
+  return { dados, saldo, pl }
 }
 
 // O que a lista de Clientes recebe da posição (só onde há): os dias (para os títulos das colunas), a frase e o

@@ -478,6 +478,9 @@ export function lerPosicaoBtg(raw: unknown[][], nomeArquivo = ''): LeituraPosica
   let total = 0, semConta = 0, repetidas = 0
   for (const row of raw.slice(h + 1)) {
     if (linhaVazia(row)) continue
+    // o rodapé das planilhas do BTG ("Filtros aplicados: …") e títulos têm letra na coluna Conta: não são conta
+    // (sem isto, os 1 ou 2 dígitos do texto viravam uma conta)
+    if (/\p{L}/u.test(texto(row[idx.conta]))) { semConta++; continue }
     const conta = contaSemZeros(digitos(row[idx.conta]))
     if (!conta) { semConta++; continue }
     if (vistas.has(conta)) repetidas++

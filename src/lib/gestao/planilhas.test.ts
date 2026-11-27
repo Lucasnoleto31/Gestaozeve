@@ -26,12 +26,17 @@ describe('lerPosicaoBtg', () => {
     ])
     expect(JSON.stringify(r)).not.toContain('Fulano')
   })
-  it('reconhece o Saldo em CC pela coluna Saldo, com número em texto e linha de rodapé sem conta', () => {
-    const r = lerPosicaoBtg([['Conta', 'Nome', 'Saldo'], ['000123456', 'Fulano', '1.234,56'], [987654, 'Beltrano', -10], ['Total', null, 1224.56]], 'Saldo em CC (D 0).xlsx')
+  it('reconhece o Saldo em CC pela coluna Saldo, com número em texto e linhas de rodapé (com ou sem dígito) fora', () => {
+    const r = lerPosicaoBtg([
+      ['Conta', 'Nome', 'Saldo'], ['000123456', 'Fulano', '1.234,56'], [987654, 'Beltrano', -10], ['Total', null, 1224.56],
+      // o rodapé das planilhas do BTG tem texto e um ou dois dígitos na coluna Conta
+      ['Filtros aplicados: Saldo em CC D-0 diferente de 0; Assessor 1', null, null],
+    ], 'Saldo em CC (D 0).xlsx')
     if (!r.ok) throw new Error(r.erro)
     expect(r.tipo).toBe('saldo')
     expect(r.linhas).toEqual([{ conta: '123456', classe: 'saldo', valor: 1234.56 }, { conta: '987654', classe: 'saldo', valor: -10 }])
-    expect(r.semConta).toBe(1)
+    expect(r.contas).toBe(2)
+    expect(r.semConta).toBe(2)
     expect(r.classes).toEqual(['saldo'])
   })
   it('o PL Total só tem "Valor": vale pelo nome do arquivo', () => {

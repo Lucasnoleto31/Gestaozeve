@@ -33,9 +33,11 @@ export default async function ClientesPage({ params, searchParams }: { params: P
   const guardados = await cookies()
   const fi = filtrosIniciais(q, guardados.get(cookieFiltrosClientes(corretora))?.value, CHAVES_FILTRO_CLIENTES)
   const listaPropria = temListaPropria(corretora)
-  // a posição do BTG (S68) até o fim do mês da tela: o saldo em conta de cada cliente, a variação e o patrimônio
+  // a posição do BTG (S68): o saldo em conta de cada cliente, a variação e o patrimônio. Com um mês escolhido, até o
+  // fim dele; sem mês escolhido, até hoje (no começo do mês o mês da tela ainda é o dos últimos lotes, e o saldo
+  // do dia já entrou)
   const comPosicao = temPosicao(corretora)
-  const ateCarteira = limitesDoMes(mesRef).fim
+  const ateCarteira = ctx.mesEscolhido ? limitesDoMes(mesRef).fim : fmtDate(hojeBrasil())
   const [lista, responsaveis, assessores, profile, contatos, giroFora, opcoesOrigem, diasPosicao, linhasPosicao] = await Promise.all([
     clientesLista(corretora, mesRef), responsaveisAtivos(), assessoresPorCorretora(), getProfile(), contatosClientesResumo(corretora), giroNasOutrasCorretoras(corretora), lerOpcoesOrigem(),
     comPosicao ? posicaoPorDia(corretora) : Promise.resolve([]),

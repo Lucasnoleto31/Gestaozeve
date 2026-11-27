@@ -6,6 +6,8 @@ import { AlertTriangle, ArrowLeft, Cake, ChevronRight, MessageCircle, Phone } fr
 import { contexto, type Params, type SearchParams } from '@/lib/gestao/pagina'
 import { assessoresPorCorretora, clienteContatos, clienteContexto, clienteFicha, responsaveisAtivos } from '@/lib/gestao/consultas'
 import { clienteNasOutrasCorretoras, leadsDoCliente } from '@/lib/gestao/consultasFicha'
+import { bovespaDaCorretora } from '@/lib/gestao/consultasBovespa'
+import { bovespaDaFicha, bovespaPorCliente, comBovespa } from '@/lib/gestao/receitaBovespa'
 import { diasOperadosNoMes, giroPorDia, proximoAniversario, proximoPasso, quando, type TomPasso } from '@/lib/gestao/fichaCliente'
 import { linkTelefone } from '@/lib/gestao/fila'
 import { telefoneCurto } from '@/lib/gestao/listaClientes'
@@ -71,7 +73,7 @@ export default async function ConsultaClientePage({ params, searchParams }: { pa
   if (!id) notFound()
   const { corretora, mesRef, base } = ctx
   const aba = ABAS.some(a => a.valor === ctx.q.aba) ? ctx.q.aba : 'resumo'
-  const [profile, ficha, responsaveis, assessoresTodos, contatos, opcoesOrigem, listaParceiros, opcoesParceiros, outras, contexto360, leads] = await Promise.all([
+  const [profile, ficha, responsaveis, assessoresTodos, contatos, opcoesOrigem, listaParceiros, opcoesParceiros, outras, contexto360, leads, bov] = await Promise.all([
     getProfile(), clienteFicha(corretora, id, mesRef), responsaveisAtivos(), assessoresPorCorretora(), clienteContatos(corretora, id), lerOpcoesOrigem(),
     // vários parceiros no mesmo cliente, cada um com o seu percentual (S61)
     parceirosDoCliente(corretora, id), parceirosDeParticipacao(corretora),
@@ -79,9 +81,16 @@ export default async function ConsultaClientePage({ params, searchParams }: { pa
     clienteNasOutrasCorretoras(corretora, id),
     aba === 'resumo' ? clienteContexto(corretora, id, mesRef) : null,
     aba === 'resumo' ? leadsDoCliente(id) : null,
+    // Bovespa (S67), só nas abas Resumo e Giro (a aba Contas continua com a receita dos lotes de cada conta)
+    aba === 'resumo' || aba === 'giro' ? bovespaDaCorretora(corretora) : null,
   ])
   const { resumo, cadastro, contas, extrato } = ficha
   if (!cadastro) notFound()
+  // Bovespa do cliente: na Genial soma na receita do mês, de 12 meses e do histórico (0,5 % do volume); no BTG já
+  // está dentro da receita dos lotes e aparece à parte. A frase do "Agora" (proximoPasso) continua com o resumo dos
+  // lotes, como o valor do cliente. Sem a S67 o Bovespa é zero e as abas são as de antes.
+  const bovFicha = bov ? bovespaDaFicha(bov.extras, id, mesRef, bov.soma) : null
+  const fichaComBovespa = bov && resumo ? { ...ficha, resumo: comBovespa([resumo], bovespaPorCliente(bov.extras.filter(e => e.cliente_id === id), mesRef), bov.soma)[0] } : ficha
   const admin = profile?.role === 'admin'
   const hoje = fmtDate(hojeBrasil())
   const mesParam = ctx.mesEscolhido ? mesRef.slice(0, 7) : null
@@ -297,9 +306,9 @@ export default async function ConsultaClientePage({ params, searchParams }: { pa
         </div>
 
         {aba === 'resumo' && contexto360 && leads && (
-          <AbaResumo ctx={ctx} id={id} ficha={ficha} contexto360={contexto360} leads={leads} contatos={contatos} giro={giro} pendencias={pendencias} hrefAba={hrefAba} />
+          <AbaResumo ctx={ctx} id={id} ficha={fichaComBovespa} contexto360={contexto360} leads={leads} contatos={contatos} giro={giro} pendencias={pendencias} hrefAba={hrefAba} bovespa={bovFicha} />
         )}
-        {aba === 'giro' && <AbaGiro ctx={ctx} ficha={ficha} giro={giro} />}
+        {aba === 'giro' && <AbaGiro ctx={ctx} ficha={fichaComBovespa} giro={giro} bovespa={bovFicha} />}
         {aba === 'contas' && <AbaContas ctx={ctx} id={id} ficha={ficha} admin={admin} />}
         {aba === 'cadastro' && <AbaCadastro ctx={ctx} id={id} ficha={ficha} pendencias={pendencias} divisao={divisao} admin={admin} hrefAba={hrefAba} />}
         {aba === 'carteira' && <AbaCarteira ctx={ctx} id={id} admin={admin} />}

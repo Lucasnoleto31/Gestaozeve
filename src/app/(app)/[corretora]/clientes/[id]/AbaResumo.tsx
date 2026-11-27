@@ -3,10 +3,15 @@
 // No computador os contatos ficam na coluna da direita, à mostra sem rolar; no celular (DESIGN.md §8) a
 // ordem é: os dois números do mês em cartão e os de 12 meses em linha, os contatos, o lead de origem, os
 // últimos dias com giro (em lista) e, por último, o gráfico. A pendência aparece no alto da ficha.
+// Bovespa (S67, 27/11/2026): na Genial a receita do mês, a do mês anterior (a variação), a de 12 meses e a linha de
+// receita do gráfico já trazem o Bovespa, e o "% da receita do mês" soma o Bovespa de todos os clientes; no BTG ele
+// está dentro da receita dos lotes. Nas duas, o apoio diz quanto foi de Bovespa e o gráfico ganha a linha dele.
+// Os últimos dias continuam sendo os dias com lote.
 import Link from 'next/link'
 import type { Contexto } from '@/lib/gestao/pagina'
 import type { LeadDoCliente } from '@/lib/gestao/consultasFicha'
 import type { GiroPorDia } from '@/lib/gestao/fichaCliente'
+import type { BovespaDaFicha } from '@/lib/gestao/receitaBovespa'
 import { variacaoMensal } from '@/lib/gestao/projecao'
 import { janelaMeses, mesAtual, mesCurto, somarMeses } from '@/lib/gestao/meses'
 import type { ClienteContato, ClienteContexto } from '@/lib/gestao/tipos'
@@ -26,7 +31,7 @@ const I_AO_LADO = 'max-md:[&_.kpi-apoio]:flex-nowrap max-md:[&_.kpi-apoio]:items
 // Celular: o link pequeno do título do bloco ganha área de toque sem mexer na linha
 const TOQUE = 'max-md:relative max-md:after:absolute max-md:after:-inset-3'
 
-export function AbaResumo({ ctx, id, ficha, contexto360, leads, contatos, giro, pendencias, hrefAba }: {
+export function AbaResumo({ ctx, id, ficha, contexto360, leads, contatos, giro, pendencias, hrefAba, bovespa }: {
   ctx: Contexto
   id: string
   ficha: Ficha
@@ -36,6 +41,7 @@ export function AbaResumo({ ctx, id, ficha, contexto360, leads, contatos, giro, 
   giro: GiroPorDia
   pendencias: Pendencia[]
   hrefAba: (aba: string) => string
+  bovespa?: BovespaDaFicha | null
 }) {
   const { corretora, mesRef } = ctx
   const { resumo, cadastro, mensal } = ficha
@@ -44,8 +50,15 @@ export function AbaResumo({ ctx, id, ficha, contexto360, leads, contatos, giro, 
   // Variação do mês contra o anterior: sem cor enquanto o mês de referência é o corrente (parcial)
   const mesAnt = somarMeses(mesRef, -1)
   const parcial = mesRef === mesAtual()
-  const grafico = meses.map(m => { const x = mensalPorMes.get(m); return { label: mesCurto(m), lotes: x?.lotes ?? 0, receita: x?.receita ?? 0 } })
-  const { posicao, receita_total_mes: receitaTotalMes } = contexto360
+  // Bovespa do cliente por mês; soma = entra por cima da receita dos lotes (Genial)
+  const bovDe = (m: string) => bovespa?.porMes.get(m)?.receita ?? 0
+  const soma = !!bovespa?.soma
+  const temBovespa = meses.some(m => bovDe(m) > 0)
+  const bovMes = bovDe(mesRef), bov12 = meses.reduce((s, m) => s + bovDe(m), 0)
+  const grafico = meses.map(m => { const x = mensalPorMes.get(m); return { label: mesCurto(m), lotes: x?.lotes ?? 0, receita: (x?.receita ?? 0) + (soma ? bovDe(m) : 0), bovespa: bovDe(m) } })
+  const { posicao } = contexto360
+  // a receita do mês de todos os clientes (a base do "% da receita do mês"): na Genial, com o Bovespa de todos
+  const receitaTotalMes = contexto360.receita_total_mes + (soma ? bovespa?.mesCorretora ?? 0 : 0)
   const zeragemMes = resumo?.receita_zeragem_mes ?? 0
   const dias = giro.dias.slice(0, ULTIMOS_DIAS)
   const maxDia = Math.max(0, ...dias.map(d => d.lotes))
@@ -60,9 +73,15 @@ export function AbaResumo({ ctx, id, ficha, contexto360, leads, contatos, giro, 
   // aparece ao passar o mouse na variação). O "i" fica na linha de apoio e não ao lado do nome do cartão:
   // lá ele quebrava "Receita em nov/26" em duas linhas e desalinhava os dois números.
   const lotesAnt = mensalPorMes.get(mesAnt)?.lotes ?? null
-  const receitaAnt = mensalPorMes.get(mesAnt)?.receita ?? null
+  const receitaAntLotes = mensalPorMes.get(mesAnt)?.receita ?? null
+  const bovAnt = soma ? bovDe(mesAnt) : 0
+  const receitaAnt = receitaAntLotes == null && !(bovAnt > 0) ? null : (receitaAntLotes ?? 0) + bovAnt
   const apoioLotes = [resumo?.lotes_media_3m ? `média de 3 meses ${n0(Math.round(resumo.lotes_media_3m))}` : null, resumo?.zerados_mes ? `${n0(resumo.zerados_mes)} zerados` : null].filter(Boolean).join(' · ')
-  const apoioReceita = [receitaTotalMes && resumo?.receita_mes ? `${fmtPct((resumo.receita_mes / receitaTotalMes) * 100)} da receita do mês` : null, zeragemMes ? `${rCurto(zeragemMes)} de zeragem` : null].filter(Boolean).join(' · ')
+  const apoioReceita = [
+    receitaTotalMes && resumo?.receita_mes ? `${fmtPct((resumo.receita_mes / receitaTotalMes) * 100)} da receita do mês` : null,
+    bovMes > 0 ? `${rCurto(bovMes)} de Bovespa` : null,
+    zeragemMes ? `${rCurto(zeragemMes)} de zeragem` : null,
+  ].filter(Boolean).join(' · ')
   const dicaLotes = [lotesAnt ? `${mesCurto(mesAnt)}: ${n0(lotesAnt)}` : null, apoioLotes || null].filter(Boolean).join(' · ')
   const dicaReceita = [receitaAnt ? `${mesCurto(mesAnt)}: ${rCurto(receitaAnt)}` : null, apoioReceita || null].filter(Boolean).join(' · ')
 
@@ -78,7 +97,7 @@ export function AbaResumo({ ctx, id, ficha, contexto360, leads, contatos, giro, 
             sub={dicaReceita ? <>{apoioReceita && <span className="max-md:hidden">{apoioReceita}</span>}<Dica className="md:hidden" texto={dicaReceita} /></> : undefined} />
           <KpiCard label="Lotes em 12 meses" value={n0(resumo?.lotes_12m)}
             sub={posicao != null ? `${posicao}º de ${fmtNum(contexto360.com_giro)} clientes` : 'sem giro nos 12 meses'} />
-          <KpiCard label="Receita em 12 meses" value={rCurto(resumo?.receita_12m)} sub={historico} />
+          <KpiCard label="Receita em 12 meses" value={rCurto(resumo?.receita_12m)} sub={[historico, bov12 > 0 ? `${rCurto(bov12)} de Bovespa` : null].filter(Boolean).join(' · ') || undefined} />
         </KpiRow>
       </div>
 
@@ -100,11 +119,20 @@ export function AbaResumo({ ctx, id, ficha, contexto360, leads, contatos, giro, 
 
       {/* celular: os últimos dias (o que se olha antes de ligar) vêm antes do gráfico */}
       <div className="min-w-0 space-y-8 xl:col-span-2 max-md:flex max-md:flex-col max-md:gap-8 max-md:space-y-0">
-        <Panel className="max-md:order-last" title="Giro dos 12 meses" subtitle={`Lotes operados e receita de ${mesCurto(meses[0])} a ${mesCurto(mesRef)}.`}
+        {/* com Bovespa, o subtítulo longo fica só no computador (no celular ele iria a duas linhas; a legenda do gráfico
+            já mostra a linha do Bovespa) */}
+        <Panel className="max-md:order-last" title="Giro dos 12 meses"
+          subtitle={temBovespa
+            ? <><span className="md:hidden">{`Lotes operados e receita de ${mesCurto(meses[0])} a ${mesCurto(mesRef)}.`}</span><span className="max-md:hidden">{`Lotes operados, receita (com o Bovespa${soma ? '' : ' dentro'}) e Bovespa de ${mesCurto(meses[0])} a ${mesCurto(mesRef)}.`}</span></>
+            : `Lotes operados e receita de ${mesCurto(meses[0])} a ${mesCurto(mesRef)}.`}
           action={<Link href={hrefAba('giro')} className={cn('link text-dense', TOQUE)}>Mês a mês em números</Link>}>
+          {/* a linha do Bovespa entra por último (a cor sai da posição): lotes e receita ficam com as cores de hoje */}
           <GraficoSeries
             dados={grafico}
-            series={[{ key: 'lotes', nome: 'Lotes operados', tipo: 'bar' }, { key: 'receita', nome: 'Receita', tipo: 'line', eixo: 'dir', formato: 'brl' }]}
+            series={[
+              { key: 'lotes', nome: 'Lotes operados', tipo: 'bar' }, { key: 'receita', nome: 'Receita', tipo: 'line', eixo: 'dir', formato: 'brl' },
+              ...(temBovespa ? [{ key: 'bovespa', nome: 'Bovespa', tipo: 'line' as const, eixo: 'dir' as const, formato: 'brl' as const, tracejada: true }] : []),
+            ]}
             formatoDir="brl"
             altura={220}
           />

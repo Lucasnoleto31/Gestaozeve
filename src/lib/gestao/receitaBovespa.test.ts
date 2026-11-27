@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  BOVESPA_PADRAO, bovespaPorCliente, bovespaPorMes, comBovespa, lerDesdeBovespa, lerPctBovespa, lerRegraBovespa, medirBovespa,
+  BOVESPA_PADRAO, bovespaDaFicha, bovespaPorCliente, bovespaPorMes, comBovespa, lerDesdeBovespa, lerPctBovespa, lerRegraBovespa, medirBovespa,
   projecaoComBovespa, receitaDoVolume, regraDaCorretora, textoRegraBovespa, type LinhaBovespa,
 } from './receitaBovespa'
 import type { ProjecaoMes } from './projecao'
@@ -48,6 +48,20 @@ describe('medir e somar o Bovespa', () => {
     expect(bovespaPorCliente(e, '2026-12-01').get('a')).toEqual({ mes: 20, doze: 80, total: 80, volumeMes: 4000 })
     expect(bovespaPorCliente(e, '2027-11-01').get('a')).toEqual({ mes: 0, doze: 20, total: 80, volumeMes: 0 })   // nov/26 saiu da janela de 12 meses; dez/26 ainda está
     expect(bovespaPorCliente(e, '2026-11-01').size).toBe(2)
+  })
+})
+
+describe('Bovespa da ficha', () => {
+  it('o do cliente por mês e o de todos os clientes no mês de referência (sem as contas sem cliente)', () => {
+    const e = medirBovespa([
+      linha({ volume: 10000 }), linha({ conta_id: 'c2', volume: 2000, ultimo_dia: '2026-11-20' }), linha({ mes_ref: '2026-10-01', receita_bolsa: 9 }),
+      linha({ cliente_id: 'b', volume: 4000 }), linha({ cliente_id: null, conta_id: null, volume: 8000 }),
+    ], REGRA)
+    const f = bovespaDaFicha(e, 'a', '2026-11-01', true)
+    expect(f.soma).toBe(true)
+    expect(Object.fromEntries(f.porMes)).toEqual({ '2026-11-01': { receita: 60, volume: 12000, ultimoDia: '2026-11-20' }, '2026-10-01': { receita: 0, volume: 0, ultimoDia: null } })
+    expect(f.mesCorretora).toBe(80)
+    expect(bovespaDaFicha([], 'a', '2026-11-01', false)).toEqual({ soma: false, porMes: new Map(), mesCorretora: 0 })
   })
 })
 

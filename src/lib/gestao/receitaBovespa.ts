@@ -106,6 +106,13 @@ export function bovespaPorCliente(extras: ExtraBovespa[], mesRef: string): Map<s
   return out
 }
 
+// O Bovespa de um cliente para a ficha: o dele por mês (receita, volume e último dia) e o de todos os clientes da
+// corretora no mês de referência (a base do "% da receita do mês", que soma a receita de todos os clientes)
+export type BovespaDaFicha = { soma: boolean; porMes: Map<string, BovespaDoMes>; mesCorretora: number }
+export function bovespaDaFicha(extras: ExtraBovespa[], clienteId: string, mesRef: string, soma: boolean): BovespaDaFicha {
+  return { soma, porMes: bovespaPorMes(extras.filter(e => e.cliente_id === clienteId)), mesCorretora: bovespaPorMes(extras, true).get(mesRef)?.receita ?? 0 }
+}
+
 // A lista de clientes com o Bovespa de cada um. soma (Genial): a receita do mês, de 12 meses e do histórico passam
 // a ter o Bovespa; sem soma (BTG) ficam como estão, porque já trazem a receita das ações. receita_lotes_mes guarda
 // a receita dos lotes do mês (a de antes), para o R$ por lote. Sem Bovespa, cada cliente sai com os mesmos números.

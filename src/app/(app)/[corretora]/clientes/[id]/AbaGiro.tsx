@@ -6,8 +6,13 @@
 // própria, as duas listas inteiras correriam umas 25 telas; o resto abre no toque (MostrarMais). As duas são
 // as mesmas tabelas do computador, com o papel de cada célula (tbl-lista); só a lista de meses tem
 // desenho próprio, porque a tabela do computador é indicador por mês.
+// Bovespa (S67, 27/11/2026): no "Mês a mês" a receita da Genial já traz o Bovespa, e entram as linhas "Bovespa" e,
+// só na Genial (com arquivo BOVESPA), "Volume em ações", quando há valor; no celular os dois vão na linha de apoio
+// de cada mês. No BTG o Bovespa é a parte da receita que vem de ações. Dia a dia, por ativo e lançamentos continuam
+// sendo dos lotes.
 import type { Contexto } from '@/lib/gestao/pagina'
 import { diasOperadosNoMes, fatias, type Fatia, type GiroPorDia } from '@/lib/gestao/fichaCliente'
+import type { BovespaDaFicha } from '@/lib/gestao/receitaBovespa'
 import { janelaMeses, mesCurto, mesLongo } from '@/lib/gestao/meses'
 import { fmtNum, fmtPct } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -22,15 +27,24 @@ import { ALEM_NO_CELULAR, SEM_BARRA_NO_CELULAR, diaDaSemana, type Ficha } from '
 // Celular: quantos meses ficam à vista na lista de meses; os mais antigos abrem no toque
 const MESES_A_VISTA = 4
 
-type MesDaLista = { rotulo: string; lotes: number; zerados: number; receita: number; pontos: number; total?: boolean }
+type MesDaLista = { rotulo: string; lotes: number; zerados: number; receita: number; pontos: number; bovespa: number; volume: number; total?: boolean }
 
-export function AbaGiro({ ctx, ficha, giro }: { ctx: Contexto; ficha: Ficha; giro: GiroPorDia }) {
+export function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; ficha: Ficha; giro: GiroPorDia; bovespa?: BovespaDaFicha | null }) {
   const { mesRef } = ctx
   const { mensal, extrato, porAtivo } = ficha
   const meses = janelaMeses(mesRef, 12)
   const mensalPorMes = new Map(mensal.map(m => [m.mes_ref, m]))
   const colMes = (i: number) => (i < meses.length - 4 ? 'col-p2' : '')
-  const total12 = mensal.reduce((a, m) => ({ lotes: a.lotes + m.lotes, zerados: a.zerados + m.zerados, receita: a.receita + m.receita, pontos: a.pontos + m.pontos }), { lotes: 0, zerados: 0, receita: 0, pontos: 0 })
+  // Bovespa do cliente por mês (receita e volume negociado); soma = entra por cima da receita dos lotes (Genial).
+  // O volume é só da Genial (o aprovado para o BTG é a divisão BMF × Bovespa; lá a receita de ações vem dos lotes)
+  const bovDe = (m: string) => bovespa?.porMes.get(m)?.receita ?? 0
+  const soma = !!bovespa?.soma
+  const volumeDe = (m: string) => (soma ? bovespa?.porMes.get(m)?.volume ?? 0 : 0)
+  const receitaDe = (m: string) => (mensalPorMes.get(m)?.receita ?? 0) + (soma ? bovDe(m) : 0)
+  const temBovespa = meses.some(m => bovDe(m) > 0), temVolume = meses.some(m => volumeDe(m) > 0)
+  const bov12 = meses.reduce((s, m) => s + bovDe(m), 0), volume12 = meses.reduce((s, m) => s + volumeDe(m), 0)
+  const lotes12 = mensal.reduce((a, m) => ({ lotes: a.lotes + m.lotes, zerados: a.zerados + m.zerados, receita: a.receita + m.receita, pontos: a.pontos + m.pontos }), { lotes: 0, zerados: 0, receita: 0, pontos: 0 })
+  const total12 = { ...lotes12, receita: lotes12.receita + (soma ? bov12 : 0), bovespa: bov12, volume: volume12 }
   const maxMes = Math.max(0, ...mensal.map(m => m.lotes))
   const totalAtivo = porAtivo.reduce((s, a) => s + a.lotes, 0)
   const maxDia = Math.max(0, ...giro.dias.map(d => d.lotes))
@@ -40,17 +54,24 @@ export function AbaGiro({ ctx, ficha, giro }: { ctx: Contexto; ficha: Ficha; gir
 
   // O que a tela já dizia no subtítulo de "Dia a dia"; no celular é a frase que abre a aba. Quando o
   // extrato não cobre o mês inteiro a conta dos dias não existe: a frase sai dos lotes e da receita do mês.
-  const fraseDosDias = noMes ? (noMes.operados ? `Em ${mesCurto(mesRef)}: ${fmtNum(noMes.operados)} ${noMes.operados === 1 ? 'dia' : 'dias'} com giro, média de ${fmtNum(Math.round(noMes.mediaPorDia))} lotes por dia.` : `Sem giro em ${mesCurto(mesRef)}.`) : null
+  // Quem só negociou ações no mês não "ficou sem giro" (S66 conta como giro): os dias continuam sendo os de lote.
+  const bovDoMes = bovDe(mesRef)
+  const semGiro = bovDoMes > 0 ? `Sem lote de futuro em ${mesCurto(mesRef)} (só negócios em ações).` : `Sem giro em ${mesCurto(mesRef)}.`
+  const fraseDosDias = noMes ? (noMes.operados ? `Em ${mesCurto(mesRef)}: ${fmtNum(noMes.operados)} ${noMes.operados === 1 ? 'dia' : 'dias'} com giro, média de ${fmtNum(Math.round(noMes.mediaPorDia))} lotes por dia.` : semGiro) : null
   const doMes = mensalPorMes.get(mesRef)
-  const fraseDeAbertura = fraseDosDias
-    ?? (doMes?.lotes ? `Em ${mesCurto(mesRef)}: ${n0(doMes.lotes)} lotes${doMes.receita ? ` e ${rCurto(doMes.receita)} de receita` : ''}.` : `Sem giro em ${mesCurto(mesRef)}.`)
+  // o Bovespa do mês entra no fim da frase; a receita do mês é a mesma da lista de meses (na Genial, com o Bovespa)
+  const fraseDosLotes = fraseDosDias
+    ?? (doMes?.lotes ? `Em ${mesCurto(mesRef)}: ${n0(doMes.lotes)} lotes${receitaDe(mesRef) ? ` e ${rCurto(receitaDe(mesRef))} de receita` : ''}.` : `Sem giro em ${mesCurto(mesRef)}.`)
+  const fraseDeAbertura = !(bovDoMes > 0) ? fraseDosLotes
+    : (doMes?.lotes ?? 0) > 0 || noMes?.operados ? `${fraseDosLotes} ${rCurto(bovDoMes)} de Bovespa no mês.`
+    : `Em ${mesCurto(mesRef)}: só negócios em ações, com ${rCurto(bovDoMes)} de Bovespa.`
   const periodoDoExtrato = giro.completo ? 'Todo o histórico do cliente.' : 'Só os dias mais recentes: o extrato traz os últimos 400 lançamentos.'
 
-  // Celular: a lista de meses começa no primeiro mês com lotes ou receita (o BTG começou em set/26)
-  const primeiroComDado = meses.findIndex(m => { const x = mensalPorMes.get(m); return !!x && (x.lotes > 0 || x.receita > 0) })
+  // Celular: a lista de meses começa no primeiro mês com lotes, receita, Bovespa ou volume (o BTG começou em set/26)
+  const primeiroComDado = meses.findIndex(m => { const x = mensalPorMes.get(m); return (!!x && (x.lotes > 0 || x.receita > 0)) || bovDe(m) > 0 || volumeDe(m) > 0 })
   const mesesDaLista: MesDaLista[] = (primeiroComDado < 0 ? [mesRef] : meses.slice(primeiroComDado)).reverse().map(m => {
     const x = mensalPorMes.get(m)
-    return { rotulo: mesCurto(m), lotes: x?.lotes ?? 0, zerados: x?.zerados ?? 0, receita: x?.receita ?? 0, pontos: x?.pontos ?? 0 }
+    return { rotulo: mesCurto(m), lotes: x?.lotes ?? 0, zerados: x?.zerados ?? 0, receita: receitaDe(m), pontos: x?.pontos ?? 0, bovespa: bovDe(m), volume: volumeDe(m) }
   })
   const mesesAntigos = mesesDaLista.slice(MESES_A_VISTA)
 
@@ -70,7 +91,7 @@ export function AbaGiro({ ctx, ficha, giro }: { ctx: Contexto; ficha: Ficha; gir
         <tbody>
           {giro.dias.length === 0 && <LinhaVazia colunas={7}>Sem lançamentos nesta corretora.</LinhaVazia>}
           {giro.dias.length > 0 && diasDoMes === 0 && (
-            <tr className="md:hidden"><td colSpan={7} className="text-dense text-fg-subtle">{noMes ? `Sem giro em ${mesCurto(mesRef)}.` : `Os dias de ${mesCurto(mesRef)} não estão entre os mais recentes.`}</td></tr>
+            <tr className="md:hidden"><td colSpan={7} className="text-dense text-fg-subtle">{noMes ? semGiro : `Os dias de ${mesCurto(mesRef)} não estão entre os mais recentes.`}</td></tr>
           )}
           {giro.dias.map(d => {
             const fora = !d.dia.startsWith(prefixo)
@@ -128,7 +149,7 @@ export function AbaGiro({ ctx, ficha, giro }: { ctx: Contexto; ficha: Ficha; gir
     <>
       <div className="md:hidden"><Resumo frase={fraseDeAbertura} /></div>
 
-      <Panel title="Mês a mês" subtitle={<span className="max-md:hidden">{`Lotes, zerados, receita e pontos de ${mesCurto(meses[0])} a ${mesCurto(mesRef)}.`}</span>}>
+      <Panel title="Mês a mês" subtitle={<span className="max-md:hidden">{`Lotes, zerados, receita${temBovespa ? ' (com o Bovespa' + (soma ? ')' : ' dentro)') : ''} e pontos de ${mesCurto(meses[0])} a ${mesCurto(mesRef)}.`}</span>}>
         <div className="tbl-wrap max-md:hidden">
           <table className="tbl tbl-dense">
             <thead>
@@ -137,7 +158,9 @@ export function AbaGiro({ ctx, ficha, giro }: { ctx: Contexto; ficha: Ficha; gir
             <tbody>
               <tr><td className="sticky-col font-semibold">Lotes operados</td>{meses.map((m, i) => <CelulaCalor key={m} valor={mensalPorMes.get(m)?.lotes ?? 0} max={maxMes} className={colMes(i)} />)}<td className="num font-semibold">{n0(total12.lotes)}</td></tr>
               <tr><td className="sticky-col">Lotes zerados</td>{meses.map((m, i) => <td key={m} className={cn('num', colMes(i), !mensalPorMes.get(m)?.zerados && 'subtle')}>{n0(mensalPorMes.get(m)?.zerados)}</td>)}<td className="num font-semibold">{n0(total12.zerados)}</td></tr>
-              <tr><td className="sticky-col">Receita</td>{meses.map((m, i) => <td key={m} className={cn('num', colMes(i), !mensalPorMes.get(m)?.receita && 'subtle')}>{rCurto(mensalPorMes.get(m)?.receita)}</td>)}<td className="num font-semibold">{rCurto(total12.receita)}</td></tr>
+              <tr><td className="sticky-col">Receita</td>{meses.map((m, i) => <td key={m} className={cn('num', colMes(i), !receitaDe(m) && 'subtle')}>{rCurto(receitaDe(m))}</td>)}<td className="num font-semibold">{rCurto(total12.receita)}</td></tr>
+              {temBovespa && <tr><td className="sticky-col">Bovespa</td>{meses.map((m, i) => <td key={m} className={cn('num', colMes(i), !bovDe(m) && 'subtle')}>{rCurto(bovDe(m))}</td>)}<td className="num font-semibold">{rCurto(bov12)}</td></tr>}
+              {temVolume && <tr><td className="sticky-col">Volume em ações</td>{meses.map((m, i) => <td key={m} className={cn('num', colMes(i), !volumeDe(m) && 'subtle')}>{rCurto(volumeDe(m))}</td>)}<td className="num font-semibold">{rCurto(volume12)}</td></tr>}
               <tr><td className="sticky-col">Pontos</td>{meses.map((m, i) => <td key={m} className={cn('num', colMes(i), !mensalPorMes.get(m)?.pontos && 'subtle')}>{n0(mensalPorMes.get(m)?.pontos)}</td>)}<td className="num font-semibold">{n0(total12.pontos)}</td></tr>
             </tbody>
           </table>
@@ -226,6 +249,8 @@ function ListaDeMeses({ itens }: { itens: MesDaLista[] }) {
               <td className="cel-titulo tabular-nums">{m.rotulo}</td>
               <td className={cn('cel-valor', !m.lotes && 'subtle')} data-rotulo="lotes">{n0(m.lotes)}</td>
               <td className={cn('cel-sub', !m.receita && 'vazio')}>{rCurto(m.receita)}</td>
+              <td className={cn('cel-sub', !m.bovespa && 'vazio')}>{rCurto(m.bovespa)} de Bovespa</td>
+              <td className={cn('cel-sub', !m.volume && 'vazio')}>{rCurto(m.volume)} negociados em ações</td>
               <td className={cn('cel-sub', !m.zerados && 'vazio')}>{n0(m.zerados)} zerados</td>
               <td className={cn('cel-sub', !m.pontos && 'vazio')}>{n0(m.pontos)} pontos</td>
             </tr>

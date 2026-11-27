@@ -81,7 +81,7 @@ export function Header({ role, nome, corretoraPadrao, corretoras, dataHoje }: {
       {/* Marca e corretora */}
       <div className="flex min-w-0 items-center gap-4">
         <Link href="/dashboard" className="flex shrink-0 items-center gap-2.5 text-dense font-semibold tracking-tight text-fg" aria-label="Zeve Controle, início">
-          <Marca className="h-6 w-8" />
+          <Marca className="h-7 w-7" />
           <span>Zeve Controle</span>
         </Link>
         {paginas.length > 0 && corretoras.length > 1 && (

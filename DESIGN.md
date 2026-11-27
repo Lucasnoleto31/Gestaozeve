@@ -15,8 +15,8 @@ monocromático, Poppins, cartão chapado, a tinta fazendo o destaque. Os dois te
 Princípios, em ordem:
 
 1. **Nenhum acento cromático.** A tinta (`--fg`) faz o destaque: link, botão principal, item ativo e o
-   card principal da página. A cor da marca (azul `--marca`) entra só no detalhe: o símbolo da Zeve
-   e o anel de foco. **Semânticas só em texto curto e no delta:** verde (bom), âmbar (atenção) e vermelho
+   card principal da página. As cores da marca entram só no detalhe: o logotipo da Zeve (o símbolo em
+   degradê no quadrado azul, `Marca`, o mesmo do ícone do app) e o anel de foco (`--marca`). **Semânticas só em texto curto e no delta:** verde (bom), âmbar (atenção) e vermelho
    (erro) pintam a palavra "Ativo", "Inativo", "Bloqueado", o +12,3 %; nunca um fundo, uma barra ou um
    gráfico.
 2. **Hierarquia por tom e espaço**, não por borda e caixa. Cartão chapado (`--surface`, sem borda e sem
@@ -65,7 +65,7 @@ Claro (medido no Business Plan XP) → escuro (derivado pela regra do kit, não 
 | `--loss` | `#b22222` | `#df3a3a` | erro: Recusou, Bloqueado, queda, crítico |
 | `--warn` | `#a14a17` | `#f6a823` | atenção: Inativo, Não vinculado, alerta |
 | `--c-genial` / `--c-xp` / `--c-btg` | `#8c8c8c` / `#c4c4c4` / `#111111` | `#a3a3a3` / `#666666` / `#f5f5f5` | corretora por valor, não por matiz (ponto, aba) |
-| `--marca` | `#0a5cff` | `#0a5cff` | o símbolo da Zeve (`Marca`) e nada mais |
+| `--marca` | `#0a5cff` | `#0a5cff` | o anel de foco e nada mais (o logotipo, `Marca`, tem as cores dele: o símbolo em degradê de `#111d50` a `#49a6fc` no quadrado `#0d1e95`) |
 | `--focus` | `= --marca` | `#4d8dff` | anel de foco 2 px |
 | `--capa` / `--capa-fg` | `#0b0b0b` / `#f5f5f5` | iguais | capa escura do login |
 

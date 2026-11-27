@@ -41,7 +41,7 @@ export default function LoginPage() {
       <aside className="hidden bg-capa text-capa-fg lg:flex lg:flex-col">
         <div className="flex h-full flex-col px-14 py-12">
           <div className="flex items-center gap-3">
-            <Marca className="h-7 w-9" />
+            <Marca className="h-9 w-9" />
             <div className="leading-tight">
               <p className="text-body font-semibold tracking-tight">Zeve Controle</p>
               <p className="text-micro opacity-60">Genial · XP · BTG</p>
@@ -72,7 +72,7 @@ export default function LoginPage() {
         <div className="absolute right-4 top-4"><ThemeToggle /></div>
 
         <div className="mb-8 flex items-center gap-2.5 lg:hidden">
-          <Marca className="h-7 w-9" />
+          <Marca className="h-9 w-9" />
           <span className="text-section font-semibold tracking-tight text-fg">Zeve Controle</span>
         </div>
 

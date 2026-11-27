@@ -68,7 +68,7 @@ export default async function ExtratoPage({ searchParams }: { searchParams: Prom
       <div className="mx-auto max-w-5xl px-6 py-8 print:max-w-none print:px-0 print:py-0">
         <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-5">
           <div>
-            <div className="flex items-center gap-2"><Marca className="h-6 w-8" /><span className="text-section font-semibold">Zeve Controle</span></div>
+            <div className="flex items-center gap-2"><Marca className="h-7 w-7" /><span className="text-section font-semibold">Zeve Controle</span></div>
             <h1 className="mt-4 text-title font-bold">Extrato de {parceiro}</h1>
             <p className="mt-1 text-dense text-fg-muted">
               {mesLongo(mesRef)}{corretora ? ` · ${CORRETORA_LABEL[corretora]}` : ' · todas as corretoras'} · emitido em {emitido}

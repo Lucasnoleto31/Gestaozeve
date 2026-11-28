@@ -54,7 +54,8 @@ export type ClienteRow = {
   contatos: number                           // contatos registrados com o cliente nesta corretora (cliente_contatos, S52)
   ultimo_contato: string | null              // data do último contato registrado
   // Posição do BTG (S68; a tela Clientes mistura a leitura da carteira, carteira.ts › camposDaCarteira): o saldo em
-  // conta do último dia, a variação contra o dia anterior e o patrimônio da última Base. Sem posição, ficam de fora.
+  // conta do último dia, a variação contra o dia anterior e o patrimônio do último dia com PL (Base BTG ou PL Total).
+  // Sem posição, ficam de fora.
   saldo_conta?: number | null
   saldo_variacao?: number | null
   patrimonio?: number | null

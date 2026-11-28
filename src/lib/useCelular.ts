@@ -4,7 +4,7 @@
 // o HTML do computador não muda; no celular o valor certo chega logo depois da hidratação.
 import { useSyncExternalStore } from 'react'
 
-const CONSULTA_CELULAR = '(max-width: 767.98px)'
+export const CONSULTA_CELULAR = '(max-width: 767.98px)'
 
 export function useCelular(): boolean {
   return useSyncExternalStore(

@@ -127,7 +127,8 @@ export function fraseDaBase(r: ResumoDaBase): string | null {
 
 // ── Cada cliente na lista (Clientes › Carteira) ────────────────────────────────
 // saldo_conta: o saldo em conta do último dia (zero quando a conta não está no arquivo do dia); saldo_variacao:
-// contra o dia anterior; patrimonio: o PL da última Base (vazio quando a conta não está nela). null = a corretora
+// contra o dia anterior; patrimonio: o PL do último dia com PL, da Base BTG ou do PL Total (vazio quando a conta não
+// está nele). null = a corretora
 // não tem aquele dado até a data pedida.
 export type CamposCarteira = { saldo_conta: number | null; saldo_variacao: number | null; patrimonio: number | null }
 export function camposDaCarteira(linhas: LinhaCarteiraCliente[], r: ResumoDaBase): (clienteId: string) => CamposCarteira {

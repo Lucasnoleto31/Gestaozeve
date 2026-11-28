@@ -9,7 +9,7 @@
 // "Filtros" (os filtros sobem numa folha), os grupos como etiquetas numa fileira e a tabela como lista:
 // o nome, o estado em palavras, uma data, o responsável e um número; a linha inteira abre a ficha.
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Download, MessageCircle, Pencil, Search, SlidersHorizontal, X } from 'lucide-react'
 import { Panel } from '@/components/ui/Panel'
@@ -174,7 +174,7 @@ const COLUNAS: Record<ColunaCliente, Coluna> = {
   },
   patrimonio: {
     campo: 'patrimonio', titulo: x => (x.carteira?.pl && x.carteira.pl !== x.carteira.saldo ? `Patrimônio ${diaDaPosicao(x.carteira.pl)}` : 'Patrimônio'), num: true,
-    dica: 'Patrimônio total (PL) na última Base BTG importada; o que há em cada classe está na ficha, aba Carteira',
+    dica: 'Patrimônio total (PL) do último dia importado com patrimônio (Base BTG ou PL Total); o que há em cada classe está na ficha, aba Carteira',
     td: (c, cls) => <td className={cn('num', cls, !c.patrimonio && 'subtle')}>{rCurto(c.patrimonio)}</td>,
   },
   alertas: {
@@ -202,7 +202,8 @@ const NUMERO_DO_GRUPO: Record<Momento | '', NumeroDaLinha | null> = {
   inativo: { id: 'lotes_12m', valor: c => c.lotes_12m },
   nunca: null, abertura: null, recusou: null,
 }
-// lista ordenada pelo saldo em conta (a visão Carteira, ou "Ordenar por" no celular): o número é o saldo
+// lista com a ordem pelo saldo em conta escolhida (em "Ordenar por", pelo link do Importar ou guardada no endereço ou no
+// cookie; a ordem padrão da visão Carteira não conta, ver saldoEscolhido): o número é o saldo
 const NUMERO_SALDO: NumeroDaLinha = { id: 'saldo_conta', valor: c => c.saldo_conta ?? 0, fmt: v => rCurto(v) }
 // Quem ainda não girou não tem número para mostrar: no lugar fica o atalho do WhatsApp
 const SEM_GIRO: readonly Momento[] = ['nunca', 'abertura', 'recusou']
@@ -355,10 +356,13 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
   // a lista chega compacta (colunas + arrays) e vira objetos aqui
   const clientes = useMemo(() => expandir(compacto), [compacto])
   // filtros, ordenação e linhas à mostra guardados no endereço e no cookie da lista: voltar da ficha (seta,
-  // menu ou voltar do navegador) reabre a lista como estava. No navegador valem o endereço real e o cookie
-  // (no voltar, o Next reaproveita a página com as props antigas); no servidor, o que a página mandou.
+  // menu ou voltar do navegador) reabre a lista como estava. No navegador valem o endereço e o cookie (num link
+  // com filtro, como o "Em risco" do Painel, o filtro do link; pelo menu, o cookie; no voltar, o endereço restaurado,
+  // porque o Next reaproveita a página com as props antigas; ver enderecoDosFiltros); no servidor, o que a página mandou.
   const nomeCookie = cookieFiltrosClientes(corretora)
-  const [inicio] = useState(() => filtrosNoNavegador(nomeCookie, CHAVES_FILTRO_CLIENTES) ?? filtrosSalvos)
+  const caminho = usePathname()
+  const doEndereco = useSearchParams()
+  const [inicio] = useState(() => filtrosNoNavegador(nomeCookie, CHAVES_FILTRO_CLIENTES, { caminho, params: doEndereco }) ?? filtrosSalvos)
   const [f, setF] = useState<FiltrosClientes>(() => filtrosClientesDe(inicio))
   // ordem escolhida num cabeçalho; sem escolha vale a do grupo (quem mais gira, quem parou por último…)
   const [ordemEscolhida, setOrdemEscolhida] = useState<OrdemClientes | null>(() => lerOrdem(inicio.ordem))
@@ -368,11 +372,18 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
   // seleção em lote (campanha de ativação): ids marcados; sobrevive à troca de filtro, some depois de atribuir
   const [selecionados, setSelecionados] = useState<Set<string>>(() => new Set())
   // visão de colunas: escolha da pessoa, guardada por um ano (não some com os filtros). A Carteira só vale onde há
-  // posição: sem ela, quem a escolheu vê o Resumo
-  const [visao, setVisao] = useState<VisaoClientes>(() => visaoNoNavegador(!!carteira) ?? visaoInicial)
+  // posição: sem ela, quem a escolheu vê o Resumo. Quem chega com a ordem por uma coluna da posição (o link do Importar,
+  // que no celular não grava a visão, ou "Ordenar por" saldo no celular) abre na Carteira, sem gravar: a coluna dessa
+  // ordem só existe nela (escolherVisao tira a ordem ao sair dela), e o celular deitado ou a janela alargada mostram a
+  // tabela com a coluna, a seta e o bloco da base
+  const [visao, setVisao] = useState<VisaoClientes>(() => {
+    const o = lerOrdem(inicio.ordem)
+    if (carteira && o && CAMPOS_CARTEIRA_LINHA.includes(String(o.col))) return 'carteira'
+    return visaoNoNavegador(!!carteira) ?? visaoInicial
+  })
   const visaoAtiva: VisaoClientes = visao === 'carteira' && !carteira ? 'resumo' : visao
   // as visões de colunas são do computador (DESIGN.md §8.8): no celular a guardada não muda a ordem da lista (lá
-  // a lista vai pelo saldo só quando a pessoa escolhe em "Ordenar por")
+  // a lista vai pelo saldo só quando essa ordem é escolhida: em "Ordenar por" ou pelo link do Importar)
   const celular = useCelular()
   const ordemPadraoDaTela = ordemPadrao(celular ? 'resumo' : visaoAtiva, f.momento)
   // ordem por uma coluna da posição sem posição na tela (outro mês, outra corretora): vale a ordem padrão
@@ -484,8 +495,13 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
   const limparFiltros = () => setF(a => ({ ...SEM_FILTRO_CLIENTES, momento: a.momento, risco: a.risco }))
   // ── só no celular ──
   // a linha da lista: o estado entra onde ele muda de uma linha para outra (a mesma regra do Resumo)
-  // com a lista pelo saldo em conta (a Carteira, ou "Ordenar por"), o número da direita é o saldo
-  const numero = carteira && ordem.col === 'saldo_conta' ? NUMERO_SALDO : NUMERO_DO_GRUPO[grupo ?? '']
+  // com a lista pelo saldo em conta (escolhido em "Ordenar por" ou pelo link do Importar), o número da direita é o
+  // saldo. Vale a ordem escolhida, não a que está valendo: a padrão depende da visão, que só conta no computador, e o
+  // servidor não sabe a largura da tela (com a visão Carteira guardada, o HTML viria com o saldo e o bloco e trocaria
+  // depois). Limite conhecido: num celular com a Carteira guardada (escolhida com ele deitado), a ordem das linhas
+  // ainda troca logo depois de uma carga completa sem ordem escolhida; o número e o bloco já não trocam
+  const saldoEscolhido = !!carteira && ordemValida?.col === 'saldo_conta'
+  const numero = saldoEscolhido ? NUMERO_SALDO : NUMERO_DO_GRUPO[grupo ?? '']
   const cel: Celular = { estado: colunasDaVisao('resumo', f.momento).some(([id]) => id === 'momento'), numero, ano: mesRef.slice(0, 4) }
   // a largura guardada à direita para o número (a linha do WhatsApp guarda a sua): o bastante para "182.340"; com número
   // de milhão à mostra, um pouco mais (o saldo, em reais, pede mais). O resto da linha fica para o nome e a linha de apoio.
@@ -507,12 +523,12 @@ export function TabelaClientes({ clientes: compacto, base, mesRef, mesParam, fil
     setOrdemEscolhida(o && (o.col !== padrao.col || o.dir !== padrao.dir) ? o : null)
   }
   // a base inteira: a frase e o gráfico do saldo em conta (e do patrimônio, onde houver Base). No computador com a
-  // visão Carteira; no celular, onde não há visão, com a lista pelo saldo
+  // visão Carteira; no celular, onde não há visão, com a lista pelo saldo escolhida (ver saldoEscolhido)
   const baseNoComputador = visaoAtiva === 'carteira'
-  const baseNoCelular = ordem.col === 'saldo_conta'
+  const baseNoCelular = saldoEscolhido
   const mostraBase = !!carteira && (baseNoComputador || baseNoCelular) && (!!carteira.frase || !!carteira.grafico)
   const graficoBase = mostraBase ? carteira?.grafico ?? null : null
-  const ajudaBase = `A soma do saldo em conta de todas as contas do arquivo do BTG, dia a dia.${ordem.col === 'saldo_conta' ? ' A lista abaixo vem por quem tem mais saldo.' : ''}`
+  const ajudaBase = `A soma do saldo em conta de todas as contas do arquivo do BTG, dia a dia.${ordem.col === 'saldo_conta' ? ` A lista abaixo vem por quem tem ${ordem.dir === 'asc' ? 'menos' : 'mais'} saldo.` : ''}`
   const seriesBase: Serie[] = graficoBase ? [
     ...(graficoBase.saldo ? [{ key: 'saldo', nome: 'Saldo em conta', tipo: 'line' as const, formato: 'brl' as const, conectar: true }] : []),
     ...(graficoBase.pl ? [{ key: 'pl', nome: 'Patrimônio', tipo: 'line' as const, formato: 'brl' as const, conectar: true, eixo: graficoBase.saldo ? 'dir' as const : undefined }] : []),

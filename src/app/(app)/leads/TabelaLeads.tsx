@@ -14,7 +14,7 @@
 // dois cartões que não filtram recolhem numa linha. Tudo por classe: de 768 px para cima a tela fica como era.
 import Link from 'next/link'
 import { useMemo, useState, useSyncExternalStore } from 'react'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { ChevronRight, PhoneCall, Search, SlidersHorizontal, Trophy, X, XCircle } from 'lucide-react'
 import { Panel } from '@/components/ui/Panel'
 import { Button, IconButton } from '@/components/ui/Button'
@@ -144,9 +144,12 @@ export function TabelaLeads({ leads: compacto, responsaveis, responsaveisCliente
   // a lista chega compacta (colunas + arrays) e vira objetos aqui
   const leads = useMemo(() => expandir(compacto), [compacto])
   // filtros e linhas à mostra no endereço e no cookie da lista: voltar da ficha do cliente (voltar do
-  // navegador ou menu) reabre a lista como estava. No navegador valem o endereço real e o cookie (no voltar,
-  // o Next reaproveita a página com as props antigas); no servidor, o que a página mandou.
-  const [inicio] = useState(() => filtrosNoNavegador(COOKIE_FILTROS_LEADS, CHAVES_FILTRO_LEADS) ?? filtrosSalvos)
+  // navegador ou menu) reabre a lista como estava. No navegador valem o endereço e o cookie (num link com filtro,
+  // o filtro do link; pelo menu, o cookie; no voltar, o endereço restaurado, porque o Next reaproveita a página com
+  // as props antigas; ver enderecoDosFiltros); no servidor, o que a página mandou.
+  const caminho = usePathname()
+  const doEndereco = useSearchParams()
+  const [inicio] = useState(() => filtrosNoNavegador(COOKIE_FILTROS_LEADS, CHAVES_FILTRO_LEADS, { caminho, params: doEndereco }) ?? filtrosSalvos)
   const [f, setF] = useState<Filtros>(() => filtrosDe(inicio))
   const [limite, setLimite] = useState(() => limiteDe(inicio.n))
   useFiltrosNaUrl(COOKIE_FILTROS_LEADS, { ...f, alerta: f.alerta ? '1' : '', n: String(limite) }, PADROES_FILTRO)

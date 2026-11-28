@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CHAVES_FILTRO_CLIENTES, CHAVES_FILTRO_LEADS, comEscolhido, filtrosIniciais, lerCookie, lerFiltros, limiteDe, opcaoValida, serializarFiltros } from './filtrosLista'
+import { CHAVES_FILTRO_CLIENTES, CHAVES_FILTRO_LEADS, comEscolhido, enderecoDosFiltros, filtrosIniciais, lerCookie, lerFiltros, limiteDe, opcaoValida, serializarFiltros } from './filtrosLista'
 
 const PADROES = { busca: '', status: '', risco: '', ordem: 'lotes_12m:desc' }
 
@@ -32,6 +32,29 @@ describe('filtros das listas', () => {
     expect(filtrosIniciais({ risco: 'parou', mes: '2026-09' }, cookie, CHAVES_FILTRO_CLIENTES)).toEqual({ risco: 'parou' })
     expect(filtrosIniciais({ mes: '2026-09' }, cookie, CHAVES_FILTRO_CLIENTES)).toEqual({ status: 'Migrado', risco: 'qualquer' })
     expect(filtrosIniciais({}, '', CHAVES_FILTRO_CLIENTES)).toEqual({})
+  })
+  it('no navegador: o endereço real quando já está na lista; vindo de outra tela, o do router, com filtro ou sem', () => {
+    const lista = '/btg/clientes'
+    const cookie = peloServidor('momento=nunca')
+    const inicio = (real: { caminho: string; params: Record<string, string> }, router: { caminho: string; params: Record<string, string> }, chaves: readonly string[] = CHAVES_FILTRO_CLIENTES) =>
+      filtrosIniciais(enderecoDosFiltros(real, router), cookie, chaves)
+    // o "Em risco" do Painel: o navegador ainda está no Painel quando a lista monta
+    expect(inicio({ caminho: '/btg/painel', params: { aba: 'clientes' } }, { caminho: lista, params: { momento: 'risco' } })).toEqual({ momento: 'risco' })
+    // o "Ver em Clientes › Carteira" do Importar leva só a ordem
+    expect(inicio({ caminho: '/btg/importar', params: {} }, { caminho: lista, params: { ordem: 'saldo_conta:desc' } })).toEqual({ ordem: 'saldo_conta:desc' })
+    // menu vindo da Ativação com ?ativacao=todos&busca=x (chaves que Clientes também usa): não entram; vale o cookie
+    expect(inicio({ caminho: '/btg/ativacao', params: { ativacao: 'todos', busca: 'x' } }, { caminho: lista, params: {} })).toEqual({ momento: 'nunca' })
+    // menu vindo de Assessores com ?assessor=: idem
+    expect(inicio({ caminho: '/btg/assessores', params: { assessor: 'X' } }, { caminho: lista, params: {} })).toEqual({ momento: 'nunca' })
+    // seta da ficha (o navegador ainda está na ficha, com ?mes= e ?aba=, que não são filtro da lista): o cookie
+    expect(inicio({ caminho: '/btg/clientes/abc', params: { mes: '2026-10', aba: 'giro' } }, { caminho: lista, params: { mes: '2026-10' } })).toEqual({ momento: 'nunca' })
+    // voltar do navegador: o Next restaura o router com o endereço do navegador, e os dois chegam iguais
+    const f = { momento: 'nunca', busca: 'x' }
+    expect(inicio({ caminho: lista, params: f }, { caminho: lista, params: { ...f } })).toEqual(f)
+    // lista remontada sem navegar: o navegador tem os filtros que a lista gravou; o router, os do link que a abriu
+    expect(inicio({ caminho: lista, params: { momento: 'inativo' } }, { caminho: lista, params: { momento: 'risco' } })).toEqual({ momento: 'inativo' })
+    // em Leads o mês é filtro: o "ver os leads do mês" do Funil vale
+    expect(inicio({ caminho: '/funil', params: {} }, { caminho: '/leads', params: { mes: '2026-11' } }, CHAVES_FILTRO_LEADS)).toEqual({ mes: '2026-11' })
   })
   it('leads: mês, alerta e linhas à mostra também voltam', () => {
     expect(filtrosIniciais({}, peloServidor('mes=2026-10&alerta=1&responsavel=Aikon&n=300'), CHAVES_FILTRO_LEADS)).toEqual({ mes: '2026-10', alerta: '1', responsavel: 'Aikon', n: '300' })

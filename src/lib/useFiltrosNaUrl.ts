@@ -2,19 +2,28 @@
 
 // Filtros de uma lista no endereço e no cookie da lista (ver filtrosLista.ts).
 import { useEffect } from 'react'
-import { filtrosIniciais, lerCookie, serializarFiltros, type ValoresFiltro } from './filtrosLista'
+import { enderecoDosFiltros, filtrosIniciais, lerCookie, serializarFiltros, type ValoresFiltro } from './filtrosLista'
 
 const ESPERA_MS = 500
 const MAX_AGE_S = 12 * 60 * 60   // 12 h: não sobrevive para o dia seguinte nem para outro usuário por muito tempo
 
 // Valores iniciais no navegador, pela mesma regra da página no servidor (endereço; sem filtro no endereço,
-// o cookie), lendo o endereço real: no botão voltar o Next reaproveita a página em cache com as props
-// antigas, mas o endereço é o restaurado. No servidor devolve null e vale o que a página mandou.
-export function filtrosNoNavegador(nomeCookie: string, chaves: readonly string[]): ValoresFiltro | null {
+// o cookie). O endereço é o real (window.location) quando o navegador já está no caminho da lista e, no meio de uma
+// navegação vinda de outra tela, o do router do Next (usePathname e useSearchParams na lista): ver enderecoDosFiltros.
+// No voltar do navegador os dois coincidem (o Next restaura o router com o window.location), embora a página venha
+// do cache com as props antigas. O cookie é lido aqui, na hora. No servidor devolve null e vale o que a página mandou.
+export function filtrosNoNavegador(nomeCookie: string, chaves: readonly string[], router: { caminho: string | null; params: Iterable<[string, string]> }): ValoresFiltro | null {
   if (typeof window === 'undefined') return null
   try {
-    const daUrl: Record<string, string> = {}
-    for (const [k, v] of new URLSearchParams(window.location.search)) daUrl[k] = v
+    const ler = (pares: Iterable<[string, string]>) => {
+      const o: Record<string, string> = {}
+      for (const [k, v] of pares) o[k] = v
+      return o
+    }
+    const daUrl = enderecoDosFiltros(
+      { caminho: window.location.pathname, params: ler(new URLSearchParams(window.location.search)) },
+      { caminho: router.caminho ?? window.location.pathname, params: ler(router.params) },
+    )
     return filtrosIniciais(daUrl, lerCookie(document.cookie, nomeCookie), chaves)
   } catch {
     return null

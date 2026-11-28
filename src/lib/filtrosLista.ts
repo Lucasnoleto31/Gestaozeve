@@ -52,6 +52,20 @@ export function lerCookie(cabecalho: string | null | undefined, nome: string): s
   return null
 }
 
+// Qual endereço dá os filtros iniciais no navegador (ver useFiltrosNaUrl › filtrosNoNavegador), pelo caminho, como o
+// filtrosDoEndereco da Ativação:
+// - o navegador já está no caminho da lista (voltar e avançar, recarga, endereço aberto direto, lista remontada): o
+//   real, que tem os filtros que a lista gravou com replaceState (o router do Next não fica sabendo deles);
+// - outro caminho: a lista está montando no meio de uma navegação vinda de outra tela, e o navegador ainda mostra o
+//   endereço de lá (o Next só troca no fim): vale o do router, com filtro (o do link) ou sem (aí o cookie).
+// Até 27/11/2026 valia sempre o real: o filtro de um link vindo de outra tela da mesma corretora se perdia (o "Em
+// risco" do Painel abria a lista do cookie) e o menu levava filtros da tela anterior (vindo da Ativação com
+// ?ativacao=todos, Clientes abria com 0 clientes).
+type Endereco = { caminho: string; params: Record<string, string | undefined> }
+export function enderecoDosFiltros(real: Endereco, router: Endereco): Record<string, string | undefined> {
+  return real.caminho === router.caminho ? real.params : router.params
+}
+
 // Filtros iniciais: os do endereço; se o endereço não tem nenhum filtro, os salvos no cookie
 export function filtrosIniciais(daUrl: Record<string, string | undefined>, cookie: string | null | undefined, chaves: readonly string[]): ValoresFiltro {
   const naUrl: ValoresFiltro = {}

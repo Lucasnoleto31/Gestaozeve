@@ -22,6 +22,7 @@ import { ROTULO_ARQUIVO, ROTULO_CLASSE, arquivosDoDia, diaMes, type ValorCarteir
 import { importarPosicao, prepararPosicao, type PreparoPosicao } from '@/lib/gestao/acoesPosicao'
 import type { ContaSemCliente } from '@/lib/gestao/consultasCarteira'
 import { COOKIE_VISAO_CLIENTES } from '@/lib/gestao/listaClientes'
+import { CONSULTA_CELULAR } from '@/lib/useCelular'
 import { fmtBRL, fmtNum } from '@/lib/format'
 import type { Corretora } from '@/lib/corretoras'
 import { cn } from '@/lib/utils'
@@ -125,9 +126,16 @@ export function PosicaoBtg({ corretora, base, hoje, ultimoSaldo, ultimaBase, sem
     router.refresh()
   }
 
-  // abre Clientes pelo saldo: no computador na visão Carteira (a escolha de colunas fica num cookie); no celular,
-  // onde não há visão, a lista pelo saldo (o endereço leva a ordem)
-  const abrirCarteira = () => { try { document.cookie = `${COOKIE_VISAO_CLIENTES}=carteira; path=/; max-age=${60 * 60 * 24 * 365}; samesite=lax` } catch { /* sem cookie: abre na visão de antes */ } }
+  // abre Clientes pelo saldo (o endereço leva a ordem, e com ela a lista já abre na Carteira): no computador a visão
+  // Carteira também fica guardada (a escolha de colunas fica num cookie). No celular, onde não há visão, o cookie não é
+  // gravado: com a visão guardada, nas próximas vezes que Clientes abrisse sem ordem no endereço (menu, seta da ficha),
+  // o servidor, que não sabe a largura da tela, mandaria a lista pelo saldo e o celular trocaria pela ordem do grupo
+  const abrirCarteira = () => {
+    try {
+      if (window.matchMedia(CONSULTA_CELULAR).matches) return
+      document.cookie = `${COOKIE_VISAO_CLIENTES}=carteira; path=/; max-age=${60 * 60 * 24 * 365}; samesite=lax`
+    } catch { /* sem cookie: abre na visão de antes */ }
+  }
 
   return (
     <Panel variant="card" title="Posição e saldo do BTG" subtitle={<>

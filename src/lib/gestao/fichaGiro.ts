@@ -1,0 +1,97 @@
+// Ficha do cliente › Giro: as contas sobre os lançamentos do cliente lidos direto da tabela de lotes
+// (consultasFichaGiro.ts). Pedido do Lucas de 29/11/2026: o giro por família do ativo (WIN, WDO, Outros).
+// É só informação ao lado do que a ficha já mostra: lotes, zerados, receita, pontos, risco e nível continuam
+// com a conta de sempre. Só funções puras (testes em fichaGiro.test.ts).
+import { FAMILIAS, familiaDoAtivo, produtoDoAtivo, type Familia } from './ativos'
+import type { PorAtivoRow } from './tipos'
+
+// Um lançamento do cliente como está na tabela de lotes (só os que contam para a receita)
+export type LoteDaFicha = {
+  id: string
+  data: string                   // 'AAAA-MM-DD'
+  produto: string | null         // as 3 primeiras letras do ativo
+  qtd: number
+  zeragem: boolean
+  posicao: boolean
+  acoes: boolean
+  tarifa: number                 // em uso: a ajustada à mão, se houver, senão a do cadastro
+  tarifa_manual: number | null
+  zeragem_rs: number
+  assessor_norm: string | null
+}
+
+// Lotes operados de um lançamento, pela conta do banco (v_lotes): zeragem, posição e ação não são lote
+export const lotesOperados = (l: Pick<LoteDaFicha, 'qtd' | 'zeragem' | 'posicao' | 'acoes'>) => (l.zeragem || l.posicao || l.acoes ? 0 : l.qtd)
+
+// O dia mais antigo de uma lista de lançamentos (o extrato da ficha): de onde a leitura dos lotes começa
+export const primeiroDia = (lancamentos: { data: string }[]) =>
+  lancamentos.reduce<string | null>((m, l) => (m == null || l.data < m ? l.data : m), null)
+
+// ── Por família ─────────────────────────────────────────────────────────────
+export type FatiaDaFamilia = {
+  familia: Familia
+  lotesMes: number
+  pctMes: number | null          // null = sem lote no mês (ou sem a leitura do mês)
+  lotesHistorico: number
+  pctHistorico: number | null
+}
+export type PorFamilia = {
+  fatias: FatiaDaFamilia[]       // sempre WIN, WDO e Outros, nesta ordem
+  totalMes: number | null        // null = a leitura do mês não veio: o cartão fica só com o histórico
+  totalHistorico: number
+  outros: { produto: string; lotes: number }[]   // o que há dentro de Outros no histórico, do maior para o menor
+}
+
+// Os lotes do cliente por família: no histórico (o resumo por ativo que a ficha já lê) e no mês de referência
+// (os lançamentos do mês). A soma das três famílias do mês é a linha "Lotes operados" do Mês a mês.
+export function porFamilia(porAtivo: Pick<PorAtivoRow, 'ativo' | 'lotes'>[], lotesDoMes: LoteDaFicha[] | null): PorFamilia {
+  const historico: Record<Familia, number> = { WIN: 0, WDO: 0, Outros: 0 }
+  const mes: Record<Familia, number> = { WIN: 0, WDO: 0, Outros: 0 }
+  const outros = new Map<string, number>()
+  for (const a of porAtivo) {
+    if (!(a.lotes > 0)) continue   // ação e posição não têm lote: não entram em família nenhuma
+    const familia = familiaDoAtivo(a.ativo)
+    historico[familia] += a.lotes
+    if (familia === 'Outros') {
+      // lançamento sem ativo vem do resumo como um traço: aqui ele ganha nome
+      const produto = produtoDoAtivo(a.ativo), p = /^[A-Z0-9]/.test(produto) ? produto : 'sem ativo'
+      outros.set(p, (outros.get(p) ?? 0) + a.lotes)
+    }
+  }
+  for (const l of lotesDoMes ?? []) mes[familiaDoAtivo(l.produto)] += lotesOperados(l)
+  const totalHistorico = FAMILIAS.reduce((s, f) => s + historico[f], 0)
+  const totalMes = lotesDoMes ? FAMILIAS.reduce((s, f) => s + mes[f], 0) : null
+  return {
+    fatias: FAMILIAS.map(f => ({
+      familia: f, lotesMes: mes[f], pctMes: totalMes ? (mes[f] * 100) / totalMes : null,
+      lotesHistorico: historico[f], pctHistorico: totalHistorico ? (historico[f] * 100) / totalHistorico : null,
+    })),
+    totalMes, totalHistorico,
+    outros: [...outros.entries()].map(([produto, lotes]) => ({ produto, lotes })).sort((x, y) => y.lotes - x.lotes || x.produto.localeCompare(y.produto, 'pt-BR')),
+  }
+}
+
+// ── Dia sem lote ────────────────────────────────────────────────────────────
+// O dia em que o cliente só teve ação ou só teve posição (nenhum lote de futuro e nenhuma zeragem): no Dia a dia
+// ele aparece com zero lote, e a etiqueta diz por quê.
+export type DiaSemLote = 'acoes' | 'posicao' | 'acoes-posicao'
+export const ROTULO_DIA_SEM_LOTE: Record<DiaSemLote, string> = { acoes: 'só ações', posicao: 'só posição', 'acoes-posicao': 'ações e posição' }
+
+export function diasSemLote(lotes: LoteDaFicha[]): Map<string, DiaSemLote> {
+  const porDia = new Map<string, { lote: boolean; acoes: boolean; posicao: boolean }>()
+  for (const l of lotes) {
+    let d = porDia.get(l.data)
+    if (!d) { d = { lote: false, acoes: false, posicao: false }; porDia.set(l.data, d) }
+    // cada lançamento é uma coisa só (zeragem, posição, ação ou lote); a zeragem fica do lado do lote: o dia
+    // dela já se explica pela coluna Zerados
+    if (l.posicao) d.posicao = true
+    else if (l.acoes) d.acoes = true
+    else d.lote = true
+  }
+  const out = new Map<string, DiaSemLote>()
+  for (const [dia, d] of porDia) {
+    if (d.lote || !(d.acoes || d.posicao)) continue
+    out.set(dia, d.acoes && d.posicao ? 'acoes-posicao' : d.acoes ? 'acoes' : 'posicao')
+  }
+  return out
+}

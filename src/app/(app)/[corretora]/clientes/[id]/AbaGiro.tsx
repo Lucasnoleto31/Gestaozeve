@@ -1,4 +1,4 @@
-// Ficha do cliente › Giro: os 12 meses em números, o giro dia a dia, por ativo, como ele opera
+// Ficha do cliente › Giro: os 12 meses em números, o giro dia a dia, por família do ativo, como ele opera
 // (plataforma e modo) e os lançamentos do extrato.
 // No celular (DESIGN.md §8) a aba abre pela frase do mês. "Mês a mês" vira uma lista de meses, do mais
 // novo para o mais antigo (a matriz rolava de lado e escondia justamente o mês corrente). "Dia a dia"
@@ -8,10 +8,17 @@
 // desenho próprio, porque a tabela do computador é indicador por mês.
 // Bovespa (S67, 27/11/2026): no "Mês a mês" a receita da Genial já traz o Bovespa, e entram as linhas "Bovespa" e,
 // só na Genial (com arquivo BOVESPA), "Volume em ações", quando há valor; no celular os dois vão na linha de apoio
-// de cada mês. No BTG o Bovespa é a parte da receita que vem de ações. Dia a dia, por ativo e lançamentos continuam
+// de cada mês. No BTG o Bovespa é a parte da receita que vem de ações. Dia a dia, por família e lançamentos continuam
 // sendo dos lotes.
+// Família do ativo (Lucas, 29/11/2026): o cartão "Por ativo" virou "Por família" (WIN, WDO e Outros, pelas 3
+// primeiras letras do ativo), com a parte de cada uma no mês e no histórico, e o Dia a dia trocou Ativos e
+// Lançamentos pelos lotes de WIN e de WDO. O ativo com o vencimento continua em Lançamentos. Os lotes do mês por
+// família vêm de uma leitura própria da tabela de lotes (consultasFichaGiro.ts), tolerante: sem ela o cartão fica
+// só com o histórico.
 import type { Contexto } from '@/lib/gestao/pagina'
 import { diasOperadosNoMes, fatias, type Fatia, type GiroPorDia } from '@/lib/gestao/fichaCliente'
+import { ROTULO_DIA_SEM_LOTE, diasSemLote, porFamilia } from '@/lib/gestao/fichaGiro'
+import { giroDaFicha } from '@/lib/gestao/consultasFichaGiro'
 import type { BovespaDaFicha } from '@/lib/gestao/receitaBovespa'
 import { janelaMeses, mesCurto, mesLongo } from '@/lib/gestao/meses'
 import { fmtNum, fmtPct } from '@/lib/format'
@@ -26,12 +33,16 @@ import { ALEM_NO_CELULAR, SEM_BARRA_NO_CELULAR, diaDaSemana, type Ficha } from '
 
 // Celular: quantos meses ficam à vista na lista de meses; os mais antigos abrem no toque
 const MESES_A_VISTA = 4
+// onde foi parar o ativo com o vencimento, que o cartão "Por ativo" mostrava
+const DICA_FAMILIA = 'Família = as 3 primeiras letras do ativo: WINZ26 e WING27 são WIN. O ativo com o vencimento continua em Lançamentos.'
 
 type MesDaLista = { rotulo: string; lotes: number; zerados: number; receita: number; pontos: number; bovespa: number; volume: number; total?: boolean }
 
-export function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; ficha: Ficha; giro: GiroPorDia; bovespa?: BovespaDaFicha | null }) {
+export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; ficha: Ficha; giro: GiroPorDia; bovespa?: BovespaDaFicha | null }) {
   const { mesRef } = ctx
   const { mensal, extrato, porAtivo } = ficha
+  // os lançamentos do cliente direto da tabela de lotes (null = a leitura falhou: a aba fica como era)
+  const recente = ficha.cadastro ? await giroDaFicha(ctx.corretora, ficha.cadastro.id, mesRef, extrato) : null
   const meses = janelaMeses(mesRef, 12)
   const mensalPorMes = new Map(mensal.map(m => [m.mes_ref, m]))
   const colMes = (i: number) => (i < meses.length - 4 ? 'col-p2' : '')
@@ -46,7 +57,6 @@ export function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; ficha: F
   const lotes12 = mensal.reduce((a, m) => ({ lotes: a.lotes + m.lotes, zerados: a.zerados + m.zerados, receita: a.receita + m.receita, pontos: a.pontos + m.pontos }), { lotes: 0, zerados: 0, receita: 0, pontos: 0 })
   const total12 = { ...lotes12, receita: lotes12.receita + (soma ? bov12 : 0), bovespa: bov12, volume: volume12 }
   const maxMes = Math.max(0, ...mensal.map(m => m.lotes))
-  const totalAtivo = porAtivo.reduce((s, a) => s + a.lotes, 0)
   const maxDia = Math.max(0, ...giro.dias.map(d => d.lotes))
   const noMes = diasOperadosNoMes(giro, mesRef)
   const plataformas = fatias(extrato, 'plataforma')
@@ -84,10 +94,24 @@ export function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; ficha: F
   // só separa os lançamentos em duas etapas quando há dos dois lados
   const separaLanc = lancDoMes > 0 && lancFora > 0
 
+  // Por família: o histórico sai do resumo por ativo que a ficha já lê; o mês, dos lançamentos do mês. A soma das
+  // famílias do mês tem de ser a linha "Lotes operados" do Mês a mês: se não for (ou sem a leitura), o cartão
+  // mostra só o histórico, em vez de dois números para os lotes do mesmo mês.
+  const familias = porFamilia(porAtivo, recente ? recente.lotes.filter(l => l.data.startsWith(prefixo)) : null)
+  const lotesDoMes = doMes?.lotes ?? 0
+  const mesConfere = familias.totalMes != null && Math.abs(familias.totalMes - lotesDoMes) < 0.01
+  if (familias.totalMes != null && !mesConfere) console.error('Ficha do cliente › Por família: a soma das famílias do mês não é a do Mês a mês', { mes: mesRef, familias: familias.totalMes, mesAMes: lotesDoMes })
+  const comMes = mesConfere && lotesDoMes > 0
+  const dicaOutros = familias.outros.length
+    ? `Em Outros, no histórico: ${familias.outros.slice(0, 6).map(o => `${o.produto} ${fmtNum(o.lotes)}`).join(' · ')}${familias.outros.length > 6 ? ` · + ${familias.outros.length - 6}` : ''} (lotes).`
+    : 'Outros é o que não é WIN nem WDO (DOL, BIT, IND…). Este cliente não tem lote em Outros.'
+  // os dias só de ação ou só de posição (zero lote): a etiqueta no lugar do traço
+  const semLote = recente ? diasSemLote(recente.lotes) : null
+
   const tabelaDias = (
     <div className="tbl-wrap max-h-[520px]">
       <table className="tbl tbl-dense tbl-lista">
-        <thead><tr><th>Data</th><th className="col-p2">Dia</th><th className="num">Lotes</th><th className="num col-p2">Zerados</th><th className="num col-p3">Lançamentos</th><th className="col-p2">Ativos</th><th className="num">Receita</th></tr></thead>
+        <thead><tr><th>Data</th><th className="col-p2">Dia</th><th className="num">Lotes</th><th className="num col-p2">WIN</th><th className="num col-p2">WDO</th><th className="num col-p2">Zerados</th><th className="num">Receita</th></tr></thead>
         <tbody>
           {giro.dias.length === 0 && <LinhaVazia colunas={7}>Sem lançamentos nesta corretora.</LinhaVazia>}
           {giro.dias.length > 0 && diasDoMes === 0 && (
@@ -95,16 +119,26 @@ export function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; ficha: F
           )}
           {giro.dias.map(d => {
             const fora = !d.dia.startsWith(prefixo)
+            // o que não é WIN nem WDO não tem coluna: no computador é o que falta para os Lotes; no celular vai escrito
+            const outros = d.lotes - d.win - d.wdo
+            const soFora = !d.lotes && !d.zerados ? semLote?.get(d.dia) : undefined
             return (
-              // no celular: a data com o dia da semana, os lotes à direita e, embaixo, os zerados, os ativos e a receita
+              // no celular: a data com o dia da semana, os lotes à direita e, embaixo, os lotes de WIN, de WDO e das
+              // outras famílias, os zerados e a receita
               <tr key={d.dia} className={cn(fora && 'text-fg-muted', fora && ALEM_NO_CELULAR)}>
                 <td className="cel-titulo whitespace-nowrap font-medium tabular-nums">{dataCurta(d.dia)}<span className="font-normal text-fg-subtle md:hidden"> {diaDaSemana(d.dia)}</span></td>
                 <td className="muted col-p2">{diaDaSemana(d.dia)}</td>
-                <td className="cel-valor num" data-rotulo="lotes"><BarraCelula valor={d.lotes} max={maxDia} largura={72} className={SEM_BARRA_NO_CELULAR} /></td>
+                <td className="cel-valor num" data-rotulo="lotes">
+                  {soFora
+                    ? <><span className="text-micro font-normal text-fg-subtle max-md:hidden">{ROTULO_DIA_SEM_LOTE[soFora]}</span><span className="md:hidden">{TRACO}</span></>
+                    : <BarraCelula valor={d.lotes} max={maxDia} largura={72} className={SEM_BARRA_NO_CELULAR} />}
+                </td>
+                <td className={cn('cel-sub num col-p2', !d.win && 'subtle vazio')}>{n0(d.win)}<span className="md:hidden"> WIN</span></td>
+                <td className={cn('cel-sub num col-p2', !d.wdo && 'subtle vazio')}>{n0(d.wdo)}<span className="md:hidden"> WDO</span></td>
+                {outros > 0.004 && <td className="cel-sub md:hidden">{n0(outros)} Outros</td>}
                 <td className={cn('cel-sub num col-p2', !d.zerados && 'subtle vazio')}>{n0(d.zerados)}<span className="md:hidden"> zerados</span></td>
-                <td className="num col-p3">{n0(d.operacoes)}</td>
-                <td className={cn('cel-sub muted col-p2', d.ativos.length === 0 && 'vazio')}>{d.ativos.join(' · ') || TRACO}</td>
                 <td className={cn('cel-sub num', !d.receita && 'vazio')}>{r0(d.receita)}</td>
+                {soFora && <td className="cel-sub md:hidden">{ROTULO_DIA_SEM_LOTE[soFora]}</td>}
               </tr>
             )
           })}
@@ -187,21 +221,29 @@ export function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; ficha: F
         </Panel>
 
         <div className="min-w-0 space-y-5">
-          <Panel variant="card" title="Por ativo" subtitle="Todo o histórico · participação nos lotes.">
-            {porAtivo.length === 0 ? (
-              <p className="text-dense text-fg-subtle">Sem lançamentos.</p>
+          {/* com lote no mês: a parte de cada família no mês (número e barra) e, embaixo, no histórico; sem lote no
+              mês (ou sem a leitura do mês), só o histórico, como o cartão era */}
+          <Panel variant="card"
+            title={<>Por família<Dica className="ml-1.5" texto={DICA_FAMILIA} /></>}
+            subtitle={comMes ? `Parte dos lotes em ${mesCurto(mesRef)} e em todo o histórico.` : mesConfere ? `Sem lote em ${mesCurto(mesRef)} · todo o histórico.` : 'Todo o histórico · participação nos lotes.'}>
+            {familias.totalHistorico === 0 && !comMes ? (
+              <p className="text-dense text-fg-subtle">{porAtivo.length === 0 ? 'Sem lançamentos.' : 'Sem lote operado.'}</p>
             ) : (
               <ul className="space-y-2.5">
-                {porAtivo.slice(0, 8).map(a => (
-                  <li key={a.ativo}>
-                    <div className="flex items-baseline justify-between gap-3 text-dense">
-                      <span className="font-medium">{a.ativo}</span>
-                      <span className="tabular-nums text-fg-muted">{n0(a.lotes)} · {totalAtivo ? fmtPct((a.lotes / totalAtivo) * 100, 0) : TRACO}</span>
-                    </div>
-                    <div className="bar-track mt-1 h-1.5" aria-hidden><div className="bar-fill" style={{ width: `${totalAtivo ? (a.lotes / totalAtivo) * 100 : 0}%`, opacity: 0.7 }} /></div>
-                  </li>
-                ))}
-                {porAtivo.length > 8 && <li className="text-micro text-fg-subtle">+ {porAtivo.length - 8} ativos com menos lotes</li>}
+                {familias.fatias.map(f => {
+                  const lotes = comMes ? f.lotesMes : f.lotesHistorico
+                  const pct = comMes ? f.pctMes : f.pctHistorico
+                  return (
+                    <li key={f.familia}>
+                      <div className="flex items-baseline justify-between gap-3 text-dense">
+                        <span className="font-medium">{f.familia}{f.familia === 'Outros' && <Dica className="ml-1.5" texto={dicaOutros} />}</span>
+                        <span className={cn('tabular-nums', lotes ? 'text-fg-muted' : 'text-fg-subtle')}>{lotes ? <>{n0(lotes)} · {pct != null ? fmtPct(pct, 0) : TRACO}</> : TRACO}</span>
+                      </div>
+                      <div className="bar-track mt-1 h-1.5" aria-hidden><div className="bar-fill" style={{ width: `${pct ?? 0}%`, opacity: 0.7 }} /></div>
+                      {comMes && <p className="mt-1 text-micro tabular-nums text-fg-subtle">Histórico: {f.lotesHistorico ? <>{n0(f.lotesHistorico)} · {f.pctHistorico != null ? fmtPct(f.pctHistorico, 0) : TRACO}</> : TRACO}</p>}
+                    </li>
+                  )
+                })}
               </ul>
             )}
           </Panel>

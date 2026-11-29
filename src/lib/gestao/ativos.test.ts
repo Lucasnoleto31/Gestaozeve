@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { ehBolsa, ehFuturo } from './ativos'
+import { ehBolsa, ehFuturo, familiaDoAtivo, produtoDoAtivo } from './ativos'
+
+describe('familiaDoAtivo', () => {
+  it('as 3 primeiras letras decidem: WIN, WDO ou Outros', () => {
+    expect(familiaDoAtivo('WINZ26')).toBe('WIN')
+    expect(familiaDoAtivo('WINFG27')).toBe('WIN')   // com o F que o BTG põe no meio
+    expect(familiaDoAtivo('wdo')).toBe('WDO')       // o produto já cortado também serve
+    for (const a of ['DOLF27', 'BITV26', 'PETR4', '', null, undefined]) expect(familiaDoAtivo(a), String(a)).toBe('Outros')
+    expect(produtoDoAtivo(' winz26 ')).toBe('WIN')
+  })
+})
 
 describe('ehBolsa', () => {
   it('ações, units, FIIs, ETFs, BDRs, fracionário e opções de ação', () => {

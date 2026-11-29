@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diasSemLote, lotesOperados, porFamilia, primeiroDia, type LoteDaFicha } from './fichaGiro'
+import { diasSemLote, lotesOperados, porFamilia, primeiroDia, ritmoDoCliente, type LoteDaFicha } from './fichaGiro'
 
 const lote = (data: string, produto: string, qtd: number, p: Partial<LoteDaFicha> = {}): LoteDaFicha => ({
   id: `${data}-${produto}-${qtd}`, data, produto, qtd, zeragem: false, posicao: false, acoes: false,
@@ -30,6 +30,44 @@ describe('porFamilia', () => {
     const vazio = porFamilia([], [])
     expect(vazio.totalMes).toBe(0)
     expect(vazio.fatias.every(f => f.pctMes == null && f.pctHistorico == null)).toBe(true)
+  })
+})
+
+describe('ritmoDoCliente', () => {
+  // sexta 27/11/2026 é o último dia lançado: 30 dias = 29/10 a 27/11 (22 de segunda a sexta); 90 dias = 30/08 a
+  // 27/11 (65). O dia 10/11 só tem zeragem: conta como dia com giro, com zero lote. O lote de 30/11 veio depois.
+  const lotes = [
+    lote('2026-09-15', 'WIN', 40), lote('2026-11-03', 'WIN', 120), lote('2026-11-10', 'WIN', 6, { zeragem: true }),
+    lote('2026-11-27', 'WIN', 60), lote('2026-11-27', 'WDO', 40), lote('2026-11-30', 'WIN', 500),
+  ]
+
+  it('lotes por dia útil e dias com giro em 30 e 90 dias, até o último dia lançado; o gráfico só tem dias com lote', () => {
+    const r = ritmoDoCliente(lotes, '2026-11-27', '2026-01-05')
+    expect(r.janelas).toEqual([
+      { dias: 30, inicio: '2026-10-29', fim: '2026-11-27', desdeMigracao: false, diasUteis: 22, diasComGiro: 3, lotes: 220, porDiaUtil: 10 },
+      { dias: 90, inicio: '2026-08-30', fim: '2026-11-27', desdeMigracao: false, diasUteis: 65, diasComGiro: 4, lotes: 260, porDiaUtil: 4 },
+    ])
+    expect(r.serie).toEqual([{ dia: '2026-09-15', lotes: 40 }, { dia: '2026-11-03', lotes: 120 }, { dia: '2026-11-27', lotes: 100 }])
+  })
+
+  it('cliente novo: a janela começa na migração; as duas iguais viram uma; traço com menos de 5 dias úteis', () => {
+    // migrou há 40 dias: a de 30 fica inteira, a de 90 começa na migração (19/10 a 27/11 = 30 dias úteis)
+    const quarenta = ritmoDoCliente(lotes, '2026-11-27', '2026-10-19')
+    expect(quarenta.janelas.map(j => [j.dias, j.inicio, j.desdeMigracao, j.diasUteis, j.lotes])).toEqual([[30, '2026-10-29', false, 22, 220], [90, '2026-10-19', true, 30, 220]])
+    expect(quarenta.serie.map(d => d.dia)).toEqual(['2026-11-03', '2026-11-27'])
+    // migrou na segunda 23/11: as duas janelas são a mesma (5 dias úteis)
+    expect(ritmoDoCliente(lotes, '2026-11-27', '2026-11-23').janelas).toEqual([
+      { dias: 90, inicio: '2026-11-23', fim: '2026-11-27', desdeMigracao: true, diasUteis: 5, diasComGiro: 1, lotes: 100, porDiaUtil: 20 },
+    ])
+    // migrou na quarta 25/11: 3 dias úteis, a média não aparece
+    expect(ritmoDoCliente(lotes, '2026-11-27', '2026-11-25').janelas[0]).toMatchObject({ diasUteis: 3, diasComGiro: 1, porDiaUtil: null })
+  })
+
+  it('sem último dia lançado, sem lote na janela ou com a migração depois dela, não há ritmo', () => {
+    const vazio = { janelas: [], serie: [] }
+    expect(ritmoDoCliente(lotes, null, null)).toEqual(vazio)
+    expect(ritmoDoCliente([lote('2026-05-04', 'WIN', 80)], '2026-11-27', null)).toEqual(vazio)
+    expect(ritmoDoCliente(lotes, '2026-11-27', '2026-12-01')).toEqual(vazio)
   })
 })
 

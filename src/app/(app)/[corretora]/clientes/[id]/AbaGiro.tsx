@@ -15,10 +15,14 @@
 // Lançamentos pelos lotes de WIN e de WDO. O ativo com o vencimento continua em Lançamentos. Os lotes do mês por
 // família vêm de uma leitura própria da tabela de lotes (consultasFichaGiro.ts), tolerante: sem ela o cartão fica
 // só com o histórico.
+// Ritmo (Lucas, 29/11/2026): o gráfico "Lotes por dia com giro" dos 90 dias, no padrão do Giro diário › Período (só
+// os dias com giro, barras e média móvel de 7), entre o Mês a mês e o Dia a dia. Os lotes por dia útil em 30 e 90
+// dias ficam no "Agora", no alto da ficha; no celular, em cima deste gráfico. Sem a leitura, o bloco não aparece.
 import type { Contexto } from '@/lib/gestao/pagina'
 import { diasOperadosNoMes, fatias, type Fatia, type GiroPorDia } from '@/lib/gestao/fichaCliente'
-import { ROTULO_DIA_SEM_LOTE, diasSemLote, porFamilia } from '@/lib/gestao/fichaGiro'
+import { ROTULO_DIA_SEM_LOTE, diasSemLote, porFamilia, ritmoDoCliente } from '@/lib/gestao/fichaGiro'
 import { giroDaFicha } from '@/lib/gestao/consultasFichaGiro'
+import { MEDIA_MOVEL, serieDoPeriodo } from '@/lib/gestao/giro'
 import type { BovespaDaFicha } from '@/lib/gestao/receitaBovespa'
 import { janelaMeses, mesCurto, mesLongo } from '@/lib/gestao/meses'
 import { fmtNum, fmtPct } from '@/lib/format'
@@ -28,8 +32,10 @@ import { Dica } from '@/components/ui/Dica'
 import { Recolhido } from '@/components/ui/Recolhido'
 import { Resumo } from '@/components/gestao/Resumo'
 import { BarraCelula, CelulaCalor, LinhaVazia, TRACO, dataCurta, n0, n2, r0, rCurto } from '@/components/gestao/Celulas'
+import { GraficoSeries } from '@/components/gestao/Graficos'
 import { MostrarMais } from '@/components/ui/MostrarMais'
 import { ALEM_NO_CELULAR, SEM_BARRA_NO_CELULAR, diaDaSemana, type Ficha } from './comum'
+import { CelulasDoRitmo } from './RitmoCliente'
 
 // Celular: quantos meses ficam à vista na lista de meses; os mais antigos abrem no toque
 const MESES_A_VISTA = 4
@@ -107,6 +113,12 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
     : 'Outros é o que não é WIN nem WDO (DOL, BIT, IND…). Este cliente não tem lote em Outros.'
   // os dias só de ação ou só de posição (zero lote): a etiqueta no lugar do traço
   const semLote = recente ? diasSemLote(recente.lotes) : null
+
+  // Ritmo: os dias com lote da janela maior (90 dias, ou desde a migração no cliente novo), com a média móvel do
+  // Giro diário › Período (serieDoPeriodo: só o campo lotes entra na conta)
+  const ritmo = recente ? ritmoDoCliente(recente.lotes, recente.ultimoDia, ficha.resumo?.data_migracao ?? null) : null
+  const janelaDoGrafico = ritmo?.janelas[ritmo.janelas.length - 1] ?? null
+  const serieDoRitmo = serieDoPeriodo((ritmo?.serie ?? []).map(d => ({ dia: d.dia, lotes: d.lotes, zerados: 0, clientes: 1, operacoes: 0, receita: 0 })))
 
   const tabelaDias = (
     <div className="tbl-wrap max-h-[520px]">
@@ -210,6 +222,22 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
           <ListaDeMeses itens={[{ rotulo: '12 meses', ...total12, total: true }]} />
         </div>
       </Panel>
+
+      {/* #ritmo é o destino do "ver o gráfico" do bloco Agora. Celular: os números do ritmo abrem o bloco (no
+          computador eles estão no Agora) e a legenda fica uma vez só, embaixo do gráfico */}
+      {ritmo && janelaDoGrafico && serieDoRitmo.length > 0 && (
+        <div id="ritmo" className="scroll-mt-24">
+          <Panel title={`Lotes por dia com giro · ${janelaDoGrafico.desdeMigracao ? 'desde a migração' : `${janelaDoGrafico.dias} dias`}`}
+            subtitle={<span className="max-md:hidden">{`De ${dataCurta(janelaDoGrafico.inicio)} a ${dataCurta(janelaDoGrafico.fim)} · barras = lotes do dia · linha = média móvel de ${MEDIA_MOVEL} dias.`}</span>}>
+            <dl className="mb-4 grid grid-cols-2 gap-x-3 text-dense md:hidden"><CelulasDoRitmo ritmo={ritmo} /></dl>
+            <GraficoSeries
+              dados={serieDoRitmo.map(d => ({ label: `${d.dia.slice(8, 10)}/${d.dia.slice(5, 7)}`, lotes: d.lotes, mm: Math.round(d.mm) }))}
+              series={[{ key: 'lotes', nome: 'Lotes operados', tipo: 'bar' }, { key: 'mm', nome: `Média móvel (${MEDIA_MOVEL})`, tipo: 'line' }]}
+              altura={240}
+            />
+          </Panel>
+        </div>
+      )}
 
       <div className="grid gap-8 xl:grid-cols-3">
         <Panel className="xl:col-span-2"

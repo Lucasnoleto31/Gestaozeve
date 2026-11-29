@@ -1,8 +1,11 @@
 // Ficha do cliente › Giro: as contas sobre os lançamentos do cliente lidos direto da tabela de lotes
-// (consultasFichaGiro.ts). Pedido do Lucas de 29/11/2026: o giro por família do ativo (WIN, WDO, Outros).
+// (consultasFichaGiro.ts). Pedido do Lucas de 29/11/2026: o giro por família do ativo (WIN, WDO, Outros) e o ritmo
+// de 30 e 90 dias (lotes por dia útil e dias com giro), com o gráfico dos 90 dias.
 // É só informação ao lado do que a ficha já mostra: lotes, zerados, receita, pontos, risco e nível continuam
 // com a conta de sempre. Só funções puras (testes em fichaGiro.test.ts).
 import { FAMILIAS, familiaDoAtivo, produtoDoAtivo, type Familia } from './ativos'
+import { diasUteis } from './btg'
+import { somarDias } from './meses'
 import type { PorAtivoRow } from './tipos'
 
 // Um lançamento do cliente como está na tabela de lotes (só os que contam para a receita)
@@ -68,6 +71,63 @@ export function porFamilia(porAtivo: Pick<PorAtivoRow, 'ativo' | 'lotes'>[], lot
     })),
     totalMes, totalHistorico,
     outros: [...outros.entries()].map(([produto, lotes]) => ({ produto, lotes })).sort((x, y) => y.lotes - x.lotes || x.produto.localeCompare(y.produto, 'pt-BR')),
+  }
+}
+
+// ── Ritmo de 30 e 90 dias ───────────────────────────────────────────────────
+// Lucas, 29/11/2026: lotes por dia útil em 30 e 90 dias e os dias com giro de cada janela, até o último dia
+// lançado; para cliente novo a janela começa na migração. Dias úteis = segunda a sexta, como o Painel (feriado
+// conta: resposta dele). Dia com giro = dia com lançamento do cliente, a conta que a ficha já faz no "N dias com
+// giro", para não haver dois números. Só informação: o risco e o nível continuam com a régua deles.
+export const JANELA_CURTA = 30
+export const JANELA_LONGA = 90
+// com menos dias úteis do que isto na janela a média não diz nada: sai o traço
+export const MINIMO_DE_DIAS_UTEIS = 5
+
+export type JanelaDoRitmo = {
+  dias: number                   // o tamanho pedido: 30 ou 90
+  inicio: string
+  fim: string                    // o último dia lançado
+  desdeMigracao: boolean         // cliente novo: a janela foi cortada na migração
+  diasUteis: number              // de inicio a fim
+  diasComGiro: number
+  lotes: number
+  porDiaUtil: number | null      // null = menos de MINIMO_DE_DIAS_UTEIS na janela
+}
+export type RitmoDoCliente = {
+  // 30 e 90 dias; uma só quando as duas começam na migração; nenhuma sem lote na janela maior
+  janelas: JanelaDoRitmo[]
+  // os dias com lote da janela maior, em ordem de data: o gráfico (só dias com giro, como no Giro diário › Período)
+  serie: { dia: string; lotes: number }[]
+}
+
+// `ultimoDia` = o último dia lançado na corretora até o fim do mês de referência (o relógio do "Parou há X dias");
+// o que o cliente operou depois dele (mês escolhido no passado) fica de fora. `migracao` = a data de migração.
+export function ritmoDoCliente(lotes: LoteDaFicha[], ultimoDia: string | null, migracao: string | null): RitmoDoCliente {
+  const vazio: RitmoDoCliente = { janelas: [], serie: [] }
+  if (!ultimoDia) return vazio
+  const fim = ultimoDia.slice(0, 10)
+  // os lotes de cada dia com lançamento (dia só de zeragem, ação ou posição entra com zero lote)
+  const porDia = new Map<string, number>()
+  for (const l of lotes) if (l.data <= fim) porDia.set(l.data, (porDia.get(l.data) ?? 0) + lotesOperados(l))
+  const migrou = migracao ? migracao.slice(0, 10) : null
+  const janela = (dias: number): JanelaDoRitmo | null => {
+    const cheia = somarDias(fim, -(dias - 1))
+    const desdeMigracao = migrou != null && migrou > cheia
+    const inicio = desdeMigracao ? migrou : cheia
+    if (inicio > fim) return null   // migrou depois do último dia lançado: não há janela
+    let diasComGiro = 0, total = 0
+    for (const [dia, n] of porDia) if (dia >= inicio) { diasComGiro++; total += n }
+    const uteis = diasUteis(inicio, fim)
+    return { dias, inicio, fim, desdeMigracao, diasUteis: uteis, diasComGiro, lotes: total, porDiaUtil: uteis >= MINIMO_DE_DIAS_UTEIS ? total / uteis : null }
+  }
+  const longa = janela(JANELA_LONGA)
+  if (!longa || longa.lotes <= 0) return vazio
+  const curta = janela(JANELA_CURTA)
+  return {
+    // as duas começando na migração são a mesma janela: uma linha só
+    janelas: curta && curta.inicio !== longa.inicio ? [curta, longa] : [longa],
+    serie: [...porDia.entries()].filter(([dia, n]) => dia >= longa.inicio && n > 0).map(([dia, n]) => ({ dia, lotes: n })).sort((a, b) => a.dia.localeCompare(b.dia)),
   }
 }
 

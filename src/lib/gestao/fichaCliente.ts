@@ -2,6 +2,7 @@
 // a dia tirado do extrato, como ele opera e o aniversário. Só funções puras (testes em
 // fichaCliente.test.ts); quem lê o banco é consultas.ts / consultasFicha.ts.
 import { diasEntre } from './meses'
+import { familiaDoAtivo } from './ativos'
 import { fmtNum } from '@/lib/format'
 import type { ExtratoRow } from './tipos'
 
@@ -146,7 +147,8 @@ export function quando(iso: string | null | undefined, hoje: string): string | n
 }
 
 // ── Giro dia a dia, a partir do extrato ─────────────────────────────────────
-export type DiaDoCliente = { dia: string; lotes: number; zerados: number; receita: number; operacoes: number; ativos: string[] }
+// win e wdo = os lotes do dia em cada família (as 3 primeiras letras do ativo); o que sobra de `lotes` é Outros
+export type DiaDoCliente = { dia: string; lotes: number; win: number; wdo: number; zerados: number; receita: number; operacoes: number; ativos: string[] }
 export type GiroPorDia = { dias: DiaDoCliente[]; completo: boolean }
 
 // Soma os lançamentos por dia (mais recente primeiro). O extrato vem com um teto de linhas: quando
@@ -155,8 +157,11 @@ export function giroPorDia(extrato: ExtratoRow[], teto = 400): GiroPorDia {
   const porDia = new Map<string, DiaDoCliente>()
   for (const l of extrato) {
     let d = porDia.get(l.data)
-    if (!d) { d = { dia: l.data, lotes: 0, zerados: 0, receita: 0, operacoes: 0, ativos: [] }; porDia.set(l.data, d) }
+    if (!d) { d = { dia: l.data, lotes: 0, win: 0, wdo: 0, zerados: 0, receita: 0, operacoes: 0, ativos: [] }; porDia.set(l.data, d) }
     d.lotes += l.lotes_operados
+    const familia = familiaDoAtivo(l.produto ?? l.ativo)
+    if (familia === 'WIN') d.win += l.lotes_operados
+    else if (familia === 'WDO') d.wdo += l.lotes_operados
     d.zerados += l.lotes_zerados
     d.receita += l.receita_corretagem + l.receita_zeragem
     d.operacoes += 1

@@ -32,3 +32,15 @@ export function ehBolsa(ativo: string | null | undefined, data?: string | null):
   if (!a || ehFuturo(a, data) || DI_COM_DIGITO.test(a)) return false
   return ACAO_OU_FUNDO.test(a) || OPCAO.test(a)
 }
+
+// Família do ativo = as 3 primeiras letras do código, sem o vencimento (WINZ26 e WINFG27 são WIN). É o `produto`
+// que o banco grava em cada lançamento (produto_de, S19). Lucas, 29/11/2026: na ficha, o giro do cliente se
+// reparte em WIN, WDO e Outros (o resto: DOL, BIT, IND…).
+export const FAMILIAS = ['WIN', 'WDO', 'Outros'] as const
+export type Familia = (typeof FAMILIAS)[number]
+export const produtoDoAtivo = (ativo: string | null | undefined) => (ativo ?? '').trim().slice(0, 3).toUpperCase()
+// aceita o ativo inteiro ou o produto já cortado
+export function familiaDoAtivo(ativo: string | null | undefined): Familia {
+  const p = produtoDoAtivo(ativo)
+  return p === 'WIN' ? 'WIN' : p === 'WDO' ? 'WDO' : 'Outros'
+}

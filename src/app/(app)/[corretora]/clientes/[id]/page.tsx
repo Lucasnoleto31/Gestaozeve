@@ -29,6 +29,7 @@ import { opcoesOrigem as lerOpcoesOrigem } from '@/lib/gestao/consultasOrigens'
 import { parceirosDeParticipacao, parceirosDoCliente } from '@/lib/gestao/consultasParceirosCliente'
 import { resumoDaLista } from '@/lib/gestao/parceirosCliente'
 import { Copiar } from './Copiar'
+import { RitmoNoAgora } from './RitmoCliente'
 import { AbaResumo } from './AbaResumo'
 import { AbaGiro } from './AbaGiro'
 import { AbaContas } from './AbaContas'
@@ -267,6 +268,8 @@ export default async function ConsultaClientePage({ params, searchParams }: { pa
                       {noMes?.operados ? <span className="max-md:hidden">{` · ${fmtNum(noMes.operados)} ${noMes.operados === 1 ? 'dia' : 'dias'} com giro em ${mesCurto(mesRef)}`}</span> : ''}
                     </p>
                   </div>
+                  {/* só no computador: lotes por dia útil em 30 e 90 dias (no celular ficam na aba Giro, com o gráfico) */}
+                  <RitmoNoAgora corretora={corretora} clienteId={id} mesRef={mesRef} extrato={extrato} migracao={resumo?.data_migracao ?? null} hrefGrafico={`${hrefAba('giro')}#ritmo`} />
                 </dl>
               </div>
               {/* celular: uma linha por corretora, inteira como link para a ficha de lá (os lotes e o último giro estão nela) */}

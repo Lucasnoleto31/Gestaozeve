@@ -116,7 +116,7 @@ describe('giroPorDia', () => {
     const g = giroPorDia(extrato)
     expect(g.completo).toBe(true)
     expect(g.dias.map(d => d.dia)).toEqual(['2026-11-05', '2026-11-04', '2026-10-30'])
-    expect(g.dias[0]).toMatchObject({ lotes: 882, zerados: 10, operacoes: 3, ativos: ['WINZ26', 'WDOZ26'] })
+    expect(g.dias[0]).toMatchObject({ lotes: 882, win: 880, wdo: 2, zerados: 10, operacoes: 3, ativos: ['WINZ26', 'WDOZ26'] })
     expect(g.dias[0].receita).toBeCloseTo(880 * 0.07 + 2 * 0.07 + 160, 6)
   })
 

@@ -6,6 +6,7 @@
 // Só funções puras (testes em fechamento.test.ts); quem lê e grava o banco é acoesFechamento.ts.
 import { dataBR, numeroBR } from './planilhas'
 import { ehFuturo } from './ativos'
+import { mesCurto } from './meses'
 import { corrigirMojibake } from '@/lib/texto'
 
 // ── 1. Leitura da planilha ────────────────────────────────────────────────────
@@ -409,4 +410,72 @@ export const aplicavel = (c: CasoFechamento) => c.acao.tipo === 'inserir' || (c.
 export function pctMesComFechamento(atual: Record<string, number>, mes: string, pct: number): string {
   const out = { ...atual, [mes.slice(0, 7)]: Math.round(pct * 100) / 100 }
   return Object.keys(out).sort().map(m => `${m}:${out[m]}`).join(';')
+}
+
+// ── 3. Prévia ou fechado, e o estimado por cliente (ficha do cliente › Giro › Mês a mês) ───────────
+// Lucas, 29/11/2026: na ficha, cada mês é "prévia" ou "fechado" conforme o Fechamento do mês, com a diferença
+// entre o estimado e o fechamento por cliente. Fechado = existe fechamento aplicado em Importar para o mês: o
+// registro com o retrato em detalhes.fechamento ou, nos dois meses fechados antes de a tela existir (set e
+// out/26), o registro protegido "Fechamento BTG <mês> (ajuste)".
+// Ao aplicar, a tela guarda no mesmo registro, numa chave à parte, a receita de cada cliente pela conta do sistema
+// antes e depois (guardarEstimado, em acoesFechamento.ts). Os meses fechados antes disso ficam "fechado" sem o
+// ajuste por cliente (out/26 "fica fechado, sem reconstruir": resposta dele).
+export const CHAVE_ESTIMADO = 'estimado_por_cliente'
+export const FECHADOS_ANTES_DA_TELA = ['2026-09-01', '2026-10-01']
+// o começo do nome que aplicarFechamentoBtg dá ao registro (lá ele pode ganhar " · 2" no fim)
+export const nomeDoFechamento = (mes: string) => `Fechamento BTG ${mesCurto(mes)} (ajuste)`
+
+// A receita do mês de cada cliente pela conta do sistema (a soma de receitaDoLote, que é a "Receita" do Mês a mês
+// da ficha), com duas casas. Entra todo cliente com lançamento no mês, mesmo com receita zero: quem não aparece
+// não tinha lançamento.
+export function receitaPorCliente(lotes: LoteSistema[]): Record<string, number> {
+  const soma = new Map<string, number>()
+  for (const l of lotes) if (l.cliente_id) soma.set(l.cliente_id, (soma.get(l.cliente_id) ?? 0) + receitaDoLote(l))
+  return Object.fromEntries([...soma].map(([id, v]) => [id, r2(v)]))
+}
+
+// O que fica guardado em detalhes[CHAVE_ESTIMADO]. A chave de cada cliente é o id sem os hifens, com uma letra
+// na frente: só letras e números, para a ficha pedir à API o valor de um cliente pelo caminho do JSON, sem aspas
+// nem escape (consultasFechamento.ts).
+export type EstimadoPorCliente = { antes: Record<string, number>; depois: Record<string, number>; guardado_em: string }
+export const chaveDoEstimado = (clienteId: string) => `c${clienteId.replace(/-/g, '').toLowerCase()}`
+export function montarEstimado(lotesAntes: LoteSistema[], lotesDepois: LoteSistema[], agora: string): EstimadoPorCliente {
+  const comChave = (porCliente: Record<string, number>) => Object.fromEntries(Object.entries(porCliente).map(([id, v]) => [chaveDoEstimado(id), v]))
+  return { antes: comChave(receitaPorCliente(lotesAntes)), depois: comChave(receitaPorCliente(lotesDepois)), guardado_em: agora }
+}
+
+// Um registro protegido de importação, com o que a ficha de um cliente precisa dele
+export type RegistroDeFechamento = {
+  nome_arquivo: string
+  mes: string | null             // detalhes.fechamento.mes ('AAAA-MM-01'): só os fechamentos aplicados pela tela têm
+  guardado: boolean              // o registro tem o estimado por cliente
+  antes: number | null           // o estimado deste cliente antes do fechamento (null = sem lançamento no mês)
+  depois: number | null
+}
+export type FechamentoDoCliente = {
+  fechados: string[]             // meses ('AAAA-MM-01') com fechamento aplicado
+  // por mês fechado, quando o fechamento guardou: a receita do cliente antes dele e logo depois (null = não se sabe)
+  estimados: Record<string, { antes: number; depois: number | null }>
+}
+
+// `registros` = os registros protegidos da corretora, do mais antigo para o mais novo. O estimado "antes" é o do
+// primeiro fechamento do mês (o que o sistema mostrava antes de qualquer ajuste): se esse primeiro não o guardou
+// (set e out/26, fechados antes da tela), o mês fica sem estimado. Com mais de um fechamento no mês, o "depois" é
+// o do último; se o último não guardou, fica desconhecido.
+export function resumirFechamentos(registros: RegistroDeFechamento[]): FechamentoDoCliente {
+  const fechados = new Set<string>()
+  const estimados: FechamentoDoCliente['estimados'] = {}
+  for (const r of registros) {
+    const daTela = r.mes && /^\d{4}-\d{2}-01$/.test(r.mes) ? r.mes : null
+    const mes = daTela ?? FECHADOS_ANTES_DA_TELA.find(m => r.nome_arquivo.startsWith(nomeDoFechamento(m))) ?? null
+    if (!mes) continue   // Banking e fora do giro também são registros protegidos, e não fecham o mês dos lotes
+    const guardou = daTela != null && r.guardado
+    if (!fechados.has(mes)) {
+      if (guardou) estimados[mes] = { antes: r.antes ?? 0, depois: r.depois ?? 0 }
+    } else if (mes in estimados) {
+      estimados[mes].depois = guardou ? r.depois ?? 0 : null
+    }
+    fechados.add(mes)
+  }
+  return { fechados: [...fechados].sort(), estimados }
 }

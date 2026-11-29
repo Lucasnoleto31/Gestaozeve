@@ -15,6 +15,9 @@ import {
   recalcularTudo, salvarAssessor, salvarConsolidado, salvarFaixa, salvarMultiplicador, salvarParametro, salvarResponsavel, salvarStatusConta, salvarStatusLead,
 } from '@/lib/gestao/acoes'
 import { salvarParceirosReceita } from '@/lib/gestao/acoesParticipacao'
+import { salvarEtapa } from '@/lib/gestao/acoesEtapas'
+import { MAX_NOME, MAX_NOME_CURTO, type EtapaDeEntrada } from '@/lib/gestao/etapas'
+import type { LeituraDasEtapas } from '@/lib/gestao/consultasEtapas'
 import { CHAVE_PARCEIROS_RECEITA, lerParceirosReceita, nomesComRegra, textoDaRegra } from '@/lib/gestao/participacao'
 import { salvarCustosFixos } from '@/lib/gestao/acoesCustos'
 import { salvarRegraCarteira } from '@/lib/gestao/acoesRegrasCarteira'
@@ -27,7 +30,7 @@ import type { parametrosDaCorretora } from '@/lib/gestao/consultas'
 import type { AssessorParam, Resultado } from '@/lib/gestao/tipos'
 import type { Corretora } from '@/lib/corretoras'
 import { numeroBR } from '@/lib/gestao/planilhas'
-import { n0, n2, r0, TRACO } from '@/components/gestao/Celulas'
+import { LinhaVazia, n0, n2, r0, TRACO } from '@/components/gestao/Celulas'
 import { fmtBRL2, fmtNum, MESES_LONGOS } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -69,7 +72,8 @@ const qtd = (n: number, um: string, varios: string) => `${fmtNum(n)} ${n === 1 ?
 // a pendência em âmbar na linha do índice
 const pendente = (texto: string) => <span className="text-warn">{texto}</span>
 
-export function Parametros({ corretora, label, dados, mesAtual }: { corretora: Corretora; label: string; dados: Dados; mesAtual: string }) {
+// `etapas` = as etapas de entrada da corretora (S70), lidas com tolerância
+export function Parametros({ corretora, label, dados, mesAtual, etapas }: { corretora: Corretora; label: string; dados: Dados; mesAtual: string; etapas?: LeituraDasEtapas<EtapaDeEntrada[]> }) {
   // Quem pode ser o parceiro de um assessor: os comissionados e quem tem participação na receita desta corretora
   const regrasReceita = dados.parametros.find(p => p.chave === CHAVE_PARCEIROS_RECEITA)?.valor ?? ''
   const comissionados = dados.responsaveis.filter(r => r.ativo && r.comissionado).map(r => r.nome)
@@ -109,6 +113,8 @@ export function Parametros({ corretora, label, dados, mesAtual }: { corretora: C
         <SecaoFaixas corretora={corretora} itens={dados.faixas} />
         <SecaoStatusLead itens={dados.statusLead} />
         <SecaoResponsaveis itens={dados.responsaveis} />
+        {/* S70: na largura toda, numa linha só dela (seis colunas não cabem em meia largura) */}
+        {etapas && <div className="min-w-0 xl:col-span-2"><SecaoEtapas corretora={corretora} label={label} leitura={etapas} /></div>}
       </div>
     </div>
   )
@@ -791,6 +797,100 @@ function SecaoStatusLead({ itens }: { itens: Dados['statusLead'] }) {
             <td />
             <td className="text-right cel-bloco"><Button size="xs" className="max-md:w-full" disabled={!status.trim() || ocupado} onClick={() => rodar(() => salvarStatusLead(status, tipo, itens.length + 1), () => setStatus(''), 'Status salvo')}><Plus className="h-3.5 w-3.5" aria-hidden />Adicionar</Button></td>
           </tr>
+        </tbody>
+      </table>
+      </div>
+    </Panel>
+    </NoCelular>
+  )
+}
+
+// ── Etapas de entrada (S70) ────────────────────────────────────────────────
+// Lucas, 29/11/2026: as etapas manuais da entrada do cliente novo, configuradas "como os Status de lead": nome,
+// nome curto, ordem, se aceita "não se aplica" e se está ativa (e, opcional, só para esta corretora). As
+// automáticas (Conta aberta, Vínculo confirmado e Primeiro giro) não aparecem aqui: o sistema já sabe. Nenhuma
+// etapa se apaga (as marcas dos clientes ficam presas a ela): para tirar da Ativação e da ficha, desative.
+// As duas caixas gravam na hora, como em Responsáveis; nome, nome curto, ordem e "vale para" mudam no Editar.
+// Sem a S70 o cartão mostra só o aviso para rodar o script.
+type FormEtapa = { id: string | null; nome: string; nome_curto: string; ordem: string; aceita_nao_se_aplica: boolean; ativo: boolean; soDaqui: boolean }
+const ETAPA_NOVA: FormEtapa = { id: null, nome: '', nome_curto: '', ordem: '', aceita_nao_se_aplica: false, ativo: true, soDaqui: false }
+
+function SecaoEtapas({ corretora, label, leitura }: { corretora: Corretora; label: string; leitura: LeituraDasEtapas<EtapaDeEntrada[]> }) {
+  const { erro, ocupado, rodar } = useAcao()
+  const [nova, setNova] = useState<FormEtapa>(ETAPA_NOVA)
+  const [editando, setEditando] = useState<FormEtapa | null>(null)
+  const ajuda = 'As etapas que a equipe marca depois do vínculo da conta e antes do primeiro giro, nesta ordem (Conta aberta, Vínculo confirmado e Primeiro giro são automáticas). O nome curto aparece na coluna Etapa da Ativação. Para tirar uma etapa, desative: as marcas dos clientes ficam guardadas.'
+  if (leitura.estado !== 'ok') {
+    const aviso = leitura.estado === 'sem_s70'
+      ? 'Etapas de entrada ainda não ativadas no banco: rode a S70 no Supabase (supabase-s70-etapas-de-entrada.sql).'
+      : 'Não consegui ler as etapas agora. Atualize a página.'
+    return (
+      <NoCelular titulo="Etapas de entrada" dica={ajuda} resumo={pendente(leitura.estado === 'sem_s70' ? 'falta rodar a S70' : 'não deu para ler agora')}>
+      <Panel variant="card" title="Etapas de entrada" subtitle={ajuda} {...CARTAO_NO_CELULAR}>
+        <Alert tone="warn">{aviso}</Alert>
+      </Panel>
+      </NoCelular>
+    )
+  }
+  const etapas = leitura.dados
+  const proxima = etapas.reduce((m, e) => Math.max(m, e.ordem), 0) + 1
+  const deEtapa = (e: EtapaDeEntrada): FormEtapa => ({ id: e.id, nome: e.nome, nome_curto: e.nome_curto, ordem: String(e.ordem), aceita_nao_se_aplica: e.aceita_nao_se_aplica, ativo: e.ativo, soDaqui: e.corretora != null })
+  const campos = (f: FormEtapa) => ({
+    nome: f.nome, nome_curto: f.nome_curto, ordem: f.ordem.trim() === '' ? proxima : Number(f.ordem.replace(',', '.')),
+    aceita_nao_se_aplica: f.aceita_nao_se_aplica, ativo: f.ativo, corretora: f.soDaqui ? corretora : null,
+  })
+  const salvar = (f: FormEtapa, depois: () => void) => rodar(() => salvarEtapa(f.id, campos(f)), depois, f.id ? 'Etapa salva' : 'Etapa criada')
+  // as caixas da linha gravam na hora (ativar, desativar, aceitar "não se aplica")
+  const alternar = (e: EtapaDeEntrada, mudanca: Partial<FormEtapa>) => salvar({ ...deEtapa(e), ...mudanca }, () => {})
+  // a caixa com o nome dela ao lado, só no celular (o mesmo desenho de Responsáveis)
+  const caixa = (rotulo: string, controle: ReactNode) => (
+    <label className="inline-flex min-h-[40px] items-center gap-1.5 align-middle md:contents">{controle}<span className="md:hidden">{rotulo}</span></label>
+  )
+  // a linha de criar e a de editar: os mesmos campos (no celular, um embaixo do outro)
+  const linhaDoForm = (f: FormEtapa, mudar: (p: Partial<FormEtapa>) => void, acoes: ReactNode) => (
+    <tr key={f.id ?? 'nova'}>
+      <td className="cel-bloco">
+        <input className="field-sm w-full" placeholder="Ex.: Corretagem combinada" maxLength={MAX_NOME} value={f.nome} onChange={e => mudar({ nome: e.target.value })} aria-label={f.id ? 'Nome da etapa' : 'Nome da etapa nova'} />
+        <select className="field-sm mt-1.5 w-full" value={f.soDaqui ? 'daqui' : ''} onChange={e => mudar({ soDaqui: e.target.value === 'daqui' })} aria-label="Vale para">
+          <option value="">Todas as corretoras</option>
+          <option value="daqui">Só {label}</option>
+        </select>
+      </td>
+      <td className="cel-bloco"><input className="field-sm w-full" placeholder="Ex.: Corretagem" maxLength={MAX_NOME_CURTO} value={f.nome_curto} onChange={e => mudar({ nome_curto: e.target.value })} aria-label="Nome curto" /></td>
+      <td className="cel-bloco"><input className="field-sm w-16 text-right max-md:w-full max-md:text-left" inputMode="numeric" placeholder={String(proxima)} value={f.ordem} onChange={e => mudar({ ordem: e.target.value })} aria-label="Ordem" /></td>
+      <td className="cel-bloco">{caixa('aceita não se aplica', <input type="checkbox" checked={f.aceita_nao_se_aplica} onChange={e => mudar({ aceita_nao_se_aplica: e.target.checked })} aria-label="Aceita não se aplica" />)}</td>
+      <td className={f.id ? 'cel-bloco' : undefined}>{f.id && caixa('ativa', <input type="checkbox" checked={f.ativo} onChange={e => mudar({ ativo: e.target.checked })} aria-label="Etapa ativa" />)}</td>
+      <td className="whitespace-nowrap text-right cel-bloco">{acoes}</td>
+    </tr>
+  )
+  return (
+    <NoCelular titulo="Etapas de entrada" dica={ajuda} resumo={etapas.length ? `${qtd(etapas.filter(e => e.ativo).length, 'ativa', 'ativas')} de ${fmtNum(etapas.length)}` : 'nenhuma cadastrada'}>
+    <Panel variant="card" title="Etapas de entrada" subtitle={ajuda} {...CARTAO_NO_CELULAR}>
+      {erro && <Alert tone="loss" className="mb-3">{erro}</Alert>}
+      <div className="tbl-wrap">
+      {/* no celular: cada etapa vira um item (o nome em cima; nome curto, ordem e as duas caixas embaixo; o Editar à
+          direita) e as linhas de criar e de editar viram os campos um embaixo do outro */}
+      <table className="tbl tbl-dense w-full tbl-lista" style={{ '--lista-direita': '5.5rem' } as CSSProperties}>
+        <thead><tr><th>Etapa</th><th>Nome curto</th><th className="num">Ordem</th><th>Não se aplica</th><th>Ativa</th><th><span className="sr-only">Ações</span></th></tr></thead>
+        <tbody>
+          {etapas.length === 0 && <LinhaVazia colunas={6}>Nenhuma etapa manual: na Ativação, quem nunca operou aparece direto no Primeiro giro.</LinhaVazia>}
+          {etapas.map(e => editando?.id === e.id
+            ? linhaDoForm(editando, p => setEditando(f => (f ? { ...f, ...p } : f)), <>
+                <IconButton tone="success" aria-label="Salvar" disabled={ocupado || !editando.nome.trim() || !editando.nome_curto.trim()} onClick={() => salvar(editando, () => setEditando(null))}><Check className="h-4 w-4" aria-hidden /></IconButton>
+                <IconButton aria-label="Cancelar" disabled={ocupado} onClick={() => setEditando(null)}><X className="h-4 w-4" aria-hidden /></IconButton>
+              </>)
+            : (
+              <tr key={e.id} className={cn(!e.ativo && 'opacity-50')}>
+                <td className="font-medium cel-titulo">{e.nome}{e.corretora && <span className="block text-micro font-normal text-fg-muted">só {label}</span>}</td>
+                <td className="cel-sub" data-rotulo="curto">{e.nome_curto}</td>
+                <td className="num cel-sub" data-rotulo="ordem">{e.ordem}</td>
+                <td className="cel-sub">{caixa('aceita não se aplica', <input type="checkbox" checked={e.aceita_nao_se_aplica} disabled={ocupado || !!editando} onChange={ev => alternar(e, { aceita_nao_se_aplica: ev.target.checked })} aria-label={`${e.nome} aceita não se aplica`} />)}</td>
+                <td className="cel-sub">{caixa('ativa', <input type="checkbox" checked={e.ativo} disabled={ocupado || !!editando} onChange={ev => alternar(e, { ativo: ev.target.checked })} aria-label={`${e.nome} ativa`} />)}</td>
+                <td className="whitespace-nowrap text-right cel-acoes"><Button variant="ghost" size="xs" disabled={ocupado || !!editando} onClick={() => setEditando(deEtapa(e))}>Editar</Button></td>
+              </tr>
+            ))}
+          {!editando && linhaDoForm(nova, p => setNova(f => ({ ...f, ...p })),
+            <Button size="xs" className="max-md:w-full" disabled={!nova.nome.trim() || !nova.nome_curto.trim() || ocupado} onClick={() => salvar(nova, () => setNova(ETAPA_NOVA))}><Plus className="h-3.5 w-3.5" aria-hidden />Adicionar</Button>)}
         </tbody>
       </table>
       </div>

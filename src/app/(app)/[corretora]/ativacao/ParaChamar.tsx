@@ -27,6 +27,12 @@
 // botão que a rotina procura, e um clique em "Registrar contato" continua registrando sem pergunta nova.
 // A coluna das ações não alarga: até 1535 px os dois campos ficam em cima dos botões (a largura sai dos
 // botões); só de 1536 px em diante vai tudo numa linha.
+// As etapas de entrada (S70, 29/11/2026: "Coluna 'Etapa' em Para chamar só para quem nunca operou"). Tudo o que
+// é delas só existe com `etapas`; sem a S70 a tabela é a de antes, com as mesmas colunas e classes. Com ela: a
+// coluna Etapa de 1280 px em diante (entre Situação e Ativação; quem parou leva um traço), uma linha a mais na
+// célula Situação de 768 a 1279 px e um item na linha de apoio do celular; a etapa é um botão em forma de link
+// que abre a janela "Etapas de entrada" (as ações dela entram nos três mecanismos, como as outras); e o filtro
+// por etapa (?etapa=, com o seletor "Etapa" na barra). A etapa não muda o grupo nem a ordem de ninguém.
 import Link from 'next/link'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
 import { useRouter } from 'next/navigation'
@@ -45,9 +51,15 @@ import { Resumo } from '@/components/gestao/Resumo'
 import { SelectParam } from '@/components/gestao/Filtros'
 import { MotivoPerda } from '@/components/gestao/MotivoPerda'
 import { JanelaDoResultado, OpcoesDeResultado, TIRANDO_RESULTADO, TIRANDO_RETORNO } from '@/components/gestao/ResultadoContato'
-import { LinhaVazia } from '@/components/gestao/Celulas'
+import { JanelaDasEtapas, gravandoEtapa as chaveDaGravacao, type AcaoDaEtapa } from '@/components/gestao/EtapasDeEntrada'
+import { LinhaVazia, TRACO } from '@/components/gestao/Celulas'
 import { agendarContato, definirResultadoContato, registrarContato } from '@/lib/gestao/acoesFila'
 import { marcarPerdido, trocarResponsavelAtivacao } from '@/lib/gestao/acoesAtivacao'
+import { desmarcarEtapa, marcarEtapa } from '@/lib/gestao/acoesEtapas'
+import {
+  ETAPA_GIRO, ETAPA_SEM, NOME_PRIMEIRO_GIRO, aposMarca, chaveDaEtapa, diasNaEtapa, etapaAtual, etapaDoFiltro, haDias, nomeDaEtapa, rotuloDoFiltroDeEtapa,
+  type EtapaAtual, type EtapaDeEntrada, type MarcaDeEtapa,
+} from '@/lib/gestao/etapas'
 import {
   FILTRO_SEM, FILTRO_TODOS, SEM_RESPONSAVEL_PELA_ATIVACAO, abaAtivacao, grupoAtivacao, hrefAtivacao, nomeNoFiltro, situacaoAtivacao,
   temContatoHoje, textoContatos, textoResponsavel, type GrupoDaLista, type LinhaParaChamar, type TipoNaLista,
@@ -92,6 +104,8 @@ const DICA_DO_CARTAO_COM_RESULTADO: typeof DICA_DO_CARTAO = {
   chamados: `${DICA_DO_CARTAO.chamados} O resultado do contato muda a espera: ${ESPERAS_DO_RESULTADO}.`,
   decidir: `${CONTATOS_PARA_DECIDIR} contatos ou mais nesta rodada e mais de ${DIAS_PARA_DECIDIR} dias sem operar, ou o cliente disse que não quer operar, ou o número está incorreto. Saem de Chamar hoje até alguém decidir: marcar como perdido ou combinar um retorno, pelo resultado do contato ou na ficha.`,
 }
+// S70: a coluna Etapa (e a linha dela na célula Situação, abaixo de 1280 px)
+const DICA_ETAPA = 'A etapa de entrada de quem nunca operou: a primeira etapa manual que falta, na ordem de Parâmetros; com todas feitas, Primeiro giro. Embaixo, há quantos dias o cliente está nela, contados da migração ou da última etapa cumprida. Sem nenhuma etapa marcada, “etapa não informada”. Um toque abre as etapas do cliente.'
 const COR_DO_AVISO: Record<TomDoAviso, string> = { feito: 'font-medium text-gain', alerta: 'font-medium text-warn', neutro: 'text-fg-muted' }
 const SEM_RESPOSTA_DO_SERVIDOR = 'Sem resposta do servidor. Atualize a lista e confira antes de tentar de novo.'
 const clientes = (n: number) => `${fmtNum(n)} ${n === 1 ? 'cliente' : 'clientes'}`
@@ -105,28 +119,30 @@ const RELER_DEPOIS_DE = 3 * 60_000
 // registrados e quem trocou de responsável. Vale só enquanto a lista é a mesma: a seguinte já traz a mudança.
 // `contatos` guarda o resultado que foi junto em cada contato registrado aqui (null = sem resultado; o
 // tamanho da lista é quantos foram). `resultado` e `retorno` são o que a janela do resultado gravou (S69): o
-// resultado do último contato da linha do servidor e o retorno combinado (null = tirado).
+// resultado do último contato da linha do servidor e o retorno combinado (null = tirado). `etapas` são as
+// marcas do cliente nas etapas de entrada depois do que a janela "Etapas de entrada" gravou (S70; a lista inteira).
 type Aqui = {
   base: unknown; contatos: Map<string, (ResultadoDoContato | null)[]>; ativador: Map<string, string>
-  resultado: Map<string, ResultadoDoContato | null>; retorno: Map<string, string | null>
+  resultado: Map<string, ResultadoDoContato | null>; retorno: Map<string, string | null>; etapas: Map<string, MarcaDeEtapa[]>
 }
-const nadaAqui = (base: unknown): Aqui => ({ base, contatos: new Map(), ativador: new Map(), resultado: new Map(), retorno: new Map() })
+const nadaAqui = (base: unknown): Aqui => ({ base, contatos: new Map(), ativador: new Map(), resultado: new Map(), retorno: new Map(), etapas: new Map() })
 // A ordem e o grupo de cada linha, guardados no primeiro clique (ou na primeira releitura) com as linhas
 // daquele momento. null = a ordem de agora.
 type Fixo = { itens: ItemDoPlano[]; linhas: Map<string, LinhaParaChamar> }
 
-type FiltrosDaLista = { situacao: TipoNaLista | ''; busca: string; grupo: GrupoDaLista | '' }
+// `etapa` (S70) = o nome curto da etapa, ETAPA_GIRO ou ETAPA_SEM ('' = todas; sem a S70, sempre '')
+type FiltrosDaLista = { situacao: TipoNaLista | ''; busca: string; grupo: GrupoDaLista | ''; etapa: string }
 
-// Situação, busca e grupo como estão no endereço, lidos no navegador: no botão voltar o Next reaproveita a
+// Situação, busca, grupo e etapa como estão no endereço, lidos no navegador: no botão voltar o Next reaproveita a
 // página com as propriedades antigas, mas o endereço é o restaurado. Só vale quando o endereço já é o desta
 // aba (ao chegar por um link, ele ainda é o da tela anterior e vale o que o servidor mandou).
-function filtrosDoEndereco(base: string): FiltrosDaLista | null {
+function filtrosDoEndereco(base: string, etapas: readonly EtapaDeEntrada[] | null): FiltrosDaLista | null {
   if (typeof window === 'undefined') return null
   try {
     if (window.location.pathname !== `${base}/ativacao`) return null
     const p = new URLSearchParams(window.location.search)
     if (abaAtivacao(p.get('aba')) !== 'chamar') return null
-    return { situacao: situacaoAtivacao(p.get('situacao')), busca: p.get('busca') ?? '', grupo: grupoAtivacao(p.get('grupo')) }
+    return { situacao: situacaoAtivacao(p.get('situacao')), busca: p.get('busca') ?? '', grupo: grupoAtivacao(p.get('grupo')), etapa: etapaDoFiltro(p.get('etapa'), etapas) }
   } catch {
     return null
   }
@@ -143,7 +159,8 @@ function filtrosDoEndereco(base: string): FiltrosDaLista | null {
 // começa ali não ser cancelada (o WhatsApp abre em outra aba: não é saída da tela).
 // O router só é avisado com a tela parada (`ocupado`): avisá-lo com uma ação ou uma releitura no ar faz o
 // Next descartar a resposta que está chegando ou, pior, aproveitar uma lista lida antes da gravação.
-function useFiltrosNoEndereco({ situacao, busca, grupo }: FiltrosDaLista, ocupado: RefObject<boolean>) {
+// A etapa (S70) só é escrita com as etapas no banco (`comEtapas`): sem elas o parâmetro nem é tocado.
+function useFiltrosNoEndereco({ situacao, busca, grupo, etapa }: FiltrosDaLista, ocupado: RefObject<boolean>, comEtapas: boolean) {
   useEffect(() => {
     const caminho = window.location.pathname
     const gravar = (peloRouter: boolean) => {
@@ -155,6 +172,7 @@ function useFiltrosNoEndereco({ situacao, busca, grupo }: FiltrosDaLista, ocupad
         if (situacao) url.searchParams.set('situacao', situacao); else url.searchParams.delete('situacao')
         if (termo) url.searchParams.set('busca', termo); else url.searchParams.delete('busca')
         if (grupo) url.searchParams.set('grupo', grupo); else url.searchParams.delete('grupo')
+        if (comEtapas) { if (etapa) url.searchParams.set('etapa', etapa); else url.searchParams.delete('etapa') }
         const novo = `${url.pathname}${url.search}${url.hash}`
         if (novo === `${window.location.pathname}${window.location.search}${window.location.hash}`) return
         window.history.replaceState(peloRouter ? null : { ...(window.history.state ?? {}) }, '', novo)
@@ -169,12 +187,12 @@ function useFiltrosNoEndereco({ situacao, busca, grupo }: FiltrosDaLista, ocupad
     }
     document.addEventListener('click', noClique, true)
     return () => { clearTimeout(t); document.removeEventListener('click', noClique, true) }
-  }, [situacao, busca, grupo, ocupado])
+  }, [situacao, busca, grupo, etapa, ocupado, comEtapas])
 }
 
 // A página remonta este componente quando o responsável do filtro ou o dia mudam (key): tudo o que é daqui
 // (ordem guardada, notas, o que foi feito) começa de novo com a lista nova.
-export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, hoje, mes, filtro, opcoes, ativacaoNoEndereco, atendentes, situacaoInicial, buscaInicial, grupoInicial, semPerdido, automacaoAte, lidaAs, semApoio, comResultado }: {
+export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, hoje, mes, filtro, opcoes, ativacaoNoEndereco, atendentes, situacaoInicial, buscaInicial, grupoInicial, semPerdido, automacaoAte, lidaAs, semApoio, comResultado, etapas = null, etapaInicial = '' }: {
   linhas: Compacto<LinhaParaChamar>   // a lista de hoje de quem está no filtro (listaDe), em qualquer ordem
   ativadosNoMes: ReactNode            // o número do cartão "Ativados em <mês>": vem pronto do servidor e chega depois da lista
   corretora: Corretora
@@ -193,15 +211,19 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
   lidaAs: string                      // a hora de Brasília em que o servidor leu esta lista
   semApoio: boolean                   // os retornos combinados ou os contatos pelo lead não puderam ser lidos agora
   comResultado: boolean               // o resultado do contato (S69) está no banco; sem ele a linha fica como sempre foi
+  etapas?: EtapaDeEntrada[] | null    // S70: as etapas manuais que valem na corretora, na ordem; null = sem a coluna, o filtro e a janela
+  etapaInicial?: string               // o que veio em ?etapa=, já casado com as etapas (etapaDoFiltro)
 }) {
   const router = useRouter()
   const { avisar } = useToast()
   const doServidor = useMemo(() => expandir(compacto), [compacto])
+  const comEtapas = etapas != null
 
-  const [inicio] = useState<FiltrosDaLista>(() => filtrosDoEndereco(base) ?? { situacao: situacaoInicial, busca: buscaInicial, grupo: grupoInicial })
+  const [inicio] = useState<FiltrosDaLista>(() => filtrosDoEndereco(base, etapas) ?? { situacao: situacaoInicial, busca: buscaInicial, grupo: grupoInicial, etapa: etapaInicial })
   const [situacao, setSituacao] = useState(inicio.situacao)
   const [busca, setBusca] = useState(inicio.busca)
   const [grupo, setGrupo] = useState(inicio.grupo)
+  const [etapa, setEtapa] = useState(inicio.etapa)
   // quantas linhas aparecem: volta para o primeiro passo quando muda um filtro daqui
   const [limite, setLimite] = useState(PASSO)
 
@@ -238,6 +260,11 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
   const [novoNome, setNovoNome] = useState('')
   const [salvandoTroca, setSalvandoTroca] = useState(false)
   const [erroTroca, setErroTroca] = useState<string | null>(null)
+  // S70: o cliente com a janela "Etapas de entrada" aberta, com a cópia das marcas em que ela trabalha, e o que
+  // ela está gravando (o botão gira, os outros esperam)
+  const [etapando, setEtapando] = useState<{ linha: LinhaParaChamar; marcas: MarcaDeEtapa[] } | null>(null)
+  const [gravandoNaEtapa, setGravandoNaEtapa] = useState<string | null>(null)
+  const [erroEtapa, setErroEtapa] = useState<string | null>(null)
   // as duas idas ao servidor que não são ação: o botão "Atualizar a lista" e a releitura ao voltar para a aba
   const [atualizando, iniciarAtualizacao] = useTransition()
   const [relendo, iniciarReleitura] = useTransition()
@@ -246,9 +273,10 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
   // endereço novo: duas releituras juntas, com um filtro recém-escrito no endereço, fazem o Next recarregar a
   // página inteira (perde a ordem guardada e as notas digitadas).
   const ocupado = salvando.size > 0 || fechando || salvandoTroca || !!gravandoResultado || atualizando || relendo || !!repetindo || !!perdendo || !!trocando || !!informando
+    || !!gravandoNaEtapa || !!etapando
   const ocupadoAgora = useRef(false)
   useEffect(() => { ocupadoAgora.current = ocupado }, [ocupado])
-  useFiltrosNoEndereco({ situacao, busca, grupo }, ocupadoAgora)
+  useFiltrosNoEndereco({ situacao, busca, grupo, etapa }, ocupadoAgora, comEtapas)
 
   // A lista nova do servidor não pode levar a página para o topo. Acontece quando um filtro foi para o
   // endereço e a ida seguinte ao servidor (uma ação, uma releitura) volta com a página "nova" para o Next,
@@ -274,6 +302,9 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
       if (informado !== undefined) x = aposResultadoNaLista(x, informado, hoje)
       const retorno = aqui?.retorno.get(l.cliente_id)
       if (retorno !== undefined) x = { ...x, proximo: retorno }
+      // S70: as marcas nas etapas de entrada depois do que a janela gravou (não mexem em grupo nem em ordem)
+      const marcadas = aqui?.etapas.get(l.cliente_id)
+      if (marcadas !== undefined) x = { ...x, etapasMarcadas: marcadas }
       // a ação devolve o total histórico do cliente; na rodada, cada contato daqui soma um
       for (const resultado of aqui?.contatos.get(l.cliente_id) ?? []) x = aposContatoNaLista(x, hoje, resultado)
       const novo = aqui?.ativador.get(l.cliente_id)
@@ -289,6 +320,24 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
   const naTela = useMemo(() => linhasNaTela({ plano: fixo?.itens ?? planoDeAgora, atuais: porId, guardadas: fixo?.linhas, tiradas }),
     [fixo, planoDeAgora, porId, tiradas])
 
+  // S70: a etapa de cada cliente que nunca operou, pelo valor do filtro (?etapa=). Com a ordem guardada vale a
+  // etapa da linha de quando a ordem foi guardada: a linha marcada na janela continua na lista filtrada (com a
+  // etapa nova escrita) até a lista ser atualizada, como a linha que muda de grupo. Sem a S70, vazio.
+  const etapaNoFiltro = useMemo(() => {
+    const m = new Map<string, string>()
+    if (!etapas) return m
+    const guardar = (id: string, l: LinhaParaChamar) => { if (l.tipo === 'nunca') m.set(id, chaveDaEtapa(etapaAtual(etapas, l.etapasMarcadas, l.data_migracao))) }
+    for (const l of atuais) guardar(l.cliente_id, fixo?.linhas.get(l.cliente_id) ?? l)
+    fixo?.linhas.forEach((l, id) => { if (!m.has(id)) guardar(id, l) })
+    return m
+  }, [atuais, fixo, etapas])
+  // quantos há em cada etapa (as opções do seletor), na lista de agora
+  const porEtapa = useMemo(() => {
+    const n = new Map<string, number>()
+    for (const l of atuais) { const k = etapaNoFiltro.get(l.cliente_id); if (k) n.set(k, (n.get(k) ?? 0) + 1) }
+    return n
+  }, [atuais, etapaNoFiltro])
+
   // busca pelo nome ou pelo telefone, no navegador
   const indice = useMemo(() => {
     const m = new Map<string, ReturnType<typeof indexarBusca>>()
@@ -301,11 +350,12 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
     const termo = lerBusca(busca)
     return (l: LinhaParaChamar): boolean => {
       if (situacao && l.tipo !== situacao) return false
+      if (etapa && etapaNoFiltro.get(l.cliente_id) !== etapa) return false
       if (!termo) return true
       const ix = indice.get(l.cliente_id)
       return !!ix && casaBusca(termo, ix)
     }
-  }, [situacao, busca, indice])
+  }, [situacao, busca, indice, etapa, etapaNoFiltro])
   const filtradas = useMemo(() => naTela.filter(x => (!grupo || x.grupo === grupo) && passa(x.linha)), [naTela, grupo, passa])
   const visiveis = filtradas.slice(0, limite)
   // Quantos há em cada grupo AGORA, dentro da situação e da busca: é o número que abre cada grupo na lista
@@ -346,11 +396,12 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
   const escolherSituacao = (v: TipoNaLista | '') => { setSituacao(v); setLimite(PASSO) }
   const escolherBusca = (v: string) => { setBusca(v); setLimite(PASSO) }
   const escolherGrupo = (v: GrupoDaLista | '') => { setGrupo(v); setLimite(PASSO) }
-  // o "limpar" da barra tira a situação e a busca e deixa o grupo escolhido (como em Clientes); o da lista vazia tira os três
-  const limpar = () => { setSituacao(''); setBusca(''); setLimite(PASSO) }
-  const limparTudo = () => { setSituacao(''); setBusca(''); setGrupo(''); setLimite(PASSO) }
+  const escolherEtapa = (v: string) => { setEtapa(v); setLimite(PASSO) }
+  // o "limpar" da barra tira a situação, a busca e a etapa e deixa o grupo escolhido (como em Clientes); o da lista vazia tira todos
+  const limpar = () => { setSituacao(''); setBusca(''); setEtapa(''); setLimite(PASSO) }
+  const limparTudo = () => { setSituacao(''); setBusca(''); setGrupo(''); setEtapa(''); setLimite(PASSO) }
   // "com opção de ver todos": todos vai escrito no endereço, porque sem o parâmetro a tela abre em quem está logado
-  const verTodos = () => router.push(hrefAtivacao(base, { ativacao: FILTRO_TODOS, situacao, busca, grupo }))
+  const verTodos = () => router.push(hrefAtivacao(base, { ativacao: FILTRO_TODOS, situacao, busca, grupo, etapa: comEtapas ? etapa : null }))
 
   // Guarda a ordem e o grupo de cada linha como estão DESENHADOS, se ainda não estavam guardados. Vem antes
   // de tudo o que faz o servidor mandar uma lista nova (os três botões e a releitura ao voltar para a aba).
@@ -520,11 +571,43 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
   // a janela mostra a linha como está agora (com o que já foi feito aqui), não como estava quando abriu
   const linhaDaJanela = informando ? porId.get(informando.cliente_id) ?? informando : null
 
+  // S70, a janela "Etapas de entrada". Entra nos três mecanismos como as outras ações: a ordem é guardada antes de
+  // gravar, o que foi gravado vale na hora (aqui) e a tela fica ocupada enquanto a janela está aberta. A janela
+  // trabalha numa cópia das marcas do cliente (as da linha de agora quando abriu, com o que foi gravado nela) e fica
+  // aberta para marcar mais de uma etapa; a linha atualiza a cada gravação e não muda de lugar.
+  const abrirEtapas = (l: LinhaParaChamar) => { setEtapando({ linha: l, marcas: [...(porId.get(l.cliente_id) ?? l).etapasMarcadas] }); setErroEtapa(null) }
+  const gravarEtapa = async (etapaId: string, acao: AcaoDaEtapa, data: string | null) => {
+    if (!etapando || gravandoNaEtapa) return
+    const l = etapando.linha, copia = etapando.marcas, baseNoClique = compacto
+    guardarOrdem()
+    setGravandoNaEtapa(chaveDaGravacao(etapaId, acao)); setErroEtapa(null)
+    try {
+      let marca: MarcaDeEtapa | null = null
+      if (acao === 'desmarcar') {
+        const r = await desmarcarEtapa(corretora, l.cliente_id, etapaId)
+        if (!r.ok) { setErroEtapa(r.erro); return }
+      } else {
+        const r = await marcarEtapa(corretora, l.cliente_id, etapaId, acao, data)
+        if (!r.ok) { setErroEtapa(r.erro); return }
+        marca = r.dados
+      }
+      const novas = aposMarca(copia, etapaId, marca)
+      setEtapando(e => (e && e.linha.cliente_id === l.cliente_id ? { ...e, marcas: novas } : e))
+      mexerAqui(baseNoClique, a => ({ ...a, etapas: new Map(a.etapas).set(l.cliente_id, novas) }))
+    } catch {
+      setErroEtapa(SEM_RESPOSTA_DO_SERVIDOR)
+    } finally {
+      setGravandoNaEtapa(null)
+    }
+  }
+
   // a etiqueta do filtro no celular usa o nome da coluna em Clientes ("Ativação"), que é este mesmo campo
   const rotuloFiltro = filtro === FILTRO_SEM ? 'Sem responsável pela ativação' : `Ativação: ${filtro}`
-  const ligados = (filtro !== FILTRO_TODOS ? 1 : 0) + (situacao ? 1 : 0)
+  const ligados = (filtro !== FILTRO_TODOS ? 1 : 0) + (situacao ? 1 : 0) + (etapa ? 1 : 0)
   // o total é o da frase e dos cartões (a lista de agora); com filtro, quantas linhas estão desenhadas
-  const tituloLista = !grupo && !situacao && !busca ? `${clientes(total)} na lista` : `${fmtNum(filtradas.length)} de ${fmtNum(total)} na lista`
+  const tituloLista = !grupo && !situacao && !busca && !etapa ? `${clientes(total)} na lista` : `${fmtNum(filtradas.length)} de ${fmtNum(total)} na lista`
+  // com as etapas (S70) a tabela tem uma coluna a mais de 1280 px em diante
+  const colunas = comEtapas ? 6 : 5
   const mudou = [
     entraram > 0 ? `${entraram === 1 ? '1 cliente entrou' : `${fmtNum(entraram)} clientes entraram`} (${entraram === 1 ? 'aparece' : 'aparecem'} ao atualizar)` : '',
     sairam > 0 ? `${sairam === 1 ? '1 saiu' : `${fmtNum(sairam)} saíram`}` : '',
@@ -543,7 +626,7 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
       : (movidas[g] > 0 ? `${movidas[g] === 1 ? '1 continua marcado' : `${fmtNum(movidas[g])} continuam marcados`} em Chamar hoje até a lista ser atualizada` : '')
     return (
       <tr key={`abertura:${g}`} data-abertura={g}>
-        <td colSpan={5} className="bg-surface-2 py-2 max-md:bg-transparent max-md:pb-0 max-md:pt-1">
+        <td colSpan={colunas} className="bg-surface-2 py-2 max-md:bg-transparent max-md:pb-0 max-md:pt-1">
           <span className="text-dense font-semibold text-fg">{ROTULO_DO_GRUPO[g]} · {fmtNum(noGrupo[g])}</span>
           <span className="text-label font-normal text-fg-muted max-md:block"><span className="max-md:hidden"> · </span>{apoioDoGrupo(g, comResultado)}{sobra && `; ${sobra}`}</span>
         </td>
@@ -562,8 +645,17 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
     // o seletor do resultado abre e fecha junto com ele.
     const notaAVista = notaAberta === l.cliente_id || l.cliente_id in notas || l.cliente_id in resultados
     // Apagado = não é para chamar agora: quem já foi chamado hoje (ou saiu) e quem está na espera, em Já
-    // chamados. Só o nome, a situação e o responsável; os contatos e os botões continuam com a tinta inteira.
+    // chamados. Só o nome, a situação, a etapa e o responsável; os contatos e os botões continuam com a tinta inteira.
     const apagada = estado.feita || estado.q.grupo === 'chamados' ? 'opacity-50' : undefined
+    // S70: a etapa de quem nunca operou (sem a S70, ou para quem parou, nenhuma)
+    const naEtapa: EtapaAtual | null = etapas && l.tipo === 'nunca' ? etapaAtual(etapas, l.etapasMarcadas, l.data_migracao) : null
+    const diasEtapa = naEtapa ? diasNaEtapa(naEtapa, hoje) : null
+    // o nome da etapa abre a janela; quem saiu da lista fica só com o texto (não há mais o que marcar aqui).
+    // Não leva a altura mínima de toque (ela esticaria a linha de apoio): a área de toque vem da folga em volta.
+    const etapaClicavel = (texto: string) => naEtapa && !saiu
+      ? <button type="button" className={cn('link relative text-left min-h-0! after:absolute after:-inset-x-2 after:-inset-y-1.5 md:after:hidden', naEtapa.tipo === 'nao_informada' && 'font-normal text-fg-muted')}
+          onClick={() => abrirEtapas(l)} aria-label={`Etapas de entrada de ${l.nome}: ${nomeDaEtapa(naEtapa)}${diasEtapa != null ? `, ${haDias(diasEtapa)}` : ''}`}>{texto}</button>
+      : <span className={naEtapa?.tipo === 'nao_informada' ? undefined : 'font-medium text-fg'}>{texto}</span>
     return (
       <tr key={l.cliente_id} data-linha={l.cliente_id} data-grupo={g} data-feita={estado.feita || undefined}>
         {/* o nome abre a ficha; o WhatsApp é um alvo próprio (no celular, um botão ao lado do nome) */}
@@ -584,7 +676,23 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
             </div>
           </div>
         </td>
-        <CelulaSituacao linha={l} hoje={hoje} className={apagada} />
+        {/* S70, de 768 a 1279 px: a etapa numa linha a mais da Situação ("etapa Termo · há 3 dias"), sem alargar a coluna */}
+        <CelulaSituacao linha={l} hoje={hoje} className={apagada} etapa={naEtapa ? (naEtapa.tipo === 'nao_informada'
+          ? etapaClicavel(nomeDaEtapa(naEtapa))
+          : <>etapa {etapaClicavel(nomeDaEtapa(naEtapa))}{diasEtapa != null && ` · ${haDias(diasEtapa)}`}</>) : undefined} />
+        {/* S70, a coluna Etapa: de 1280 px em diante (col-p3), o nome curto e "há N dias" embaixo, ou "etapa não
+            informada"; quem parou leva um traço. No celular a célula entra na linha de apoio ("etapa Termo, há 3
+            dias"); quem parou não tem o que dizer ali (vazio). O texto quebra em vez de alargar a coluna. */}
+        {comEtapas && (
+          <td className={cn('col-p3 cel-sub', !naEtapa && 'vazio', apagada)} data-rotulo={naEtapa && naEtapa.tipo !== 'nao_informada' ? 'etapa' : undefined}>
+            {naEtapa ? (
+              <>
+                <span className="block max-w-[7.5rem] max-md:inline max-md:max-w-none">{etapaClicavel(nomeDaEtapa(naEtapa))}</span>
+                {diasEtapa != null && <span className="block whitespace-nowrap text-micro text-fg-muted max-md:inline max-md:text-label"><span className="md:hidden">, </span>{haDias(diasEtapa)}</span>}
+              </>
+            ) : <span className="text-fg-subtle">{TRACO}</span>}
+          </td>
+        )}
         {/* celular: "ativação Milena", o nome que este campo tem em Clientes ("resp." é o rótulo do
             Responsável do cliente, que é outro campo: "Não confundir"). Computador abaixo de 1280 px: o
             "trocar" desce para baixo do nome, para a coluna ficar da largura do nome */}
@@ -738,6 +846,18 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
                   <option value="parou">{ROTULO_SITUACAO.parou} · {fmtNum(total - nunca)}</option>
                 </select>
               </label>
+              {/* S70: a etapa de quem nunca operou (as manuais na ordem, Primeiro giro e etapa não informada) */}
+              {etapas && (
+                <label className="flex flex-wrap items-center gap-2">
+                  <span className="label whitespace-nowrap">Etapa</span>
+                  <select className="field-sm max-w-[240px] max-md:max-w-none" value={etapa} onChange={e => escolherEtapa(etapaDoFiltro(e.target.value, etapas))}>
+                    <option value="">Todas</option>
+                    {etapas.map(e => <option key={e.id} value={e.nome_curto}>{e.nome_curto} · {fmtNum(porEtapa.get(e.nome_curto) ?? 0)}</option>)}
+                    <option value={ETAPA_GIRO}>{NOME_PRIMEIRO_GIRO} · {fmtNum(porEtapa.get(ETAPA_GIRO) ?? 0)}</option>
+                    <option value={ETAPA_SEM}>Etapa não informada · {fmtNum(porEtapa.get(ETAPA_SEM) ?? 0)}</option>
+                  </select>
+                </label>
+              )}
             </FolhaCelular>
           </div>
           {/* só no celular: filtro ligado aparece fora da folha, como etiqueta que se tira com um toque */}
@@ -751,7 +871,12 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
               {ROTULO_SITUACAO[situacao]}<X className="h-3.5 w-3.5 shrink-0" aria-hidden />
             </button>
           )}
-          {(situacao || busca) && <button type="button" className="link text-label max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:px-1" onClick={limpar}>limpar</button>}
+          {etapa && (
+            <button type="button" className="chip md:hidden" data-active="true" aria-label={`Tirar o filtro ${rotuloDoFiltroDeEtapa(etapa)}`} onClick={() => escolherEtapa('')}>
+              {rotuloDoFiltroDeEtapa(etapa)}<X className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            </button>
+          )}
+          {(situacao || busca || etapa) && <button type="button" className="link text-label max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:px-1" onClick={limpar}>limpar</button>}
         </div>
 
         {/* Até onde a tela sabe: o que mudou desde que a ordem foi guardada, o que ficou sem registro, o último
@@ -772,6 +897,7 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
               <tr>
                 <th>Cliente</th>
                 <th>Situação</th>
+                {comEtapas && <th className="col-p3"><span className="inline-flex items-center gap-1">Etapa<Dica texto={DICA_ETAPA} /></span></th>}
                 {/* abaixo de 1280 px a coluna leva o nome curto que ela tem em Clientes ("Ativação"), para a tabela caber */}
                 <th><span className="inline-flex items-center gap-1"><span className="xl:hidden">Ativação</span><span className="max-xl:hidden">Responsável pela ativação</span><Dica texto={DICA_RESPONSAVEL} /></span></th>
                 <th><span className="inline-flex items-center gap-1">Contatos<Dica texto={comResultado ? DICA_CONTATOS_COM_RESULTADO : DICA_CONTATOS} /></span></th>
@@ -780,13 +906,13 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
             </thead>
             <tbody>
               {visiveis.length === 0 && (
-                <LinhaVazia colunas={5}>
+                <LinhaVazia colunas={colunas}>
                   {casamAgora > 0
                     // há quem case com o filtro, mas a linha não está desenhada aqui: entrou depois de a ordem ser
                     // guardada, ou está marcada em Chamar hoje até a lista ser atualizada
                     ? <>{casamAgora === 1 ? '1 cliente com esse filtro aparece' : `${fmtNum(casamAgora)} clientes com esse filtro aparecem`} aqui quando a lista for atualizada. {botaoAtualizar}</>
                     : total > 0
-                      ? <>{grupo && !situacao && !busca ? `Ninguém em ${ROTULO_DO_GRUPO[grupo]} agora.` : 'Nenhum cliente com essa busca, situação ou grupo.'} <button type="button" className={LINK_NO_VAZIO} onClick={limparTudo}>Limpar</button> para ver os {fmtNum(total)} da lista.</>
+                      ? <>{grupo && !situacao && !busca && !etapa ? `Ninguém em ${ROTULO_DO_GRUPO[grupo]} agora.` : etapa ? 'Nenhum cliente com essa busca, situação, etapa ou grupo.' : 'Nenhum cliente com essa busca, situação ou grupo.'} <button type="button" className={LINK_NO_VAZIO} onClick={limparTudo}>Limpar</button> para ver os {fmtNum(total)} da lista.</>
                       : filtro === FILTRO_TODOS
                         ? 'Ninguém para chamar agora. Quem migrar sem operar ou parar de operar aparece aqui sozinho.'
                         : <>{filtro === FILTRO_SEM ? `Nenhum cliente ${SEM_RESPONSAVEL_PELA_ATIVACAO} para chamar.` : `${filtro} não tem ninguém para chamar.`} <button type="button" className={LINK_NO_VAZIO} onClick={verTodos}>Ver a lista inteira</button>.</>}
@@ -846,6 +972,14 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
       <JanelaDoResultado aberta={!!informando} nome={informando?.nome} contato={informando?.ultimoContato} atual={linhaDaJanela?.ultimoResultado ?? null}
         gravando={gravandoResultado} erro={erroResultado} onEscolher={informar} onFechar={() => setInformando(null)}
         retorno={{ atual: linhaDaJanela ? quandoChamar(linhaDaJanela, hoje).retorno : null, hoje, onEscolher: combinarRetorno }} />
+
+      {/* S70: as etapas de entrada do cliente. Quem está na lista para chamar já tem conta e vínculo (migrou e
+          nunca operou): as duas automáticas aparecem feitas, com a data da migração no vínculo */}
+      {etapas && (
+        <JanelaDasEtapas aberta={!!etapando} nome={etapando?.linha.nome} erro={erroEtapa} onFechar={() => setEtapando(null)}
+          etapas={etapas} marcas={etapando?.marcas ?? []} hoje={hoje} gravando={gravandoNaEtapa} onGravar={gravarEtapa}
+          automaticas={{ contaAberta: true, migrado: true, migracao: etapando?.linha.data_migracao ?? null }} />
+      )}
     </>
   )
 }

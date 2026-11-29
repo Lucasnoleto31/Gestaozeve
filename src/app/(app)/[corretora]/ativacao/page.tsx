@@ -11,6 +11,7 @@ import {
   type AbaAtivacao, type LinhaAtivado, type LinhaPerdido,
 } from '@/lib/gestao/ativacao'
 import { listaDe, ultimoRegistroEmLote } from '@/lib/gestao/chamarHoje'
+import { etapaDoFiltro } from '@/lib/gestao/etapas'
 import { mesCurto, mesLongo, type MesRef } from '@/lib/gestao/meses'
 import { compactar } from '@/lib/compacto'
 import { fmtNum } from '@/lib/format'
@@ -59,16 +60,16 @@ async function AtivadosNoMes({ eventos, filtro, mes }: { eventos: Promise<LinhaA
 //    contatos até o giro e a comissão que o motor já tem;
 //  - Perdidos (?aba=perdidos): quem foi marcado como "ninguém precisa mais chamar", com o "Desfazer".
 // O endereço manda: ?ativacao= é o responsável pela ativação (nome, "sem" ou "todos"; sem ele, quem está
-// logado, se tiver cliente na lista); ?situacao=, ?busca= e ?grupo= só existem em Para chamar; ?mes= só nas
-// outras duas. A lista de Para chamar é sempre a de hoje: usa o mês de referência da corretora (o da tela
-// Clientes sem ?mes=), nunca o mês escolhido no endereço.
+// logado, se tiver cliente na lista); ?situacao=, ?busca=, ?grupo= e ?etapa= (S70) só existem em Para chamar;
+// ?mes= só nas outras duas. A lista de Para chamar é sempre a de hoje: usa o mês de referência da corretora (o
+// da tela Clientes sem ?mes=), nunca o mês escolhido no endereço.
 export default async function AtivacaoPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   const ctx = await contexto(params, searchParams)
   const { corretora, base, q } = ctx
   const aba = abaAtivacao(q.aba)
   const noEndereco = q.ativacao?.trim() || null
   // Para chamar não tem mês: o link que vem das outras abas ainda o traz e ele sai do endereço aqui
-  if (aba === 'chamar' && q.mes != null) redirect(hrefAtivacao(base, { ativacao: noEndereco, situacao: situacaoAtivacao(q.situacao), busca: q.busca, grupo: grupoAtivacao(q.grupo) }))
+  if (aba === 'chamar' && q.mes != null) redirect(hrefAtivacao(base, { ativacao: noEndereco, situacao: situacaoAtivacao(q.situacao), busca: q.busca, grupo: grupoAtivacao(q.grupo), etapa: q.etapa }))
 
   const mesPadrao = await mesReferencia(corretora)
   // Os ativados do mês de referência (só o cartão de Para chamar usa) começam a ser lidos já, junto com a
@@ -146,6 +147,7 @@ export default async function AtivacaoPage({ params, searchParams }: { params: P
             filtro={filtro} opcoes={opcoes} ativacaoNoEndereco={noEndereco} atendentes={lista.atendentes}
             situacaoInicial={situacaoAtivacao(q.situacao)} buscaInicial={q.busca ?? ''} grupoInicial={grupoAtivacao(q.grupo)} semPerdido={lista.semS63}
             automacaoAte={automacaoAte} lidaAs={horaBrasil(new Date())} semApoio={lista.semApoio} comResultado={!lista.semS69}
+            etapas={lista.etapas} etapaInicial={etapaDoFiltro(q.etapa, lista.etapas)}
           />
         )}
         {aba === 'ativados' && ativados && <Ativados linhas={ativados.linhas} filtro={filtro} corretora={corretora} base={base} mes={ctx.mesRef} hoje={ativados.hoje} />}
@@ -154,7 +156,7 @@ export default async function AtivacaoPage({ params, searchParams }: { params: P
           <Perdidos linhas={lista.perdidos} filtro={filtro} mes={ctx.mesEscolhido ? ctx.mesRef : null} corretora={corretora} base={base} hoje={lista.hoje} semMarcar={lista.semS63} />
         )}
         {/* um aviso só, no fim, para os scripts novos que ainda não rodaram: sem eles a parte nova fica desligada */}
-        {admin && <ScriptsPendentes faltam={[...(lista.semS69 ? [SCRIPTS_DA_ATIVACAO.s69] : [])]} />}
+        {admin && <ScriptsPendentes faltam={[...(lista.semS69 ? [SCRIPTS_DA_ATIVACAO.s69] : []), ...(lista.semS70 ? [SCRIPTS_DA_ATIVACAO.s70] : [])]} />}
       </PageBody>
     </>
   )

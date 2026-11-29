@@ -13,7 +13,7 @@ const HOJE = '2026-11-30'   // segunda-feira
 const linha = (p: Partial<LinhaParaChamar> = {}): LinhaParaChamar => ({
   cliente_id: 'a', nome: 'Cliente A', telefone: null, tipo: 'nunca', data_migracao: '2026-11-25', ultimo_giro: null, dias_sem_giro: null, ativador: null,
   contatos: 0, ultimoContato: null, primeiroContato: null, proximo: null, foraUltimo: null, foraOnde: null, foraContatos: 0,
-  resultado: null, resultadoEm: null, ultimoId: null, ultimoResultado: null, ...p,
+  resultado: null, resultadoEm: null, ultimoId: null, ultimoResultado: null, etapasMarcadas: [], ...p,
 })
 // com N contatos, o último em `ultimo`
 const chamado = (n: number, ultimo: string, p: Partial<LinhaParaChamar> = {}) => linha({ contatos: n, ultimoContato: ultimo, primeiroContato: somarDias(ultimo, -(n - 1)), ...p })

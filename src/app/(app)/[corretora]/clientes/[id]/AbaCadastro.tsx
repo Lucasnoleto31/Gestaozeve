@@ -13,6 +13,7 @@ import { Dica } from '@/components/ui/Dica'
 import { TRACO, dataPt, rCurto } from '@/components/gestao/Celulas'
 import { ExcluirClienteButton } from '../ExcluirClienteButton'
 import { Copiar } from './Copiar'
+import { EtapasDaFicha } from './EtapasDaFicha'
 import { ListaPendencias, type Ficha, type Pendencia } from './comum'
 
 // Linha que só existe no celular: no computador o dado continua no alto da ficha
@@ -85,11 +86,18 @@ export function AbaCadastro({ ctx, id, ficha, pendencias, divisao = '', admin, h
         )}
       </Panel>
 
-      {/* celular: com pendência de verdade este bloco vem antes do cadastro; a ordem dos itens e o
-          "N itens em ordem" são de lá (ListaPendencias) */}
-      <Panel variant="card" className={avisos ? 'max-md:order-first' : undefined} title="Pendências" subtitle={avisos ? `${avisos} ${avisos === 1 ? 'item' : 'itens'} para resolver` : 'Cadastro completo'}>
-        <ListaPendencias itens={pendencias} recolherOk hrefTarifas={hrefAba('contas')} />
-      </Panel>
+      {/* Pendências e, embaixo, as etapas de entrada (S70). A coluna é uma pilha em que o último cartão estica até
+          a altura do Cadastro: sem as etapas (antes da S70) é Pendências, como sempre foi. No celular a pilha some
+          (contents) e cada cartão é um item da aba: Pendências pode subir para o topo e as etapas ficam depois do
+          Cadastro. */}
+      <div className="flex min-w-0 flex-col gap-5 max-md:contents [&>*:last-child]:flex-1">
+        {/* celular: com pendência de verdade este bloco vem antes do cadastro; a ordem dos itens e o
+            "N itens em ordem" são de lá (ListaPendencias) */}
+        <Panel variant="card" className={avisos ? 'max-md:order-first' : undefined} title="Pendências" subtitle={avisos ? `${avisos} ${avisos === 1 ? 'item' : 'itens'} para resolver` : 'Cadastro completo'}>
+          <ListaPendencias itens={pendencias} recolherOk hrefTarifas={hrefAba('contas')} />
+        </Panel>
+        <EtapasDaFicha ctx={ctx} id={id} ficha={ficha} />
+      </div>
 
       {/* celular: o Excluir saiu do alto da ficha e fica aqui, no fim; a mesma confirmação */}
       {temListaPropria(corretora) && admin && (

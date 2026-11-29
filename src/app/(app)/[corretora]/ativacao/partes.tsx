@@ -1,6 +1,7 @@
 // Peças que as três abas da Ativação repetem: a célula da situação, os contatos por extenso (no celular a
 // lista não tem cabeçalho de coluna) e o "mostrar mais" do fim da lista. Sem estado: servem ao servidor e
 // ao navegador.
+import type { ReactNode } from 'react'
 import { situacaoDaLinha, textoContatos, type LinhaParaChamar } from '@/lib/gestao/ativacao'
 import { fmtNum } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -21,7 +22,10 @@ export const NAO_E_O_FUNIL = 'Não é o número do Funil nem o de Comissões: l�
 // os dias e fica na ficha.
 // `tablet` = uma linha a mais que só aparece em tablet em pé (768 a 1023 px), para o que a tabela tira da
 // vista nessa largura continuar em algum lugar da linha (na aba Perdidos, os contatos).
-export function CelulaSituacao({ linha, hoje, tablet, className }: { linha: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro' | 'dias_sem_giro'>; hoje: string; tablet?: string; className?: string }) {
+// `etapa` (S70, só Para chamar) = a etapa de entrada, numa linha a mais de 768 a 1279 px (de 1280 px em diante
+// ela tem coluna própria; no celular, a célula dela entra na linha de apoio). A linha não alarga a coluna: tem
+// largura zero e ocupa a que as outras linhas já dão (quebra em duas quando não cabe).
+export function CelulaSituacao({ linha, hoje, tablet, etapa, className }: { linha: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro' | 'dias_sem_giro'>; hoje: string; tablet?: string; etapa?: ReactNode; className?: string }) {
   const s = situacaoDaLinha(linha, hoje)
   return (
     <td className={cn('cel-sub whitespace-nowrap', className)}>
@@ -32,6 +36,7 @@ export function CelulaSituacao({ linha, hoje, tablet, className }: { linha: Pick
         </span>
       )}
       {tablet && <span className="hidden text-micro text-fg-muted md:max-lg:block">{tablet}</span>}
+      {etapa && <span className="hidden w-0 min-w-full whitespace-normal text-micro text-fg-muted md:block xl:hidden" data-etapa>{etapa}</span>}
     </td>
   )
 }

@@ -10,6 +10,7 @@ export type ScriptDaAtivacao = { nome: string; arquivo: string; liga: string }
 // O que cada script liga, em poucas palavras (completa a frase "S69 (arquivo): liga …")
 export const SCRIPTS_DA_ATIVACAO = {
   s69: { nome: 'S69', arquivo: 'supabase-s69-resultado-do-contato.sql', liga: 'o resultado do contato (o campo Resultado, o que ele muda na lista e o quadro de respostas em Ativados)' },
+  s70: { nome: 'S70', arquivo: 'supabase-s70-etapas-de-entrada.sql', liga: 'as etapas de entrada (a coluna Etapa e o filtro por etapa em Para chamar, as etapas na ficha do cliente, o cartão em Parâmetros e o quadro Onde estão parados em Ativados)' },
 } as const satisfies Record<string, ScriptDaAtivacao>
 
 export function ScriptsPendentes({ faltam }: { faltam: readonly ScriptDaAtivacao[] }) {

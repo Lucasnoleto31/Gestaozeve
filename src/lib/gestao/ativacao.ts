@@ -12,6 +12,7 @@ import { mesmaPessoa, normTexto } from '@/lib/texto'
 import { numeroParam } from './btg'
 import { diasEntre, somarDias, type MesRef } from './meses'
 import { momentoDoCliente, type ClienteDoMomento } from './momentoCliente'
+import type { MarcaDeEtapa } from './etapas'
 import type { ResultadoDoContato } from './origens'
 import type { ClienteRow } from './tipos'
 
@@ -68,10 +69,13 @@ export type LinhaParaChamar = {
   resultadoEm: string | null                   // o dia em que ele foi informado
   ultimoId: string | null                      // o id do último contato da rodada nesta corretora: é nele que a tela informa o resultado depois
   ultimoResultado: ResultadoDoContato | null   // o resultado desse contato (null = não informado)
+  // As etapas de entrada (S70): as marcas do cliente nas etapas manuais, só de quem nunca operou (vazio sem a S70
+  // e para quem parou). Informação ao lado: nenhuma regra da lista lê isto. A etapa sai de etapas.ts.
+  etapasMarcadas: MarcaDeEtapa[]
 }
 export const CAMPOS_PARA_CHAMAR = [
   'cliente_id', 'nome', 'telefone', 'tipo', 'data_migracao', 'ultimo_giro', 'dias_sem_giro', 'ativador', 'contatos', 'ultimoContato',
-  'primeiroContato', 'proximo', 'foraUltimo', 'foraOnde', 'foraContatos', 'resultado', 'resultadoEm', 'ultimoId', 'ultimoResultado',
+  'primeiroContato', 'proximo', 'foraUltimo', 'foraOnde', 'foraContatos', 'resultado', 'resultadoEm', 'ultimoId', 'ultimoResultado', 'etapasMarcadas',
 ] as const satisfies readonly (keyof LinhaParaChamar)[]
 
 // ── Contatos da rodada ──────────────────────────────────────────────────────
@@ -241,6 +245,7 @@ export type ExtrasDaLista = {
   retornos?: ReadonlyMap<string, string>                      // cliente_id → retorno combinado (proximo_contato)
   deFora?: ReadonlyMap<string, readonly ContatoDeFora[]>      // cliente_id → contatos na outra corretora e pelo lead
   resultados?: ReadonlyMap<string, readonly ContatoComResultado[]>   // cliente_id → os contatos daqui com o resultado (S69); sem ela, não vem
+  etapas?: ReadonlyMap<string, readonly MarcaDeEtapa[]>       // cliente_id → as marcas nas etapas de entrada (S70); sem ela, não vem
 }
 
 // A lista inteira de uma corretora: "Para chamar" = quem está na lista menos as marcas que valem (na ordem
@@ -271,6 +276,7 @@ export function montarParaChamar(
         ...comum, ativador: limpo(c.ativador), primeiroContato: primeiroContatoDaRodada(tipo, c.ultimo_giro, datas),
         proximo: deOutraRodada ? null : retorno, foraUltimo: fora?.data ?? null, foraOnde: fora?.onde ?? null, foraContatos: fora?.contatos ?? 0,
         ...resultadoDaRodada(tipo, c.ultimo_giro, extras.resultados?.get(c.cliente_id) ?? []),
+        etapasMarcadas: tipo === 'nunca' ? [...(extras.etapas?.get(c.cliente_id) ?? [])] : [],
       })
     }
   }
@@ -575,10 +581,10 @@ export const GRUPOS_DA_LISTA = ['hoje', 'chamados', 'decidir', 'antiga'] as cons
 export type GrupoDaLista = (typeof GRUPOS_DA_LISTA)[number]
 export const grupoAtivacao = (v: string | null | undefined): GrupoDaLista | '' => GRUPOS_DA_LISTA.find(g => g === v) ?? ''
 
-// O endereço de uma aba. Leva o responsável para as três; situação, busca e grupo só existem em "Para
-// chamar" e o mês só em Ativados e Perdidos (em "Para chamar" a lista é sempre a de hoje). A aba padrão não
-// vai para o endereço; o responsável vai sempre que for informado, porque sem ele vale quem está logado.
-export function hrefAtivacao(base: string, p: { aba?: AbaAtivacao; ativacao?: string | null; situacao?: TipoNaLista | '' | null; busca?: string | null; grupo?: GrupoDaLista | '' | null; mes?: string | null } = {}): string {
+// O endereço de uma aba. Leva o responsável para as três; situação, busca, grupo e etapa (S70) só existem em
+// "Para chamar" e o mês só em Ativados e Perdidos (em "Para chamar" a lista é sempre a de hoje). A aba padrão
+// não vai para o endereço; o responsável vai sempre que for informado, porque sem ele vale quem está logado.
+export function hrefAtivacao(base: string, p: { aba?: AbaAtivacao; ativacao?: string | null; situacao?: TipoNaLista | '' | null; busca?: string | null; grupo?: GrupoDaLista | '' | null; etapa?: string | null; mes?: string | null } = {}): string {
   const aba = p.aba ?? ABA_PADRAO
   const q = new URLSearchParams()
   if (p.ativacao) q.set('ativacao', p.ativacao)
@@ -586,6 +592,7 @@ export function hrefAtivacao(base: string, p: { aba?: AbaAtivacao; ativacao?: st
     if (p.situacao) q.set('situacao', p.situacao)
     if (p.busca?.trim()) q.set('busca', p.busca.trim())
     if (p.grupo) q.set('grupo', p.grupo)
+    if (p.etapa?.trim()) q.set('etapa', p.etapa.trim())
   } else if (p.mes) q.set('mes', p.mes.slice(0, 7))
   if (aba !== ABA_PADRAO) q.set('aba', aba)
   const qs = q.toString()

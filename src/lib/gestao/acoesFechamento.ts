@@ -15,6 +15,7 @@ import { normTexto } from '@/lib/texto'
 import {
   cruzarFechamento, pctMesComFechamento, type ItemTarifa, type LancamentoNovo, type LinhaFechamento, type LoteSistema, type PlanoFechamento,
 } from './fechamento'
+import { CHAVE_ESTIMADO, montarEstimado } from './fechamento'
 import type { Resultado } from './tipos'
 
 type Row = Record<string, unknown>
@@ -128,6 +129,27 @@ const maisComum = (valores: (string | null)[]) => {
   return [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
 }
 
+// Guarda no registro do fechamento o estimado de cada cliente (a receita do mês pela conta do sistema) antes e
+// depois dele, numa chave à parte de detalhes.fechamento (que é o que o Desfazer lê, e que aqui não muda). É o
+// que a ficha do cliente mostra em Giro › Mês a mês: "Estimado antes" e "Ajuste" (Lucas, 29/11/2026).
+// O fechamento é dinheiro de verdade: isto só roda depois de tudo aplicado, só acrescenta a chave ao que acabou
+// de ler do próprio registro e nunca devolve erro. Se algo falhar aqui, o fechamento já valeu e o problema vai
+// para o log do servidor (a ficha mostra o mês como fechado, sem o ajuste).
+// `lotesAntes` = os lotes do mês lidos antes das gravações (os mesmos da conferência da versão).
+async function guardarEstimado(db: Admin, corretora: Corretora, mes: string, importacaoId: string, lotesAntes: LoteSistema[]): Promise<void> {
+  try {
+    const estimado = montarEstimado(lotesAntes, await lotesDoMes(db, corretora, mes), new Date().toISOString())
+    const { data, error } = await db.from('importacoes').select('detalhes').eq('id', importacaoId).maybeSingle()
+    if (error) throw new Error(error.message)
+    const detalhes = (data as Row | null)?.detalhes
+    if (!detalhes || typeof detalhes !== 'object' || Array.isArray(detalhes) || (detalhes as Row).fechamento == null) throw new Error('o registro do fechamento não foi encontrado')
+    const { error: eGravar } = await db.from('importacoes').update({ detalhes: { ...(detalhes as Row), [CHAVE_ESTIMADO]: estimado } }).eq('id', importacaoId)
+    if (eGravar) throw new Error(eGravar.message)
+  } catch (e) {
+    console.error('Fechamento do BTG: o estimado por cliente não foi guardado (o fechamento foi aplicado normalmente)', e)
+  }
+}
+
 // 2. Aplica o plano: importação protegida com os lançamentos novos (e o retrato para desfazer),
 //    corretagem manual nas operações e o % do mês em repasse_pct_mes
 export async function aplicarFechamentoBtg(corretoraIn: string, dados: AplicacaoFechamento) {
@@ -218,6 +240,8 @@ export async function aplicarFechamentoBtg(corretoraIn: string, dados: Aplicacao
       const { error } = await db.from('parametros').upsert({ corretora, chave: 'repasse_pct_mes', valor, updated_at: new Date().toISOString() }, { onConflict: 'corretora,chave' })
       if (error) falha(error, 'parametros')
     }
+    // com tudo aplicado: o estimado por cliente, antes e depois (não falha o fechamento; veja guardarEstimado)
+    await guardarEstimado(db, corretora, mes, importacaoId, lotes)
     revalidar(corretora)
     return { importacaoId, nome, ajustadas, inseridas: novas.length, pct: dados.pct }
   })

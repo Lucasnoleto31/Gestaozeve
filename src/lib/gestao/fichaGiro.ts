@@ -1,6 +1,6 @@
 // Ficha do cliente › Giro: as contas sobre os lançamentos do cliente lidos direto da tabela de lotes
-// (consultasFichaGiro.ts). Pedido do Lucas de 29/11/2026: o giro por família do ativo (WIN, WDO, Outros) e o ritmo
-// de 30 e 90 dias (lotes por dia útil e dias com giro), com o gráfico dos 90 dias.
+// (consultasFichaGiro.ts). Pedido do Lucas de 29/11/2026: o giro por família do ativo (WIN, WDO, Outros), o ritmo
+// de 30 e 90 dias (lotes por dia útil e dias com giro), com o gráfico dos 90 dias, e o dia com lote e sem corretagem.
 // É só informação ao lado do que a ficha já mostra: lotes, zerados, receita, pontos, risco e nível continuam
 // com a conta de sempre. Só funções puras (testes em fichaGiro.test.ts).
 import { FAMILIAS, familiaDoAtivo, produtoDoAtivo, type Familia } from './ativos'
@@ -152,6 +152,39 @@ export function diasSemLote(lotes: LoteDaFicha[]): Map<string, DiaSemLote> {
   for (const [dia, d] of porDia) {
     if (d.lote || !(d.acoes || d.posicao)) continue
     out.set(dia, d.acoes && d.posicao ? 'acoes-posicao' : d.acoes ? 'acoes' : 'posicao')
+  }
+  return out
+}
+
+// ── Dia sem corretagem ──────────────────────────────────────────────────────
+// Lucas, 29/11/2026: o dia com lote e sem receita fica destacado no Dia a dia, com o caminho para Contas e
+// tarifas. Vale para o dia em que todos os lotes saíram com corretagem zero:
+//  - 'tarifa': pelo cadastro (a tarifa do cliente é zero ou não existe, e o assessor não cobre): é o que se
+//    resolve em Contas e tarifas;
+//  - 'ajuste': a corretagem foi zerada por ajuste manual da operação (no fechamento do mês ou à mão, no Giro
+//    diário): não há o que corrigir no cadastro.
+// O lote a zero de assessor com zeragem fixa não marca: nele a corretagem zero é a regra (a receita vem da
+// zeragem). Zeragem, ação e posição não são lote e não entram.
+export type SemCorretagem = 'tarifa' | 'ajuste'
+
+// `zeragemFixa` = os assessores com zeragem fixa, pelo nome normalizado que os lançamentos trazem
+export function diasSemCorretagem(lotes: LoteDaFicha[], zeragemFixa: ReadonlySet<string>): Map<string, SemCorretagem> {
+  const porDia = new Map<string, { paga: boolean; tarifa: boolean; ajuste: boolean }>()
+  for (const l of lotes) {
+    if (!(lotesOperados(l) > 0)) continue
+    let d = porDia.get(l.data)
+    if (!d) { d = { paga: false, tarifa: false, ajuste: false }; porDia.set(l.data, d) }
+    if (l.tarifa > 0) d.paga = true
+    else if (l.assessor_norm != null && zeragemFixa.has(l.assessor_norm)) continue
+    else if (l.tarifa_manual != null) d.ajuste = true
+    else d.tarifa = true
+  }
+  const out = new Map<string, SemCorretagem>()
+  for (const [dia, d] of porDia) {
+    if (d.paga) continue
+    // com os dois motivos no mesmo dia, vale o que tem conserto no cadastro
+    if (d.tarifa) out.set(dia, 'tarifa')
+    else if (d.ajuste) out.set(dia, 'ajuste')
   }
   return out
 }

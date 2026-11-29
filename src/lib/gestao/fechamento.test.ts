@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ativoDoSistema, chaveAtivo, cruzarFechamento, escolhasDoPlano, lerFechamentoBtg, pctMesComFechamento,
-  type ContaSistema, type LinhaFechamento, type LoteSistema,
+  ativoDoSistema, chaveAtivo, chaveDoEstimado, cruzarFechamento, escolhasDoPlano, lerFechamentoBtg, montarEstimado, pctMesComFechamento, receitaPorCliente,
+  resumirFechamentos, type ContaSistema, type LinhaFechamento, type LoteSistema, type RegistroDeFechamento,
 } from './fechamento'
 
 const CAB = ['Data Receita', 'Conta', 'Cliente', 'Código Assessor', 'Assessor Principal', 'Categoria', 'Produto', 'Ativo', 'Código/CNPJ', 'Tipo Receita', 'Receita Bruta', 'Receita Líquida', 'Comissão']
@@ -144,5 +144,56 @@ describe('pctMesComFechamento', () => {
   it('grava o mês por cima e mantém os outros em ordem', () => {
     expect(pctMesComFechamento({ '2026-09': 75 }, '2026-10-01', 80.004)).toBe('2026-09:75;2026-10:80')
     expect(pctMesComFechamento({ '2026-10': 75, '2026-08': 70 }, '2026-10-01', 80)).toBe('2026-08:70;2026-10:80')
+  })
+})
+
+describe('receitaPorCliente', () => {
+  it('soma a receita de cada cliente pela conta do sistema; lançamento sem cliente fica de fora', () => {
+    expect(receitaPorCliente([
+      lote({ id: 'a' }),                                               // 10 × 0,25
+      lote({ id: 'z', zeragem: true, qtd: 2 }),                        // 2 × 16
+      lote({ id: 'ac', acoes: true, qtd: 100, tarifa: 9 }),            // corretagem fixa
+      lote({ id: 'fora', conta_para_receita: false, qtd: 50 }),        // antes da migração: não conta
+      lote({ id: 'b', cliente_id: CLI2, tarifa: 0 }),                  // com lançamento e sem receita: entra com zero
+      lote({ id: 's', cliente_id: null }),
+    ])).toEqual({ [CLI]: 43.5, [CLI2]: 0 })
+  })
+
+  it('o que fica guardado: antes e depois por cliente, com a chave só de letras e números', () => {
+    const id = '3F2B8C1E-AAAA-4BBB-8CCC-1234567890AB'
+    expect(chaveDoEstimado(id)).toBe('c3f2b8c1eaaaa4bbb8ccc1234567890ab')
+    expect(montarEstimado([lote({ id: 'a', cliente_id: id })], [lote({ id: 'a', cliente_id: id, tarifa: 0.2 })], '2026-12-02T12:00:00.000Z'))
+      .toEqual({ antes: { c3f2b8c1eaaaa4bbb8ccc1234567890ab: 2.5 }, depois: { c3f2b8c1eaaaa4bbb8ccc1234567890ab: 2 }, guardado_em: '2026-12-02T12:00:00.000Z' })
+  })
+})
+
+describe('resumirFechamentos', () => {
+  const r = (p: Partial<RegistroDeFechamento>): RegistroDeFechamento => ({ nome_arquivo: '', mes: null, guardado: false, antes: null, depois: null, ...p })
+
+  it('fechado = registro da tela (pelo mês gravado) ou o registro dos dois meses fechados antes dela (pelo nome)', () => {
+    const f = resumirFechamentos([
+      r({ nome_arquivo: 'Fechamento BTG set/26 (ajuste)' }),
+      r({ nome_arquivo: 'Fechamento BTG out/26 (ajuste)' }),
+      r({ nome_arquivo: 'Banking BTG out/26' }),                                         // protegido, mas não fecha o mês dos lotes
+      r({ nome_arquivo: 'Fechamento BTG dez/26 (ajuste)' }),                             // sem o retrato da tela, só set e out valem pelo nome
+      r({ nome_arquivo: 'Fechamento BTG nov/26 (ajuste)', mes: '2026-11-01', guardado: true, antes: 1275.4, depois: 1234.38 }),
+      r({ nome_arquivo: 'Fechamento BTG nov/26 (ajuste) · 2', mes: '2026-11-01', guardado: true, antes: 1234.38, depois: 1230 }),
+    ])
+    expect(f.fechados).toEqual(['2026-09-01', '2026-10-01', '2026-11-01'])
+    // dois fechamentos no mês: o "antes" é o do primeiro e o "depois", o do último
+    expect(f.estimados).toEqual({ '2026-11-01': { antes: 1275.4, depois: 1230 } })
+  })
+
+  it('registro que guardou o estimado sem este cliente: ele não tinha lançamento (zero); sem o estimado, só fechado', () => {
+    expect(resumirFechamentos([r({ mes: '2026-11-01', guardado: true })]).estimados).toEqual({ '2026-11-01': { antes: 0, depois: 0 } })
+    expect(resumirFechamentos([r({ mes: '2026-11-01' })])).toEqual({ fechados: ['2026-11-01'], estimados: {} })
+  })
+
+  it('só o primeiro fechamento do mês dá o "antes"; fechamento posterior sem o estimado deixa o "depois" desconhecido', () => {
+    const antes = { mes: '2026-11-01', guardado: true, antes: 100, depois: 90 }
+    // o primeiro do mês não guardou (ou o mês já estava fechado por fora da tela): sem estimado
+    expect(resumirFechamentos([r({ mes: '2026-11-01' }), r(antes)]).estimados).toEqual({})
+    expect(resumirFechamentos([r({ nome_arquivo: 'Fechamento BTG out/26 (ajuste)' }), r({ ...antes, mes: '2026-10-01' })]).estimados).toEqual({})
+    expect(resumirFechamentos([r(antes), r({ mes: '2026-11-01' })]).estimados).toEqual({ '2026-11-01': { antes: 100, depois: null } })
   })
 })

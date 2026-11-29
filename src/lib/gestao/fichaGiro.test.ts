@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diasSemLote, lotesOperados, porFamilia, primeiroDia, ritmoDoCliente, type LoteDaFicha } from './fichaGiro'
+import { diasSemCorretagem, diasSemLote, lotesOperados, porFamilia, primeiroDia, ritmoDoCliente, type LoteDaFicha } from './fichaGiro'
 
 const lote = (data: string, produto: string, qtd: number, p: Partial<LoteDaFicha> = {}): LoteDaFicha => ({
   id: `${data}-${produto}-${qtd}`, data, produto, qtd, zeragem: false, posicao: false, acoes: false,
@@ -81,6 +81,31 @@ describe('diasSemLote', () => {
       lote('2026-11-09', 'PET', 100, { acoes: true }), lote('2026-11-09', 'WIN', 2, { zeragem: true }),
     ])
     expect([...dias]).toEqual([['2026-11-03', 'acoes'], ['2026-11-04', 'posicao'], ['2026-11-05', 'acoes-posicao']])
+  })
+})
+
+describe('diasSemCorretagem', () => {
+  const FIXA = new Set(['ASSESSOR FIXO'])
+  const zero = { tarifa: 0 }
+
+  it('marca o dia em que todos os lotes saíram a zero: pelo cadastro (tarifa) ou por ajuste da operação', () => {
+    const dias = diasSemCorretagem([
+      lote('2026-11-03', 'WIN', 10, zero),                                             // sem tarifa no cadastro
+      lote('2026-11-04', 'WIN', 10, { tarifa: 0, tarifa_manual: 0 }),                  // zerada por ajuste
+      lote('2026-11-05', 'WIN', 10, zero), lote('2026-11-05', 'WDO', 4, { tarifa: 0, tarifa_manual: 0 }),   // os dois: vale o cadastro
+      lote('2026-11-06', 'WIN', 10, zero), lote('2026-11-06', 'WDO', 4),               // um lote pago: o dia não é marcado
+      lote('2026-11-09', 'WIN', 10, { tarifa: 0.33, tarifa_manual: 0.33 }),            // ajuste que paga não marca
+    ], FIXA)
+    expect([...dias]).toEqual([['2026-11-03', 'tarifa'], ['2026-11-04', 'ajuste'], ['2026-11-05', 'tarifa']])
+  })
+
+  it('lote a zero de assessor com zeragem fixa não marca; zeragem, ação e posição não são lote', () => {
+    const dias = diasSemCorretagem([
+      lote('2026-11-03', 'WIN', 10, { ...zero, assessor_norm: 'ASSESSOR FIXO' }),
+      lote('2026-11-04', 'WIN', 10, { ...zero, assessor_norm: 'ASSESSOR FIXO' }), lote('2026-11-04', 'WIN', 6, zero),   // o outro lote do dia é sem tarifa
+      lote('2026-11-05', 'WIN', 3, { ...zero, zeragem: true }), lote('2026-11-05', 'PET', 100, { ...zero, acoes: true }), lote('2026-11-05', 'WIN', 2, { ...zero, posicao: true }),
+    ], FIXA)
+    expect([...dias]).toEqual([['2026-11-04', 'tarifa']])
   })
 })
 

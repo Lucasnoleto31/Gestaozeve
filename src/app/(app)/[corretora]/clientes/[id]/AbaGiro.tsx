@@ -18,14 +18,25 @@
 // Ritmo (Lucas, 29/11/2026): o gráfico "Lotes por dia com giro" dos 90 dias, no padrão do Giro diário › Período (só
 // os dias com giro, barras e média móvel de 7), entre o Mês a mês e o Dia a dia. Os lotes por dia útil em 30 e 90
 // dias ficam no "Agora", no alto da ficha; no celular, em cima deste gráfico. Sem a leitura, o bloco não aparece.
+// Prévia ou fechado (Lucas, 29/11/2026): no Mês a mês, a linha "Prévia ou fechado" diz se a receita de cada mês já
+// passou pelo Fechamento do BTG aplicado em Importar (no celular, a palavra ao lado do mês). No mês fechado em que
+// o fechamento guardou o estimado, entram "Estimado antes" (a receita que o sistema mostrava antes de aplicar) e
+// "Ajuste" (a receita de hoje menos esse valor). Na Genial não há fechamento: é sempre prévia, e o "i" diz isso.
+// Dia sem corretagem: no Dia a dia, o dia em que todos os lotes saíram com corretagem zero pelo cadastro ganha
+// "sem corretagem", com o caminho para Contas e tarifas; se a corretagem foi zerada no fechamento ou à mão, a linha
+// diz isso, sem link; lote de assessor com zeragem fixa não marca. As leituras são tolerantes: sem elas, a linha e
+// a marca não aparecem.
+import Link from 'next/link'
 import type { Contexto } from '@/lib/gestao/pagina'
+import { CORRETORA_LABEL, temListaPropria } from '@/lib/corretoras'
 import { diasOperadosNoMes, fatias, type Fatia, type GiroPorDia } from '@/lib/gestao/fichaCliente'
-import { ROTULO_DIA_SEM_LOTE, diasSemLote, porFamilia, ritmoDoCliente } from '@/lib/gestao/fichaGiro'
-import { giroDaFicha } from '@/lib/gestao/consultasFichaGiro'
+import { ROTULO_DIA_SEM_LOTE, diasSemCorretagem, diasSemLote, porFamilia, ritmoDoCliente } from '@/lib/gestao/fichaGiro'
+import { assessoresDeZeragemFixa, giroDaFicha } from '@/lib/gestao/consultasFichaGiro'
+import { fechamentoDoCliente } from '@/lib/gestao/consultasFechamento'
 import { MEDIA_MOVEL, serieDoPeriodo } from '@/lib/gestao/giro'
 import type { BovespaDaFicha } from '@/lib/gestao/receitaBovespa'
 import { janelaMeses, mesCurto, mesLongo } from '@/lib/gestao/meses'
-import { fmtNum, fmtPct } from '@/lib/format'
+import { fmtBRL, fmtBRL2, fmtNum, fmtPct } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Panel } from '@/components/ui/Panel'
 import { Dica } from '@/components/ui/Dica'
@@ -42,13 +53,34 @@ const MESES_A_VISTA = 4
 // onde foi parar o ativo com o vencimento, que o cartão "Por ativo" mostrava
 const DICA_FAMILIA = 'Família = as 3 primeiras letras do ativo: WINZ26 e WING27 são WIN. O ativo com o vencimento continua em Lançamentos.'
 
-type MesDaLista = { rotulo: string; lotes: number; zerados: number; receita: number; pontos: number; bovespa: number; volume: number; total?: boolean }
+// O ajuste do fechamento, com sinal. Na matriz, sem centavos como a linha Receita (só o valor pequeno os leva,
+// para não virar "R$ 0"); no celular, sempre com centavos. Um centavo de diferença é arredondamento (o estimado
+// é somado aqui e a receita do mês, no banco): não conta como ajuste.
+const UM_CENTAVO = 0.015
+const semAjuste = (v: number) => Math.abs(v) < UM_CENTAVO
+const ajusteCurto = (v: number) => `${v < 0 ? '−' : '+'}${Math.abs(v) < 10 ? fmtBRL2(Math.abs(v)) : fmtBRL(Math.abs(v))}`
+const ajusteInteiro = (v: number) => `${v < 0 ? '−' : '+'}${fmtBRL2(Math.abs(v))}`
+const corDoAjuste = (v: number) => (semAjuste(v) ? undefined : v < 0 ? 'text-loss' : 'text-gain')
+
+type StatusDoMes = 'prévia' | 'fechado'
+// status = prévia ou fechado; estimado = a receita antes do fechamento; ajuste = a receita de hoje menos o estimado
+type MesDaLista = {
+  rotulo: string; lotes: number; zerados: number; receita: number; pontos: number; bovespa: number; volume: number; total?: boolean
+  status?: StatusDoMes | null; estimado?: number | null; ajuste?: number | null
+}
 
 export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; ficha: Ficha; giro: GiroPorDia; bovespa?: BovespaDaFicha | null }) {
   const { mesRef } = ctx
   const { mensal, extrato, porAtivo } = ficha
-  // os lançamentos do cliente direto da tabela de lotes (null = a leitura falhou: a aba fica como era)
-  const recente = ficha.cadastro ? await giroDaFicha(ctx.corretora, ficha.cadastro.id, mesRef, extrato) : null
+  const id = ficha.cadastro?.id ?? null
+  // Leituras próprias da aba, todas tolerantes (null = não deu para ler: a parte que depende dela não aparece):
+  // os lançamentos do cliente direto da tabela de lotes, os assessores com zeragem fixa (só com lançamento há
+  // dia para marcar) e os meses fechados com o estimado do cliente
+  const [recente, zeragemFixa, fechamento] = await Promise.all([
+    id ? giroDaFicha(ctx.corretora, id, mesRef, extrato) : null,
+    extrato.length > 0 ? assessoresDeZeragemFixa(ctx.corretora) : null,
+    id ? fechamentoDoCliente(ctx.corretora, id) : null,
+  ])
   const meses = janelaMeses(mesRef, 12)
   const mensalPorMes = new Map(mensal.map(m => [m.mes_ref, m]))
   const colMes = (i: number) => (i < meses.length - 4 ? 'col-p2' : '')
@@ -83,11 +115,38 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
     : `Em ${mesCurto(mesRef)}: só negócios em ações, com ${rCurto(bovDoMes)} de Bovespa.`
   const periodoDoExtrato = giro.completo ? 'Todo o histórico do cliente.' : 'Só os dias mais recentes: o extrato traz os últimos 400 lançamentos.'
 
+  // Prévia ou fechado. Só o BTG fecha o mês na tela (Importar › Fechamento): nas outras corretoras todo mês é
+  // prévia, sem leitura nenhuma; no BTG, sem a leitura dos fechamentos a linha não aparece. A palavra só entra no
+  // mês em que o cliente tem alguma coisa (no mês vazio fica o traço, como nas outras linhas).
+  const fechaNaTela = temListaPropria(ctx.corretora)
+  const comStatus = !fechaNaTela || fechamento != null
+  const fechados = new Set(fechamento?.fechados ?? [])
+  const temDado = (m: string) => { const x = mensalPorMes.get(m); return (!!x && (x.lotes > 0 || x.zerados > 0 || x.receita !== 0)) || bovDe(m) > 0 || volumeDe(m) > 0 }
+  const statusDe = (m: string): StatusDoMes | null => (!comStatus || !temDado(m) ? null : fechados.has(m) ? 'fechado' : 'prévia')
+  // O estimado do cliente guardado no fechamento do mês e o ajuste = a receita de hoje menos ele. É a receita dos
+  // lotes, a mesma conta guardada (o Bovespa da Genial fica de fora: lá não há fechamento).
+  const estimadoDe = (m: string) => (fechados.has(m) && temDado(m) ? fechamento?.estimados[m] ?? null : null)
+  const ajusteDe = (m: string) => { const e = estimadoDe(m); return e ? (mensalPorMes.get(m)?.receita ?? 0) - e.antes : null }
+  const temEstimado = meses.some(m => estimadoDe(m) != null)
+  const ajuste12 = meses.reduce((s, m) => s + (ajusteDe(m) ?? 0), 0)
+  // O ajuste compara com a receita de hoje. Se ela mudou depois do fechamento (uma tarifa regravada com vigência
+  // antiga, por exemplo), o "i" diz quanto ela era logo depois dele.
+  const mudouDepois = meses.flatMap(m => {
+    const e = estimadoDe(m)
+    return e && e.depois != null && Math.abs((mensalPorMes.get(m)?.receita ?? 0) - e.depois) >= UM_CENTAVO ? [` Em ${mesCurto(m)} a receita mudou depois do fechamento: logo depois dele era ${fmtBRL2(e.depois)}.`] : []
+  })
+  const dicaDoStatus = fechaNaTela
+    ? `Fechado: o Fechamento do ${CORRETORA_LABEL[ctx.corretora]} do mês foi aplicado em Importar, e a receita é a que ficou depois dele. Prévia: a receita ainda é a conta do sistema (lotes × tarifa + zeragem) e pode mudar no fechamento.${temEstimado ? ' Estimado antes: a receita que o sistema mostrava antes do fechamento. Ajuste: a receita de hoje menos esse valor.' : ''}${mudouDepois.join('')}`
+    : `Na ${CORRETORA_LABEL[ctx.corretora]} não há fechamento do mês no sistema: a receita é sempre a prévia, pela conta do sistema.`
+
   // Celular: a lista de meses começa no primeiro mês com lotes, receita, Bovespa ou volume (o BTG começou em set/26)
   const primeiroComDado = meses.findIndex(m => { const x = mensalPorMes.get(m); return (!!x && (x.lotes > 0 || x.receita > 0)) || bovDe(m) > 0 || volumeDe(m) > 0 })
   const mesesDaLista: MesDaLista[] = (primeiroComDado < 0 ? [mesRef] : meses.slice(primeiroComDado)).reverse().map(m => {
     const x = mensalPorMes.get(m)
-    return { rotulo: mesCurto(m), lotes: x?.lotes ?? 0, zerados: x?.zerados ?? 0, receita: receitaDe(m), pontos: x?.pontos ?? 0, bovespa: bovDe(m), volume: volumeDe(m) }
+    return {
+      rotulo: mesCurto(m), lotes: x?.lotes ?? 0, zerados: x?.zerados ?? 0, receita: receitaDe(m), pontos: x?.pontos ?? 0, bovespa: bovDe(m), volume: volumeDe(m),
+      status: statusDe(m), estimado: estimadoDe(m)?.antes ?? null, ajuste: ajusteDe(m),
+    }
   })
   const mesesAntigos = mesesDaLista.slice(MESES_A_VISTA)
 
@@ -113,6 +172,15 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
     : 'Outros é o que não é WIN nem WDO (DOL, BIT, IND…). Este cliente não tem lote em Outros.'
   // os dias só de ação ou só de posição (zero lote): a etiqueta no lugar do traço
   const semLote = recente ? diasSemLote(recente.lotes) : null
+  // Os dias com lote e sem corretagem (só com as duas leituras: sem saber quem tem zeragem fixa, nenhum dia é
+  // marcado). Pelo cadastro, o destaque leva a Contas e tarifas; por ajuste, a linha diz onde a corretagem foi
+  // zerada: no fechamento, quando o mês do dia está fechado, ou à mão.
+  const semCorretagem = recente && zeragemFixa ? diasSemCorretagem(recente.lotes, zeragemFixa) : null
+  const qs = new URLSearchParams()
+  if (ctx.mesEscolhido) qs.set('mes', mesRef.slice(0, 7))
+  qs.set('aba', 'contas')
+  const hrefContas = `${ctx.base}/clientes/${id}?${qs}`
+  const ondeZerou = (dia: string) => (fechaNaTela && !fechamento ? 'por ajuste' : fechados.has(`${dia.slice(0, 7)}-01`) ? 'no fechamento' : 'à mão')
 
   // Ritmo: os dias com lote da janela maior (90 dias, ou desde a migração no cliente novo), com a média móvel do
   // Giro diário › Período (serieDoPeriodo: só o campo lotes entra na conta)
@@ -134,9 +202,10 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
             // o que não é WIN nem WDO não tem coluna: no computador é o que falta para os Lotes; no celular vai escrito
             const outros = d.lotes - d.win - d.wdo
             const soFora = !d.lotes && !d.zerados ? semLote?.get(d.dia) : undefined
+            const marca = semCorretagem?.get(d.dia)
             return (
               // no celular: a data com o dia da semana, os lotes à direita e, embaixo, os lotes de WIN, de WDO e das
-              // outras famílias, os zerados e a receita
+              // outras famílias, os zerados, a receita e, no dia sem corretagem, o motivo
               <tr key={d.dia} className={cn(fora && 'text-fg-muted', fora && ALEM_NO_CELULAR)}>
                 <td className="cel-titulo whitespace-nowrap font-medium tabular-nums">{dataCurta(d.dia)}<span className="font-normal text-fg-subtle md:hidden"> {diaDaSemana(d.dia)}</span></td>
                 <td className="muted col-p2">{diaDaSemana(d.dia)}</td>
@@ -149,8 +218,16 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
                 <td className={cn('cel-sub num col-p2', !d.wdo && 'subtle vazio')}>{n0(d.wdo)}<span className="md:hidden"> WDO</span></td>
                 {outros > 0.004 && <td className="cel-sub md:hidden">{n0(outros)} Outros</td>}
                 <td className={cn('cel-sub num col-p2', !d.zerados && 'subtle vazio')}>{n0(d.zerados)}<span className="md:hidden"> zerados</span></td>
-                <td className={cn('cel-sub num', !d.receita && 'vazio')}>{r0(d.receita)}</td>
+                {/* dia com lote e sem corretagem: o motivo no lugar do traço (ou embaixo da receita da zeragem). No
+                    celular ele vai numa célula própria, no fim da linha de apoio */}
+                <td className={cn('cel-sub num', !d.receita && 'vazio')}>
+                  {marca && !d.receita ? null : r0(d.receita)}
+                  {marca === 'tarifa' && <Link href={hrefContas} title="Todos os lotes do dia saíram com corretagem zero pelo cadastro. Ver Contas e tarifas." className={cn('link text-label text-warn max-md:hidden', !!d.receita && 'block')}>sem corretagem</Link>}
+                  {marca === 'ajuste' && <span title="A corretagem dos lotes deste dia foi zerada por ajuste da operação: não é falta de tarifa no cadastro." className={cn('text-label text-fg-muted max-md:hidden', !!d.receita && 'block')}>zerada {ondeZerou(d.dia)}</span>}
+                </td>
                 {soFora && <td className="cel-sub md:hidden">{ROTULO_DIA_SEM_LOTE[soFora]}</td>}
+                {marca === 'tarifa' && <td className="cel-sub md:hidden"><span className="font-medium text-warn">sem corretagem</span> <Link href={hrefContas} className="link whitespace-nowrap after:absolute after:-inset-3">ver tarifas</Link></td>}
+                {marca === 'ajuste' && <td className="cel-sub md:hidden">corretagem zerada {ondeZerou(d.dia)}</td>}
               </tr>
             )
           })}
@@ -195,7 +272,8 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
     <>
       <div className="md:hidden"><Resumo frase={fraseDeAbertura} /></div>
 
-      <Panel title="Mês a mês" subtitle={<span className="max-md:hidden">{`Lotes, zerados, receita${temBovespa ? ' (com o Bovespa' + (soma ? ')' : ' dentro)') : ''} e pontos de ${mesCurto(meses[0])} a ${mesCurto(mesRef)}.`}</span>}>
+      {/* celular: o "i" do prévia ou fechado fica no título (no computador ele está na linha da matriz) */}
+      <Panel title={<>Mês a mês{comStatus && <Dica className="ml-1.5 md:hidden" texto={dicaDoStatus} />}</>} subtitle={<span className="max-md:hidden">{`Lotes, zerados, receita${temBovespa ? ' (com o Bovespa' + (soma ? ')' : ' dentro)') : ''} e pontos de ${mesCurto(meses[0])} a ${mesCurto(mesRef)}.`}</span>}>
         <div className="tbl-wrap max-md:hidden">
           <table className="tbl tbl-dense">
             <thead>
@@ -205,6 +283,30 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
               <tr><td className="sticky-col font-semibold">Lotes operados</td>{meses.map((m, i) => <CelulaCalor key={m} valor={mensalPorMes.get(m)?.lotes ?? 0} max={maxMes} className={colMes(i)} />)}<td className="num font-semibold">{n0(total12.lotes)}</td></tr>
               <tr><td className="sticky-col">Lotes zerados</td>{meses.map((m, i) => <td key={m} className={cn('num', colMes(i), !mensalPorMes.get(m)?.zerados && 'subtle')}>{n0(mensalPorMes.get(m)?.zerados)}</td>)}<td className="num font-semibold">{n0(total12.zerados)}</td></tr>
               <tr><td className="sticky-col">Receita</td>{meses.map((m, i) => <td key={m} className={cn('num', colMes(i), !receitaDe(m) && 'subtle')}>{rCurto(receitaDe(m))}</td>)}<td className="num font-semibold">{rCurto(total12.receita)}</td></tr>
+              {/* As linhas novas não devem alargar as colunas dos meses (a matriz já rola de lado na tela estreita):
+                  as células ficam sem o espaço da esquerda (pl-0; o valor continua alinhado à direita) e a palavra
+                  vai na letra pequena das etiquetas (text-micro) */}
+              {comStatus && (
+                <tr>
+                  <td className="sticky-col">Prévia ou fechado<Dica className="ml-1.5" texto={dicaDoStatus} /></td>
+                  {meses.map((m, i) => { const s = statusDe(m); return <td key={m} className={cn('num pl-0', colMes(i), !s ? 'subtle' : s === 'fechado' ? 'text-micro font-medium' : 'text-micro text-fg-muted')}>{s ?? TRACO}</td> })}
+                  <td className="num subtle">{TRACO}</td>
+                </tr>
+              )}
+              {temEstimado && (
+                <tr>
+                  <td className="sticky-col">Estimado antes</td>
+                  {meses.map((m, i) => { const e = estimadoDe(m); return <td key={m} className={cn('num pl-0', colMes(i), !e?.antes && 'subtle')}>{rCurto(e?.antes)}</td> })}
+                  <td className="num subtle">{TRACO}</td>
+                </tr>
+              )}
+              {temEstimado && (
+                <tr>
+                  <td className="sticky-col">Ajuste</td>
+                  {meses.map((m, i) => { const a = ajusteDe(m); return <td key={m} className={cn('num pl-0', colMes(i), a == null || semAjuste(a) ? 'subtle' : corDoAjuste(a))}>{a == null || semAjuste(a) ? TRACO : ajusteCurto(a)}</td> })}
+                  <td className={cn('num pl-0 font-semibold', semAjuste(ajuste12) ? 'subtle' : corDoAjuste(ajuste12))}>{semAjuste(ajuste12) ? TRACO : ajusteCurto(ajuste12)}</td>
+                </tr>
+              )}
               {temBovespa && <tr><td className="sticky-col">Bovespa</td>{meses.map((m, i) => <td key={m} className={cn('num', colMes(i), !bovDe(m) && 'subtle')}>{rCurto(bovDe(m))}</td>)}<td className="num font-semibold">{rCurto(bov12)}</td></tr>}
               {temVolume && <tr><td className="sticky-col">Volume em ações</td>{meses.map((m, i) => <td key={m} className={cn('num', colMes(i), !volumeDe(m) && 'subtle')}>{rCurto(volumeDe(m))}</td>)}<td className="num font-semibold">{rCurto(volume12)}</td></tr>}
               <tr><td className="sticky-col">Pontos</td>{meses.map((m, i) => <td key={m} className={cn('num', colMes(i), !mensalPorMes.get(m)?.pontos && 'subtle')}>{n0(mensalPorMes.get(m)?.pontos)}</td>)}<td className="num font-semibold">{n0(total12.pontos)}</td></tr>
@@ -308,7 +410,8 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
   )
 }
 
-// Só no celular: os meses em lista (tbl-lista). A linha de total leva o nome "12 meses".
+// Só no celular: os meses em lista (tbl-lista). A linha de total leva o nome "12 meses". Ao lado do mês, a
+// etiqueta "prévia" ou "fechado"; no mês fechado com o estimado guardado, ele e o ajuste vão na linha de apoio.
 function ListaDeMeses({ itens }: { itens: MesDaLista[] }) {
   return (
     <div className="tbl-wrap">
@@ -316,9 +419,11 @@ function ListaDeMeses({ itens }: { itens: MesDaLista[] }) {
         <tbody>
           {itens.map(m => (
             <tr key={m.rotulo} className={m.total ? 'total' : undefined}>
-              <td className="cel-titulo tabular-nums">{m.rotulo}</td>
+              <td className="cel-titulo tabular-nums">{m.rotulo}{m.status && <span className={cn('ml-2 text-label font-normal', m.status === 'fechado' ? 'text-fg' : 'text-fg-muted')}>{m.status}</span>}</td>
               <td className={cn('cel-valor', !m.lotes && 'subtle')} data-rotulo="lotes">{n0(m.lotes)}</td>
               <td className={cn('cel-sub', !m.receita && 'vazio')}>{rCurto(m.receita)}</td>
+              <td className={cn('cel-sub', m.estimado == null && 'vazio')}>{m.estimado != null && `estimado antes do fechamento ${fmtBRL2(m.estimado)}`}</td>
+              <td className={cn('cel-sub', m.ajuste == null && 'vazio')}>{m.ajuste != null && (semAjuste(m.ajuste) ? 'sem ajuste' : <>ajuste <span className={corDoAjuste(m.ajuste)}>{ajusteInteiro(m.ajuste)}</span></>)}</td>
               <td className={cn('cel-sub', !m.bovespa && 'vazio')}>{rCurto(m.bovespa)} de Bovespa</td>
               <td className={cn('cel-sub', !m.volume && 'vazio')}>{rCurto(m.volume)} negociados em ações</td>
               <td className={cn('cel-sub', !m.zerados && 'vazio')}>{n0(m.zerados)} zerados</td>

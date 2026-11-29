@@ -1,7 +1,7 @@
-// Leituras do giro na ficha do cliente (só servidor): os lançamentos do cliente direto da tabela de lotes e o
-// último dia lançado na corretora, para as contas de fichaGiro.ts. São tolerantes: se a leitura falhar, a ficha
-// abre sem a parte nova e o erro vai para o log do servidor. Uma leitura por requisição (cache do React): o bloco
-// "Agora" e a aba Giro pedem a mesma coisa e o banco responde uma vez só.
+// Leituras do giro na ficha do cliente (só servidor): os lançamentos do cliente direto da tabela de lotes, o
+// último dia lançado na corretora e os assessores com zeragem fixa, para as contas de fichaGiro.ts. São
+// tolerantes: se a leitura falhar, a ficha abre sem a parte nova e o erro vai para o log do servidor. Uma leitura
+// por requisição (cache do React): o bloco "Agora" e a aba Giro pedem a mesma coisa e o banco responde uma vez só.
 import { cache } from 'react'
 import type { Corretora } from '@/lib/corretoras'
 import { todasAsLinhas } from './consultas'
@@ -47,6 +47,21 @@ const ultimoDiaLancado = cache(async (corretora: Corretora, ate: string): Promis
     return data ? String((data as Row).data).slice(0, 10) : null
   } catch (e) {
     console.error('Ficha do cliente: não foi possível ler o último dia lançado', e)
+    return null
+  }
+})
+
+// Os assessores da corretora com zeragem fixa, pelo nome normalizado (o que os lançamentos trazem). Neles o lote
+// com corretagem zero é a regra, e o Dia a dia não marca "sem corretagem". null = não deu para ler: sem saber
+// quem tem zeragem fixa, nenhum dia é marcado.
+export const assessoresDeZeragemFixa = cache(async (corretora: Corretora): Promise<Set<string> | null> => {
+  try {
+    const { db } = await equipe()
+    const { data, error } = await db.from('assessores').select('nome_norm').eq('corretora', corretora).eq('tipo_zeragem', 'FIXA')
+    if (error) throw new Error(error.message)
+    return new Set(((data ?? []) as Row[]).map(r => String(r.nome_norm ?? '')))
+  } catch (e) {
+    console.error('Ficha do cliente: não foi possível ler os assessores com zeragem fixa', e)
     return null
   }
 })

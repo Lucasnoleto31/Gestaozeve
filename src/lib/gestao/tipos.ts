@@ -483,8 +483,13 @@ export type LeadContato = { id: string; lead_id: string; data: string; nota: str
 export type LeadDiaRow = { dia: string; entraram: number; contatos: number; ganhos: number; perdidos: number; contas_abertas: number }
 // Um lead ganho num dia: a lista por trás do "+N" de clientes ganhos por dia (quem fechou, telefone e quem atendeu)
 export type GanhoDia = { id: string; dia: string; nome: string; whatsapp: string | null; responsavel: string | null }
-// Um contato registrado com o cliente numa corretora (cliente_contatos, S52): a rota da campanha de ativação
-export type ClienteContato = { id: string; cliente_id: string; corretora: string; data: string; nota: string | null; criado_por_nome: string | null; created_at: string }
+// Um contato registrado com o cliente numa corretora (cliente_contatos, S52): a rota da campanha de ativação.
+// `resultado` e `resultado_em` (S69): o código do resultado do contato e o dia em que foi informado; null =
+// não informado. Antes da S69 as duas chaves não vêm (undefined): é assim que a ficha sabe que o campo não existe.
+export type ClienteContato = {
+  id: string; cliente_id: string; corretora: string; data: string; nota: string | null; criado_por_nome: string | null; created_at: string
+  resultado?: string | null; resultado_em?: string | null
+}
 // Campanha de ativação por atendente no mês (funil_ativacoes_por_atendente, S52): as contas atribuídas a ele
 // hoje; contatos e contas contatadas no mês; quantas operaram, quantas fizeram a 1ª operação e quantas voltaram
 // a operar (regra da S51: N meses após o último giro, ou após a migração se nunca girou); lotes e receita

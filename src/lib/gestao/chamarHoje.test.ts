@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { LinhaParaChamar } from './ativacao'
 import {
   APOIO_DO_GRUPO, CONTATOS_PARA_DECIDIR, DIAS_BASE_ANTIGA, DIAS_CONTA_NOVA, DIAS_PARA_DECIDIR, ROTULO_DO_GRUPO,
-  aposContatoNaLista, atendidoPorOutro, avisoDaAutomacao, contaNovaSemResponsavel, diasSemOperar, ehPessoa, esperaDepoisDe, estadoDaLinha, fraseDaLista, linhasNaTela,
+  apoioDoGrupo, aposContatoNaLista, aposResultadoNaLista, atalhosDeRetorno, atendidoPorOutro, avisoDaAutomacao, contaNovaSemResponsavel, diasSemOperar, ehPessoa, esperaDepoisDe, estadoDaLinha, fraseDaLista, linhasNaTela,
   listaDe, naListaDe, numerosDaLista, ondeFoi, planoDaLista, quandoChamar, somarDiasUteis, textoChamarDeNovo, ultimoRegistroEmLote,
 } from './chamarHoje'
 import { somarDias } from './meses'
@@ -12,7 +12,8 @@ const HOJE = '2026-11-30'   // segunda-feira
 // Uma linha de Para chamar. Sem nada: migrou há 5 dias, nunca operou, sem contato e sem responsável.
 const linha = (p: Partial<LinhaParaChamar> = {}): LinhaParaChamar => ({
   cliente_id: 'a', nome: 'Cliente A', telefone: null, tipo: 'nunca', data_migracao: '2026-11-25', ultimo_giro: null, dias_sem_giro: null, ativador: null,
-  contatos: 0, ultimoContato: null, primeiroContato: null, proximo: null, foraUltimo: null, foraOnde: null, foraContatos: 0, ...p,
+  contatos: 0, ultimoContato: null, primeiroContato: null, proximo: null, foraUltimo: null, foraOnde: null, foraContatos: 0,
+  resultado: null, resultadoEm: null, ultimoId: null, ultimoResultado: null, ...p,
 })
 // com N contatos, o último em `ultimo`
 const chamado = (n: number, ultimo: string, p: Partial<LinhaParaChamar> = {}) => linha({ contatos: n, ultimoContato: ultimo, primeiroContato: somarDias(ultimo, -(n - 1)), ...p })
@@ -366,6 +367,68 @@ describe('a linha', () => {
       if (/hoje/.test(a.texto)) expect(a.texto).toMatch(/^✓ chamado hoje/)
       expect(a.texto).not.toMatch(/sem resposta|\bfila\b/i)
     }
+  })
+})
+
+describe('o resultado do contato (S69)', () => {
+  // o resultado `r`, informado em `em`, no último contato da rodada (o de id "c1")
+  const com = (r: NonNullable<LinhaParaChamar['resultado']>, em: string, p: Partial<LinhaParaChamar> = {}): Partial<LinhaParaChamar> => ({ resultado: r, resultadoEm: em, ultimoId: 'c1', ultimoResultado: r, ...p })
+  const avisos = (l: LinhaParaChamar, grupoNaTela: 'hoje' | 'chamados' | 'decidir') => estadoDaLinha(l, HOJE, { grupoNaTela }).avisos.map(a => `${a.acao ?? a.tom}:${a.texto}`)
+  it('"sem resposta" não muda nada: a espera é a de sempre, contada do último contato', () => {
+    expect(quandoChamar(chamado(1, '2026-11-27', com('sem_resposta', '2026-11-27')), HOJE)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-02', porResultado: null })
+    expect(quandoChamar(chamado(1, '2026-11-24', com('sem_resposta', HOJE)), HOJE)).toMatchObject({ grupo: 'hoje', chamarEm: '2026-11-27', porResultado: null })
+    expect(quandoChamar(chamado(4, '2026-11-24', com('sem_resposta', '2026-11-24')), HOJE)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-01' })
+  })
+  it('vai operar 2, dúvida 1, sem margem e prejuízo 10 dias úteis, contados do dia em que o resultado foi informado', () => {
+    expect(quandoChamar(chamado(1, '2026-11-27', com('vai_operar', '2026-11-27')), HOJE)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-01', porResultado: 'vai_operar' })
+    expect(quandoChamar(chamado(1, '2026-11-27', com('duvida', HOJE)), HOJE)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-01', porResultado: 'duvida' })
+    expect(quandoChamar(chamado(1, '2026-11-24', com('sem_margem', '2026-11-24')), HOJE)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-08', porResultado: 'sem_margem' })
+    // a espera do resultado já venceu: volta para Chamar hoje (aqui um dia antes do que voltaria sem resultado)
+    expect(quandoChamar(chamado(1, '2026-11-25', com('vai_operar', '2026-11-25')), HOJE)).toMatchObject({ grupo: 'hoje', chamarEm: '2026-11-27' })
+  })
+  it('com contato mais novo que o dia do resultado, vale a data mais distante; contato posterior sem resultado não apaga o resultado', () => {
+    const prejuizo = com('prejuizo', '2026-11-17', { ultimoId: 'c2', ultimoResultado: null })   // 17/11 + 10 dias úteis = 01/12
+    expect(quandoChamar(chamado(2, '2026-11-24', prejuizo), HOJE)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-01', porResultado: 'prejuizo' })
+    expect(quandoChamar(chamado(2, '2026-11-27', prejuizo), HOJE)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-02', porResultado: null })
+    // o contato de fora continua só segurando: mais novo que o resultado, entra na mesma conta
+    expect(quandoChamar(chamado(1, '2026-11-17', { ...com('prejuizo', '2026-11-17'), foraUltimo: '2026-11-27', foraOnde: 'GENIAL', foraContatos: 1 }), HOJE)).toMatchObject({ deFora: true, chamarEm: '2026-12-02' })
+  })
+  it('"não quer operar" e "número incorreto" vão para Para decidir, seja qual for a contagem; o retorno combinado continua mandando', () => {
+    expect(quandoChamar(chamado(1, '2026-11-27', com('nao_quer', '2026-11-27')), HOJE)).toMatchObject({ grupo: 'decidir', chamarEm: null, porResultado: 'nao_quer' })
+    expect(quandoChamar(chamado(2, HOJE, com('numero_incorreto', '2026-11-26', { ultimoId: null, ultimoResultado: null })), HOJE).grupo).toBe('decidir')
+    expect(quandoChamar(chamado(1, '2026-11-27', com('nao_quer', '2026-11-27', { proximo: '2026-12-04' })), HOJE)).toMatchObject({ grupo: 'chamados', retorno: '2026-12-04', porResultado: null })
+    expect(numerosDaLista([chamado(1, '2026-11-27', com('nao_quer', '2026-11-27')), chamado(1, '2026-11-27')], 'todos', HOJE)).toMatchObject({ chamados: 1, decidir: 1 })
+    expect(apoioDoGrupo('decidir', false)).toBe(APOIO_DO_GRUPO.decidir)
+    expect(apoioDoGrupo('decidir', true)).toMatch(/não quer operar.*número está incorreto/)
+    expect(apoioDoGrupo('decidir', true)).not.toMatch(/sem resposta|\bfila\b|atribuir|trocar/i)
+    expect(apoioDoGrupo('decidir', true)).not.toMatch(/Registrar contato|\bPerdido\b/)
+    expect(apoioDoGrupo('chamados', true)).toBe(APOIO_DO_GRUPO.chamados)
+  })
+  it('a linha: o botão do resultado do último contato vem por último e já diz o porquê; o resultado de um contato anterior aparece por extenso', () => {
+    expect(avisos(chamado(1, '2026-11-27', { ultimoId: 'c1' }), 'chamados')).toEqual(['neutro:chamar de novo qua 02/12', 'resultado:informar resultado'])
+    expect(avisos(chamado(1, '2026-11-24', com('sem_margem', '2026-11-24')), 'chamados')).toEqual(['neutro:chamar de novo ter 08/12', 'resultado:sem margem agora'])
+    expect(avisos(chamado(2, '2026-11-25', com('sem_margem', '2026-11-24', { ultimoId: 'c2', ultimoResultado: null })), 'chamados'))
+      .toEqual(['neutro:chamar de novo ter 08/12', 'neutro:sem margem agora em 24/11', 'resultado:informar resultado'])
+    expect(avisos(chamado(1, '2026-11-27', com('nao_quer', '2026-11-27')), 'decidir')).toEqual(['resultado:não quer operar'])
+    // quem está para chamar e já tem contato na rodada também pode ter o resultado informado; sem contato, não há botão
+    expect(avisos(chamado(2, '2026-11-24', { ultimoId: 'c2' }), 'hoje')).toEqual(['resultado:informar resultado'])
+    expect(avisos(linha(), 'hoje')).toEqual(['neutro:conta nova'])
+  })
+  it('a linha atualiza na hora: o resultado que vai junto no registro, o informado depois e o tirado', () => {
+    // registrado com resultado: passa a valer hoje; o id do contato novo só chega com a lista seguinte
+    expect(aposContatoNaLista(chamado(1, '2026-11-24', { ultimoId: 'c1' }), HOJE, 'vai_operar')).toMatchObject({ contatos: 2, ultimoId: null, ultimoResultado: 'vai_operar', resultado: 'vai_operar', resultadoEm: HOJE })
+    expect(aposContatoNaLista(chamado(1, '2026-11-24', com('sem_margem', '2026-11-24')), HOJE)).toMatchObject({ ultimoId: null, ultimoResultado: null, resultado: 'sem_margem', resultadoEm: '2026-11-24' })
+    // informado depois, na linha que está em Chamar hoje: fica no lugar e diz para onde foi
+    const informado = aposResultadoNaLista(chamado(1, HOJE, { ultimoId: 'c1' }), 'nao_quer', HOJE)
+    expect(informado).toMatchObject({ resultado: 'nao_quer', resultadoEm: HOJE, ultimoResultado: 'nao_quer', ultimoId: 'c1' })
+    expect(avisos(informado, 'hoje')).toEqual(['feito:✓ chamado hoje', 'neutro:agora em Para decidir', 'resultado:não quer operar'])
+    expect(aposResultadoNaLista(informado, null, HOJE)).toMatchObject({ resultado: null, resultadoEm: null, ultimoResultado: null })
+    expect(aposResultadoNaLista(informado, 'nao_quer', HOJE)).toBe(informado)   // o mesmo de novo não muda o dia
+  })
+  it('os atalhos de "Chamar de novo": o próximo dia útil, 3 dias úteis e 7 dias corridos caindo em dia útil', () => {
+    expect(atalhosDeRetorno(HOJE)).toEqual([{ rotulo: 'amanhã', dia: '2026-12-01' }, { rotulo: 'em 3 dias', dia: '2026-12-03' }, { rotulo: 'em 1 semana', dia: '2026-12-07' }])
+    expect(atalhosDeRetorno('2026-11-27').map(a => a.dia)).toEqual(['2026-11-30', '2026-12-02', '2026-12-04'])   // sexta
+    expect(atalhosDeRetorno('2026-11-28').map(a => a.dia)).toEqual(['2026-11-30', '2026-12-02', '2026-12-07'])   // sábado
   })
 })
 

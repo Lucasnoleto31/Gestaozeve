@@ -15,6 +15,7 @@ import { compactar } from '@/lib/compacto'
 import { fmtNum } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { TabelaAtivados } from './TabelaAtivados'
+import { RespostaDoCliente } from './RespostaDoCliente'
 import { NAO_E_O_FUNIL } from './partes'
 
 const DICA_ATIVADO = `Ativado é o cliente que operou pela primeira vez ou que voltou a operar depois de ficar parado o bastante para entrar na lista (o “Parou há X dias” de Parâmetros). A conta sai dos lotes lançados: se uma importação for desfeita, a linha some. ${NAO_E_O_FUNIL}`
@@ -82,6 +83,7 @@ export function Ativados({ linhas, filtro, corretora, base, mes, hoje }: {
       <Panel title={<span className="inline-flex items-center gap-1.5">{n === 1 ? '1 ativado' : `${fmtNum(n)} ativados`} em {mesCurto(mes)}<Dica texto={DICA_ATIVADO} /></span>}>
         <TabelaAtivados linhas={compactar(doFiltro, CAMPOS_ATIVADO)} base={base} vazio={vazio} />
       </Panel>
+      <RespostaDoCliente corretora={corretora} mes={mes} />
     </>
   )
 }

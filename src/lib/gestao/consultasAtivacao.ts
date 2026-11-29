@@ -16,10 +16,11 @@ import { diasDeAcoes } from './consultasGiroAcoes'
 import { somarDias, somarMeses, type MesRef } from './meses'
 import {
   ONDE_LEAD, datasPorCliente, diasParadoDe, girosPorCliente, montarAtivados, montarParaChamar, relacaoAusente,
-  type ContatoDeFora, type EventoDeComissao, type LinhaAtivado, type LinhaParaChamar, type LinhaPerdido,
+  type ContatoComResultado, type ContatoDeFora, type EventoDeComissao, type LinhaAtivado, type LinhaParaChamar, type LinhaPerdido,
   type MarcaPerdido, type PeriodoAtivador, type VinculoAtivador,
 } from './ativacao'
 import type { RegistroDeContato } from './chamarHoje'
+import { resultadoValido, type ResultadoDoContato } from './origens'
 import type { ClienteRow } from './tipos'
 
 type Row = Record<string, unknown>
@@ -27,7 +28,7 @@ type Erro = { code?: string; message: string } | null
 
 // Coluna que ainda não existe (comissionado é da S39 e nivel_desde da S62). A tabela que ainda não existe
 // (S63 ou S64 não rodaram) é relacaoAusente, em ativacao.ts.
-const colunaAusente = (e: Erro): boolean =>
+export const colunaAusente = (e: Erro): boolean =>
   !!e && (e.code === '42703' || e.code === 'PGRST204' || /column .* does not exist|could not find the .* column/i.test(e.message))
 
 type Consulta<T> = (de: number, ate: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>
@@ -57,24 +58,42 @@ const listaAtual = cache((corretora: Corretora, mes: string): Promise<ClienteRow
 // corretoras todas porque a lista de hoje (chamarHoje.ts) precisa saber se o mesmo cadastro foi chamado na
 // outra; a nota, quem gravou e quando servem para dizer até quando vão os registros da automação. Antes
 // da S52, vazio.
-type ContatoLido = RegistroDeContato & { cliente_id: string; corretora: string; data: string }
-const contatosDeClientes = cache(async (): Promise<ContatoLido[]> => {
+// Com a S69 cada contato traz também o id (é nele que o resultado é informado depois), o resultado e o dia
+// em que foi informado. Antes dela as duas colunas não existem: a leitura é refeita como sempre foi, os três
+// vêm vazios e `semS69` avisa a tela (a falta de coluna é conferida aqui, antes da de tabela: lerSeExistir só
+// engole a tabela ausente).
+type ContatoLido = RegistroDeContato & { id: string | null; cliente_id: string; corretora: string; data: string; resultado: ResultadoDoContato | null; resultadoEm: string | null }
+const contatosDeClientes = cache(async (): Promise<{ contatos: ContatoLido[]; semS69: boolean }> => {
   const { db } = await equipe()
   // na ordem em que foram gravados (o id é sorteado): o contato novo vai sempre para o fim e não embaralha as páginas
-  const linhas = await lerSeExistir<Row>((de, ate) => db.from('cliente_contatos').select('cliente_id, corretora, data, nota, criado_por_nome, created_at')
-    .order('created_at').order('id').range(de, ate), 'cliente_contatos')
-  return (linhas ?? []).map(r => ({
-    cliente_id: String(r.cliente_id), corretora: String(r.corretora), data: String(r.data).slice(0, 10),
-    nota: str(r.nota), criado_por_nome: str(r.criado_por_nome), created_at: str(r.created_at),
-  }))
+  let linhas: Row[] | null, semS69 = false
+  try {
+    linhas = await lerSeExistir<Row>((de, ate) => db.from('cliente_contatos').select('id, cliente_id, corretora, data, nota, criado_por_nome, created_at, resultado, resultado_em')
+      .order('created_at').order('id').range(de, ate), 'cliente_contatos')
+  } catch (e) {
+    if (!(e instanceof Error && colunaAusente({ message: e.message }))) throw e
+    semS69 = true
+    linhas = await lerSeExistir<Row>((de, ate) => db.from('cliente_contatos').select('cliente_id, corretora, data, nota, criado_por_nome, created_at')
+      .order('created_at').order('id').range(de, ate), 'cliente_contatos')
+  }
+  if (!linhas) semS69 = true   // sem a tabela dos contatos não há onde gravar resultado
+  const contatos = (linhas ?? []).map<ContatoLido>(r => {
+    const resultado = semS69 ? null : resultadoValido(r.resultado)
+    return {
+      id: semS69 ? null : str(r.id), cliente_id: String(r.cliente_id), corretora: String(r.corretora), data: String(r.data).slice(0, 10),
+      nota: str(r.nota), criado_por_nome: str(r.criado_por_nome), created_at: str(r.created_at),
+      resultado, resultadoEm: resultado ? str(r.resultado_em)?.slice(0, 10) ?? null : null,
+    }
+  })
+  return { contatos, semS69 }
 })
 
 // As datas de contato de cada cliente na corretora (é o que a rodada conta)
 const datasDeContato = cache(async (corretora: Corretora): Promise<Map<string, string[]>> =>
-  datasPorCliente((await contatosDeClientes()).filter(c => c.corretora === corretora)))
+  datasPorCliente((await contatosDeClientes()).contatos.filter(c => c.corretora === corretora)))
 
-// O retorno combinado de cada cliente na corretora (cliente_corretora.proximo_contato, S59), que só a ficha
-// preenche. Antes da S59 a coluna não existe: ninguém tem retorno.
+// O retorno combinado de cada cliente na corretora (cliente_corretora.proximo_contato, S59), que a ficha e,
+// com a S69, os atalhos de "Chamar de novo" da lista preenchem. Antes da S59 a coluna não existe: ninguém tem retorno.
 const retornosCombinados = cache(async (corretora: Corretora): Promise<Map<string, string>> => {
   const { db } = await equipe()
   try {
@@ -140,19 +159,31 @@ async function leituraDeApoio<T>(leitura: () => Promise<T>, vazio: T, contexto: 
 // outra corretora (só as que quem está logado pode ver) e o da tela de Leads.
 const base = cache(async (corretora: Corretora, mesPadrao: string) => {
   const { profile } = await equipe()
-  const [clientes, todos, marcas, responsaveis, retornos, peloLead] = await Promise.all([
+  const [clientes, lidos, marcas, responsaveis, retornos, peloLead] = await Promise.all([
     listaAtual(corretora, mesPadrao), contatosDeClientes(), lerMarcas(corretora), responsaveisAtivos(),
     leituraDeApoio(() => retornosCombinados(corretora), new Map<string, string>(), 'os retornos combinados'),
     leituraDeApoio(() => contatosPeloLead(), new Map<string, string[]>(), 'os contatos pelo lead'),
   ])
+  const todos = lidos.contatos
   const daqui = todos.filter(c => c.corretora === corretora)
   const deFora = new Map<string, ContatoDeFora[]>()
   const guardar = (id: string, c: ContatoDeFora) => { const x = deFora.get(id); if (x) x.push(c); else deFora.set(id, [c]) }
   for (const c of todos) if (c.corretora !== corretora && isCorretora(c.corretora) && podeVerCorretora(profile, c.corretora)) guardar(c.cliente_id, { data: c.data, onde: c.corretora })
   for (const [id, datas] of peloLead.dados) for (const data of datas) guardar(id, { data, onde: ONDE_LEAD })
+  // S69: o resultado de cada contato desta corretora, na ordem em que foram gravados. Sem ela a lista é montada
+  // sem isto e nenhuma linha tem resultado.
+  let resultados: Map<string, ContatoComResultado[]> | undefined
+  if (!lidos.semS69) {
+    resultados = new Map()
+    for (const c of daqui) {
+      if (!c.id) continue
+      const x = resultados.get(c.cliente_id), contato = { id: c.id, data: c.data, resultado: c.resultado, resultadoEm: c.resultadoEm }
+      if (x) x.push(contato); else resultados.set(c.cliente_id, [contato])
+    }
+  }
   return {
-    ...montarParaChamar(clientes, datasPorCliente(daqui), marcas.marcas, { retornos: retornos.dados, deFora }), semS63: marcas.semS63, responsaveis, hoje: hojeIso(),
-    semApoio: retornos.falhou || peloLead.falhou,
+    ...montarParaChamar(clientes, datasPorCliente(daqui), marcas.marcas, { retornos: retornos.dados, deFora, resultados }), semS63: marcas.semS63, responsaveis, hoje: hojeIso(),
+    semApoio: retornos.falhou || peloLead.falhou, semS69: lidos.semS69,
     registros: daqui.map<RegistroDeContato>(c => ({ nota: c.nota, criado_por_nome: c.criado_por_nome, created_at: c.created_at })),
   }
 })
@@ -166,6 +197,7 @@ export type DadosParaChamar = {
   responsaveis: string[]          // todos os nomes ativos (para achar quem está logado: ativacaoPadrao)
   registros: RegistroDeContato[]  // nota, quem gravou e quando, de cada contato da corretora (ultimoRegistroEmLote); não vai para o navegador
   semApoio: boolean               // os retornos combinados ou os contatos pelo lead não puderam ser lidos agora: a lista saiu sem eles
+  semS69: boolean                 // o resultado do contato ainda não está no banco: a lista e a tela ficam como eram
   usuario: string                 // nome de quem está logado
   hoje: string                    // dia de Brasília
 }
@@ -178,7 +210,7 @@ export async function dadosParaChamar(corretora: Corretora, mesPadrao: MesRef): 
   return {
     paraChamar: b.paraChamar, perdidos: b.perdidos, semS63: b.semS63,
     atendentes: b.responsaveis.filter(r => r.atende_clientes).map(r => r.nome),
-    responsaveis: b.responsaveis.map(r => r.nome), registros: b.registros, semApoio: b.semApoio,
+    responsaveis: b.responsaveis.map(r => r.nome), registros: b.registros, semApoio: b.semApoio, semS69: b.semS69,
     usuario: profile.nome, hoje: b.hoje,
   }
 }
@@ -232,14 +264,14 @@ async function diasParadoDaCorretora(db: Admin, corretora: Corretora): Promise<n
 }
 
 // Quem está no campo "Campanha de ativação" hoje e desde quando, por cliente
-async function vinculosDeHoje(db: Admin, corretora: Corretora): Promise<Map<string, VinculoAtivador>> {
+export async function vinculosDeHoje(db: Admin, corretora: Corretora): Promise<Map<string, VinculoAtivador>> {
   const linhas = await todasAsLinhas<Row>((de, ate) => db.from('cliente_corretora').select('cliente_id, ativador, ativador_desde')
     .eq('corretora', corretora).not('ativador', 'is', null).order('cliente_id').range(de, ate), 'cliente_corretora')
   return new Map(linhas.map(r => [String(r.cliente_id), { ativador: limpo(r.ativador), ativador_desde: str(r.ativador_desde)?.slice(0, 10) ?? null }]))
 }
 
 // Os períodos de cada responsável (S64, opcional). Sem a tabela: null, e vale só o par de hoje.
-async function historicoDoResponsavel(db: Admin, corretora: Corretora): Promise<PeriodoAtivador[] | null> {
+export async function historicoDoResponsavel(db: Admin, corretora: Corretora): Promise<PeriodoAtivador[] | null> {
   const linhas = await lerSeExistir<Row>((de, ate) => db.from('ativador_historico').select('cliente_id, ativador, desde, ate')
     .eq('corretora', corretora).order('id').range(de, ate), 'ativador_historico')
   return linhas && linhas.map(r => ({ cliente_id: String(r.cliente_id), ativador: String(r.ativador ?? ''), desde: str(r.desde), ate: str(r.ate) }))

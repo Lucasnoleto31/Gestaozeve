@@ -17,6 +17,10 @@
 // o dia de chamar de novo, para a lista não mandar chamar hoje quem acabou de ser chamado por outro
 // caminho. Não entra na contagem da rodada (contatosDaRodada não muda), não põe ninguém em Para decidir e
 // não tira ninguém da base antiga.
+// O resultado do contato (S69, 29/11/2026: "um campo opcional 'Resultado' com lista fechada") entra na regra
+// em dois pontos, e só para quem tem resultado informado (antes da S69, ninguém): muda a espera até chamar de
+// novo, e "não quer operar" e "número incorreto" levam o cliente para Para decidir. O retorno combinado
+// continua mandando em tudo, e a contagem dos contatos da rodada não muda.
 // Só funções puras (testes em chamarHoje.test.ts); quem lê o banco é consultasAtivacao.ts.
 import { CORRETORA_LABEL, isCorretora, type Corretora } from '@/lib/corretoras'
 import { fmtNum } from '@/lib/format'
@@ -27,6 +31,7 @@ import {
   FILTRO_SEM, FILTRO_TODOS, GRUPOS_DA_LISTA, ONDE_LEAD, SEM_RESPONSAVEL_PELA_ATIVACAO, aposContato, nomeNoFiltro, temContatoHoje,
   type GrupoDaLista, type LinhaParaChamar, type TipoNaLista,
 } from './ativacao'
+import { resultadoCurto, type ResultadoDoContato } from './origens'
 
 // ── Os prazos ───────────────────────────────────────────────────────────────
 export const ESPERA_ATE_O_TERCEIRO = 3     // dias úteis entre um contato e o seguinte, até o terceiro contato
@@ -37,6 +42,13 @@ export const DIAS_CONTA_NOVA = 14          // conta migrada há até tantos dias
 // Quem nunca foi chamado e está parado há mais tempo que isto é base antiga, não trabalho de hoje: na
 // Genial, 1.381 dos 1.383 da lista nunca tiveram contato e 708 migraram há mais de um ano.
 export const DIAS_BASE_ANTIGA: Record<TipoNaLista, number> = { nunca: 60, parou: 90 }
+// S69: a espera quando o contato tem resultado informado, em dias úteis contados do dia em que o resultado foi
+// informado. Quem respondeu que vai operar é chamado de novo logo, para conferir; a dúvida ou o problema, no
+// dia útil seguinte; quem está sem margem ou parou por prejuízo, só depois de duas semanas. "Sem resposta" e
+// o contato sem resultado ficam na espera de sempre (esperaDepoisDe, contada do último contato).
+export const ESPERA_DO_RESULTADO: Partial<Record<ResultadoDoContato, number>> = { vai_operar: 2, duvida: 1, sem_margem: 10, prejuizo: 10 }
+// Com estes dois não há por que insistir: o cliente vai para Para decidir, seja qual for a contagem
+export const RESULTADOS_PARA_DECIDIR: readonly ResultadoDoContato[] = ['nao_quer', 'numero_incorreto']
 
 export const ROTULO_DO_GRUPO: Record<GrupoDaLista, string> = {
   hoje: 'Chamar hoje', chamados: 'Já chamados', decidir: 'Para decidir', antiga: 'Base antiga sem contato',
@@ -48,6 +60,11 @@ export const APOIO_DO_GRUPO: Record<GrupoDaLista, string> = {
   decidir: `${CONTATOS_PARA_DECIDIR} contatos ou mais e mais de ${DIAS_PARA_DECIDIR} dias sem operar: saíram de Chamar hoje. Marque como perdido ou, se a conversa continua, combine o retorno na ficha`,
   antiga: `sem contato registrado: migraram há mais de ${DIAS_BASE_ANTIGA.nunca} dias ou pararam há mais de ${DIAS_BASE_ANTIGA.parou}`,
 }
+// Com o resultado do contato no banco (S69), Para decidir tem a segunda entrada e o retorno também se combina
+// pela linha. Sem a S69 valem os textos de cima, como sempre foram.
+export const APOIO_DE_DECIDIR_COM_RESULTADO = `${CONTATOS_PARA_DECIDIR} contatos ou mais e mais de ${DIAS_PARA_DECIDIR} dias sem operar, ou o cliente disse que não quer operar, ou o número está incorreto: saíram de Chamar hoje. Marque como perdido ou combine o retorno, pelo resultado do contato ou na ficha`
+export const apoioDoGrupo = (g: GrupoDaLista, comResultado: boolean): string =>
+  (comResultado && g === 'decidir' ? APOIO_DE_DECIDIR_COM_RESULTADO : APOIO_DO_GRUPO[g])
 
 // "Dias úteis" é o do sistema inteiro: segunda a sexta, sem lista de feriados (o feriado conta como dia útil).
 // Data que não é data (o campo da ficha aceita ano digitado com dois dígitos, "0026-11-27") volta como veio:
@@ -70,6 +87,7 @@ export type QuandoChamar = {
   retorno: string | null     // retorno combinado que ainda vale (posterior ao último contato)
   chamarEm: string | null    // o dia de chamar de novo; null = nunca chamado por aqui, ou o grupo não tem data (decidir, antiga)
   idade: number | null       // dias sem operar: desde a migração (quem nunca operou) ou desde o último giro (quem parou)
+  porResultado: ResultadoDoContato | null   // S69: o resultado que decidiu o grupo ou o dia; null = a regra de sempre
 }
 
 // Há quantos dias o cliente está sem operar. Quem parou usa o número da coluna Situação (até o último dia
@@ -89,29 +107,43 @@ function ehBaseAntiga(l: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultim
   return dias != null && dias > DIAS_BASE_ANTIGA.parou
 }
 
-type LinhaDaRegra = Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro' | 'dias_sem_giro' | 'contatos' | 'ultimoContato' | 'primeiroContato' | 'proximo' | 'foraUltimo'>
+type LinhaDaRegra = Pick<LinhaParaChamar,
+  'tipo' | 'data_migracao' | 'ultimo_giro' | 'dias_sem_giro' | 'contatos' | 'ultimoContato' | 'primeiroContato' | 'proximo' | 'foraUltimo' | 'resultado' | 'resultadoEm'>
 
 // Em que grupo o cliente está hoje e quando é para chamar de novo. Na ordem:
 //  1. retorno combinado que ainda vale manda: vencido ou de hoje, Chamar hoje; futuro, Já chamados;
-//  2. 5 contatos ou mais na rodada e mais de 30 dias sem operar: Para decidir (não depende da data: sai
+//  2. (S69) o resultado que vale é "não quer operar" ou "número incorreto": Para decidir, seja qual for a
+//     contagem (sai marcando como perdido, combinando um retorno ou quando alguém informa outro resultado);
+//  3. 5 contatos ou mais na rodada e mais de 30 dias sem operar: Para decidir (não depende da data: sai
 //     deste grupo marcando como perdido, combinando um retorno ou quando o cliente opera);
-//  3. nunca chamado por aqui: a base antiga, quando já passou do prazo dela; senão Chamar hoje, a não ser
+//  4. nunca chamado por aqui: a base antiga, quando já passou do prazo dela; senão Chamar hoje, a não ser
 //     que um contato de fora ainda esteja segurando (Já chamados até o fim da espera);
-//  4. senão, o último contato conhecido mais a espera em dias úteis: vencida, Chamar hoje; a vencer, Já chamados.
+//  5. senão, o último contato conhecido mais a espera em dias úteis: vencida, Chamar hoje; a vencer, Já chamados.
+//     (S69) Com resultado que tem espera própria (ESPERA_DO_RESULTADO), ela conta do dia em que o resultado
+//     foi informado: sem contato mais novo que esse dia, é ela que vale, mesmo mais curta; com contato mais
+//     novo, vale a data mais distante entre as duas. "Sem resposta" não muda nada.
 export function quandoChamar(l: LinhaDaRegra, hoje: string): QuandoChamar {
   const daqui = l.ultimoContato, fora = l.foraUltimo
   const deFora = fora != null && (daqui == null || fora > daqui)
   const ultimo = deFora ? fora : daqui
   const retorno = l.proximo && (ultimo == null || l.proximo > ultimo) ? l.proximo : null
-  const comum = { ultimo, deFora, retorno, idade: diasSemOperar(l, hoje) }
+  const comum = { ultimo, deFora, retorno, idade: diasSemOperar(l, hoje), porResultado: null }
   if (retorno) return { ...comum, grupo: retorno > hoje ? 'chamados' : 'hoje', chamarEm: retorno }
+  if (l.resultado && RESULTADOS_PARA_DECIDIR.includes(l.resultado)) return { ...comum, grupo: 'decidir', chamarEm: null, porResultado: l.resultado }
   if (l.contatos >= CONTATOS_PARA_DECIDIR && comum.idade != null && comum.idade > DIAS_PARA_DECIDIR) return { ...comum, grupo: 'decidir', chamarEm: null }
   if (daqui == null && ehBaseAntiga(l, hoje)) return { ...comum, grupo: 'antiga', chamarEm: null }
   if (ultimo == null) return { ...comum, grupo: 'hoje', chamarEm: null }
-  const chamarEm = somarDiasUteis(ultimo, esperaDepoisDe(l.contatos))
-  if (chamarEm > hoje) return { ...comum, grupo: 'chamados', chamarEm }
+  const deSempre = somarDiasUteis(ultimo, esperaDepoisDe(l.contatos))
+  const espera = l.resultado ? ESPERA_DO_RESULTADO[l.resultado] : undefined
+  let chamarEm = deSempre
+  if (espera != null && l.resultadoEm) {
+    const peloResultado = somarDiasUteis(l.resultadoEm, espera)
+    chamarEm = ultimo > l.resultadoEm && deSempre > peloResultado ? deSempre : peloResultado
+  }
+  const porResultado = chamarEm !== deSempre ? l.resultado : null
+  if (chamarEm > hoje) return { ...comum, grupo: 'chamados', chamarEm, porResultado }
   // vencido: quem nunca foi chamado por aqui volta a ser "sem contato" (a espera era só a do contato de fora)
-  return { ...comum, grupo: 'hoje', chamarEm: daqui == null ? null : chamarEm }
+  return { ...comum, grupo: 'hoje', chamarEm: daqui == null ? null : chamarEm, porResultado }
 }
 
 // ── A ordem dentro de cada grupo ────────────────────────────────────────────
@@ -215,9 +247,24 @@ export function fraseDaLista(d: { numeros: NumerosDaLista; filtro: string; corre
 
 // ── A linha ─────────────────────────────────────────────────────────────────
 // "A linha atualiza na hora": o contato de hoje entra na rodada, vira o primeiro se não havia nenhum, e o
-// retorno combinado que já venceu cai (é o que a função do banco faz ao registrar sem próximo contato)
-export const aposContatoNaLista = (l: LinhaParaChamar, hoje: string): LinhaParaChamar =>
-  ({ ...aposContato(l, hoje), primeiroContato: l.primeiroContato ?? hoje, proximo: l.proximo && l.proximo <= hoje ? null : l.proximo })
+// retorno combinado que já venceu cai (é o que a função do banco faz ao registrar sem próximo contato).
+// S69: o contato novo passa a ser o último da rodada. O id dele só chega com a lista seguinte do servidor
+// (até lá a linha não tem onde informar o resultado); o resultado que foi junto passa a valer, informado
+// hoje. Sem resultado, o que valia continua valendo: contato posterior sem resultado não apaga o resultado.
+export const aposContatoNaLista = (l: LinhaParaChamar, hoje: string, resultado: ResultadoDoContato | null = null): LinhaParaChamar => ({
+  ...aposContato(l, hoje), primeiroContato: l.primeiroContato ?? hoje, proximo: l.proximo && l.proximo <= hoje ? null : l.proximo,
+  ultimoId: null, ultimoResultado: resultado, ...(resultado ? { resultado, resultadoEm: hoje } : null),
+})
+
+// S69, "informar depois, com um toque": o resultado informado (ou tirado, com null) no último contato da
+// rodada. Informado, passa a valer com a data de hoje. Tirado, a linha fica sem resultado se o que valia era
+// o desse contato; se havia outro informado antes dele, quem diz é a lista seguinte do servidor.
+// O mesmo resultado de novo não muda nada (no banco também não: o dia em que foi informado fica).
+export function aposResultadoNaLista(l: LinhaParaChamar, resultado: ResultadoDoContato | null, hoje: string): LinhaParaChamar {
+  if (resultado === l.ultimoResultado) return l
+  if (resultado) return { ...l, ultimoResultado: resultado, resultado, resultadoEm: hoje }
+  return { ...l, ultimoResultado: null, ...(l.resultado === l.ultimoResultado ? { resultado: null, resultadoEm: null } : null) }
+}
 
 // '26/11'; com o ano quando não é o de hoje ('26/11/25'), como a coluna Contatos faz
 const diaCurto = (iso: string, hoje: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}${iso.slice(0, 4) !== hoje.slice(0, 4) ? `/${iso.slice(2, 4)}` : ''}`
@@ -237,8 +284,13 @@ export const ondeFoi = (onde: string | null | undefined): string =>
 // `grupoNaTela` = o grupo em que a linha está desenhada (a ordem fica guardada enquanto a pessoa trabalha);
 // `saiu` = o cliente já não está na lista que o servidor mandou (operou, foi marcado ou mudou de
 // responsável); `porContaNova` = a linha está na lista de uma pessoa só por ser conta nova sem responsável.
+// Com o resultado do contato (S69) a linha ganha, por último, o botão do resultado do último contato da
+// rodada (`acao: 'resultado'`): "informar resultado" ou o resultado que ele já tem ("vai operar"). Esse
+// botão já diz o porquê quando é o resultado dele que muda a regra ("chamar de novo seg 14/12 · sem margem
+// agora"). Só quando o resultado que vale veio de um contato anterior a linha o diz por extenso, com o dia
+// ("sem margem agora em 20/11"): nenhum aviso repete o outro.
 export type TomDoAviso = 'feito' | 'alerta' | 'neutro'
-export type AvisoDaLinha = { texto: string; tom: TomDoAviso }
+export type AvisoDaLinha = { texto: string; tom: TomDoAviso; acao?: 'resultado' }
 export type EstadoDaLinha = { feita: boolean; avisos: AvisoDaLinha[]; q: QuandoChamar }
 // quantos dias antes de sair da lista a conta nova sem responsável passa a avisar
 const AVISAR_SAIDA_COM = 3
@@ -252,12 +304,18 @@ export function estadoDaLinha(l: LinhaParaChamar, hoje: string, d: { grupoNaTela
   // estava em Chamar hoje e deixou de estar enquanto a tela ficou aberta (um registro chegou, um retorno foi combinado)
   const saiuDeHoje = d.grupoNaTela === 'hoje' && q.grupo !== 'hoje'
   const feita = chamadoHoje || saiuDeHoje
+  // S69: o resultado que mudou a regra, por extenso, só quando não é o do último contato (o botão do fim da linha)
+  const porque = q.porResultado && q.porResultado !== l.ultimoResultado
+    ? `${resultadoCurto(q.porResultado)}${l.resultadoEm ? ` em ${diaCurto(l.resultadoEm, hoje)}` : ''}` : null
   let disseOUltimo = false
   if (chamadoHoje) { avisos.push({ texto: `✓ chamado hoje${q.deFora && lugar ? ` ${lugar}` : ''}`, tom: 'feito' }); disseOUltimo = true }
   else if (saiuDeHoje && q.grupo === 'chamados' && q.ultimo != null && !q.retorno) {
     avisos.push({ texto: `✓ chamado ${rotuloDia(q.ultimo, hoje)}${q.deFora && lugar ? ` ${lugar}` : ''}`, tom: 'feito' }); disseOUltimo = true
   }
-  if (saiuDeHoje && q.grupo === 'decidir') avisos.push({ texto: 'agora em Para decidir', tom: 'neutro' })
+  // (S69) quem foi para Para decidir pelo resultado com a tela aberta diz para onde foi, esteja desenhado onde estiver
+  const mudouPeloResultado = q.porResultado != null && d.grupoNaTela != null && d.grupoNaTela !== 'decidir'
+  if (q.grupo === 'decidir' && (saiuDeHoje || mudouPeloResultado)) avisos.push({ texto: 'agora em Para decidir', tom: 'neutro' })
+  if (q.grupo === 'decidir' && porque) avisos.push({ texto: porque, tom: 'neutro' })
   if (d.whatsAbertoAs && !temContatoHoje(l, hoje)) avisos.push({ texto: `WhatsApp aberto às ${d.whatsAbertoAs} · falta registrar`, tom: 'alerta' })
   // a conta nova sem responsável deixa a lista das pessoas no 15º dia: avisa quando o dia de chamar de novo
   // já cai fora, ou quando faltam poucos dias
@@ -265,6 +323,7 @@ export function estadoDaLinha(l: LinhaParaChamar, hoje: string, d: { grupoNaTela
   const vaiSair = saiEm != null && (saiEm <= somarDias(hoje, AVISAR_SAIDA_COM) || (q.grupo === 'chamados' && q.chamarEm != null && q.chamarEm >= saiEm))
   if (q.grupo === 'chamados' && q.chamarEm && !(vaiSair && saiEm != null && q.chamarEm >= saiEm)) {
     avisos.push({ texto: q.retorno ? `retorno combinado: ${diaComSemana(q.chamarEm)}` : `chamar de novo ${diaComSemana(q.chamarEm)}`, tom: 'neutro' })
+    if (porque) avisos.push({ texto: porque, tom: 'neutro' })
   } else if (q.grupo === 'hoje' && !feita) {
     if (q.retorno) avisos.push({ texto: q.retorno >= hoje ? `retorno combinado: ${diaComSemana(q.retorno)}` : `retorno combinado venceu ${diaComSemana(q.retorno)}`, tom: 'alerta' })
     else if (l.contatos === 0 && l.tipo === 'nunca' && l.data_migracao && diasEntre(l.data_migracao.slice(0, 10), hoje) <= DIAS_CONTA_NOVA) avisos.push({ texto: 'conta nova', tom: 'neutro' })
@@ -277,6 +336,8 @@ export function estadoDaLinha(l: LinhaParaChamar, hoje: string, d: { grupoNaTela
       ? { texto: `${fmtNum(l.foraContatos)} contatos ${lugar}, o último em ${diaCurto(l.foraUltimo, hoje)}`, tom: l.foraContatos >= CONTATOS_PARA_DECIDIR ? 'alerta' : 'neutro' }
       : { texto: `último contato ${lugar} em ${diaCurto(l.foraUltimo, hoje)}`, tom: 'neutro' })
   }
+  // S69: o botão do resultado do último contato da rodada, sempre por último (só existe quando há esse contato e a S69 no banco)
+  if (l.ultimoId) avisos.push({ texto: l.ultimoResultado ? resultadoCurto(l.ultimoResultado) : 'informar resultado', tom: 'neutro', acao: 'resultado' })
   return { feita, avisos, q }
 }
 
@@ -284,6 +345,14 @@ export function estadoDaLinha(l: LinhaParaChamar, hoje: string, d: { grupoNaTela
 export function textoChamarDeNovo(l: LinhaParaChamar, hoje: string): string {
   const q = quandoChamar(l, hoje)
   return q.grupo === 'chamados' && q.chamarEm && !q.retorno ? `Chamar de novo ${diaComSemana(q.chamarEm)}.` : ''
+}
+
+// S69, os três atalhos de "Chamar de novo" da janela do resultado. Gravam o retorno combinado (S59), o mesmo
+// da ficha: o próximo dia útil, 3 dias úteis, e 7 dias corridos (se cair no fim de semana, o dia útil seguinte).
+export function atalhosDeRetorno(hoje: string): { rotulo: string; dia: string }[] {
+  let semana = somarDias(hoje, 7)
+  for (let voltas = 7; !ehDiaUtil(semana) && voltas > 0; voltas--) semana = somarDias(semana, 1)
+  return [{ rotulo: 'amanhã', dia: somarDiasUteis(hoje, 1) }, { rotulo: 'em 3 dias', dia: somarDiasUteis(hoje, 3) }, { rotulo: 'em 1 semana', dia: semana }]
 }
 
 // ── A ordem guardada ────────────────────────────────────────────────────────

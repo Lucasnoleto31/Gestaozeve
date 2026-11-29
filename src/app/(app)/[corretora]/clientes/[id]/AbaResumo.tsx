@@ -22,7 +22,7 @@ import { Panel } from '@/components/ui/Panel'
 import { Dica } from '@/components/ui/Dica'
 import { BarraCelula, LinhaVazia, TRACO, dataCurta, n0, r0, rCurto } from '@/components/gestao/Celulas'
 import { GraficoSeries } from '@/components/gestao/Graficos'
-import { ContatosCliente } from './ContatosCliente'
+import { ContatosDaFicha } from './ContatosDaFicha'
 import { LeadDeOrigem, ListaPendencias, SEM_BARRA_NO_CELULAR, diaDaSemana, type Ficha, type Pendencia } from './comum'
 
 const ULTIMOS_DIAS = 8
@@ -103,7 +103,7 @@ export function AbaResumo({ ctx, id, ficha, contexto360, leads, contatos, giro, 
 
       <div className="min-w-0 space-y-5 xl:row-span-2">
         <div id="contatos" className="scroll-mt-24">
-          <ContatosCliente corretora={corretora} clienteId={id} nome={cadastro?.nome ?? ''} ativador={resumo?.ativador ?? null} contatos={contatos} retorno={ficha.manual.proximo_contato} />
+          <ContatosDaFicha corretora={corretora} clienteId={id} nome={cadastro?.nome ?? ''} ativador={resumo?.ativador ?? null} contatos={contatos} retorno={ficha.manual.proximo_contato} />
         </div>
 
         {leads.length > 0 && <LeadDeOrigem leads={leads} />}

@@ -18,6 +18,15 @@
 // contato" para o cliente errado, e esta página não desfaz contato. Quem reorganiza é o "Atualizar a lista".
 // Celular (DESIGN.md §8): o nome com o WhatsApp ao lado, uma linha de apoio (situação · contatos), o aviso da
 // linha e os dois botões, meia largura cada; os grupos viram etiquetas e os filtros sobem na folha.
+// O resultado do contato (S69, 29/11/2026: "um campo opcional 'Resultado' com lista fechada [...] o registro
+// com um clique continua funcionando"). Tudo o que é dele só existe com `comResultado`; sem a S69 a linha é
+// a de antes, com as mesmas classes. Com ela: o seletor "Resultado" (aria-label; depois da Nota no Tab; Enter
+// nele não registra) vai junto no "Registrar contato" e é limpo depois, como a nota; e a linha que tem contato
+// nesta rodada ganha, no fim dos avisos, o botão do resultado do último contato ("informar resultado", ou o
+// resultado que ele já tem), que abre a janela "Resultado do contato". Nenhum desses textos repete o de um
+// botão que a rotina procura, e um clique em "Registrar contato" continua registrando sem pergunta nova.
+// A coluna das ações não alarga: até 1535 px os dois campos ficam em cima dos botões (a largura sai dos
+// botões); só de 1536 px em diante vai tudo numa linha.
 import Link from 'next/link'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
 import { useRouter } from 'next/navigation'
@@ -35,18 +44,20 @@ import { buttonClasses } from '@/components/ui/buttonStyles'
 import { Resumo } from '@/components/gestao/Resumo'
 import { SelectParam } from '@/components/gestao/Filtros'
 import { MotivoPerda } from '@/components/gestao/MotivoPerda'
+import { JanelaDoResultado, OpcoesDeResultado, TIRANDO_RESULTADO, TIRANDO_RETORNO } from '@/components/gestao/ResultadoContato'
 import { LinhaVazia } from '@/components/gestao/Celulas'
-import { registrarContato } from '@/lib/gestao/acoesFila'
+import { agendarContato, definirResultadoContato, registrarContato } from '@/lib/gestao/acoesFila'
 import { marcarPerdido, trocarResponsavelAtivacao } from '@/lib/gestao/acoesAtivacao'
 import {
   FILTRO_SEM, FILTRO_TODOS, SEM_RESPONSAVEL_PELA_ATIVACAO, abaAtivacao, grupoAtivacao, hrefAtivacao, nomeNoFiltro, situacaoAtivacao,
   temContatoHoje, textoContatos, textoResponsavel, type GrupoDaLista, type LinhaParaChamar, type TipoNaLista,
 } from '@/lib/gestao/ativacao'
 import {
-  APOIO_DO_GRUPO, ROTULO_DO_GRUPO, aposContatoNaLista, avisoDaAutomacao, ehPessoa, estadoDaLinha, fraseDaLista, linhasNaTela, naListaDe, numerosDaLista,
-  planoDaLista, textoChamarDeNovo, type ItemDoPlano, type LinhaNaTela, type TomDoAviso,
+  CONTATOS_PARA_DECIDIR, DIAS_PARA_DECIDIR, ESPERA_DO_RESULTADO, ROTULO_DO_GRUPO, apoioDoGrupo, aposContatoNaLista, aposResultadoNaLista, avisoDaAutomacao, ehPessoa,
+  estadoDaLinha, fraseDaLista, linhasNaTela, naListaDe, numerosDaLista, planoDaLista, quandoChamar, textoChamarDeNovo, type ItemDoPlano, type LinhaNaTela, type TomDoAviso,
 } from '@/lib/gestao/chamarHoje'
-import { MOTIVOS_PERDIDO_CLIENTE } from '@/lib/gestao/origens'
+import { diaComSemana } from '@/lib/gestao/contatos'
+import { MOTIVOS_PERDIDO_CLIENTE, motivoDoResultado, resultadoValido, rotuloDoResultado, type ResultadoDoContato } from '@/lib/gestao/origens'
 import { linkTelefone } from '@/lib/gestao/fila'
 import { telefoneCurto } from '@/lib/gestao/listaClientes'
 import { mesCurto, type MesRef } from '@/lib/gestao/meses'
@@ -71,6 +82,16 @@ const DICA_DO_CARTAO: Record<'hoje' | 'chamados' | 'decidir', string> = {
   chamados: 'Quem já teve contato e ainda está na espera: 3 dias úteis depois de cada contato até o terceiro, 5 do quarto em diante, ou até o retorno combinado na ficha.',
   decidir: '5 contatos ou mais nesta rodada e mais de 30 dias sem operar. Saem de Chamar hoje até alguém decidir: marcar como perdido ou combinar um retorno na ficha.',
 }
+// S69: o que os textos de cima ganham com o resultado do contato no banco (sem ela, valem como estão): a
+// segunda entrada de Para decidir e a espera que depende do resultado
+const ESPERAS_DO_RESULTADO = `${ESPERA_DO_RESULTADO.vai_operar} dias úteis para quem respondeu que vai operar, ${ESPERA_DO_RESULTADO.duvida} para dúvida ou problema e ${ESPERA_DO_RESULTADO.sem_margem} para sem margem ou prejuízo, contados do dia em que o resultado foi informado`
+const DICA_LISTA_COM_RESULTADO = `${DICA_LISTA} Com o resultado do contato: quem disse que não quer operar, ou está com o número incorreto, também vai para Para decidir; e a espera muda para ${ESPERAS_DO_RESULTADO}.`
+const DICA_CONTATOS_COM_RESULTADO = `${DICA_CONTATOS} O último item é o resultado do último contato: um toque informa ou muda.`
+const DICA_DO_CARTAO_COM_RESULTADO: typeof DICA_DO_CARTAO = {
+  hoje: DICA_DO_CARTAO.hoje,
+  chamados: `${DICA_DO_CARTAO.chamados} O resultado do contato muda a espera: ${ESPERAS_DO_RESULTADO}.`,
+  decidir: `${CONTATOS_PARA_DECIDIR} contatos ou mais nesta rodada e mais de ${DIAS_PARA_DECIDIR} dias sem operar, ou o cliente disse que não quer operar, ou o número está incorreto. Saem de Chamar hoje até alguém decidir: marcar como perdido ou combinar um retorno, pelo resultado do contato ou na ficha.`,
+}
 const COR_DO_AVISO: Record<TomDoAviso, string> = { feito: 'font-medium text-gain', alerta: 'font-medium text-warn', neutro: 'text-fg-muted' }
 const SEM_RESPOSTA_DO_SERVIDOR = 'Sem resposta do servidor. Atualize a lista e confira antes de tentar de novo.'
 const clientes = (n: number) => `${fmtNum(n)} ${n === 1 ? 'cliente' : 'clientes'}`
@@ -82,8 +103,14 @@ const RELER_DEPOIS_DE = 3 * 60_000
 
 // O que foi feito nesta tela desde que o servidor mandou a lista (`base` = a lista que ele mandou): contatos
 // registrados e quem trocou de responsável. Vale só enquanto a lista é a mesma: a seguinte já traz a mudança.
-type Aqui = { base: unknown; contatos: Map<string, number>; ativador: Map<string, string> }
-const nadaAqui = (base: unknown): Aqui => ({ base, contatos: new Map(), ativador: new Map() })
+// `contatos` guarda o resultado que foi junto em cada contato registrado aqui (null = sem resultado; o
+// tamanho da lista é quantos foram). `resultado` e `retorno` são o que a janela do resultado gravou (S69): o
+// resultado do último contato da linha do servidor e o retorno combinado (null = tirado).
+type Aqui = {
+  base: unknown; contatos: Map<string, (ResultadoDoContato | null)[]>; ativador: Map<string, string>
+  resultado: Map<string, ResultadoDoContato | null>; retorno: Map<string, string | null>
+}
+const nadaAqui = (base: unknown): Aqui => ({ base, contatos: new Map(), ativador: new Map(), resultado: new Map(), retorno: new Map() })
 // A ordem e o grupo de cada linha, guardados no primeiro clique (ou na primeira releitura) com as linhas
 // daquele momento. null = a ordem de agora.
 type Fixo = { itens: ItemDoPlano[]; linhas: Map<string, LinhaParaChamar> }
@@ -147,7 +174,7 @@ function useFiltrosNoEndereco({ situacao, busca, grupo }: FiltrosDaLista, ocupad
 
 // A página remonta este componente quando o responsável do filtro ou o dia mudam (key): tudo o que é daqui
 // (ordem guardada, notas, o que foi feito) começa de novo com a lista nova.
-export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, hoje, mes, filtro, opcoes, ativacaoNoEndereco, atendentes, situacaoInicial, buscaInicial, grupoInicial, semPerdido, automacaoAte, lidaAs, semApoio }: {
+export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, hoje, mes, filtro, opcoes, ativacaoNoEndereco, atendentes, situacaoInicial, buscaInicial, grupoInicial, semPerdido, automacaoAte, lidaAs, semApoio, comResultado }: {
   linhas: Compacto<LinhaParaChamar>   // a lista de hoje de quem está no filtro (listaDe), em qualquer ordem
   ativadosNoMes: ReactNode            // o número do cartão "Ativados em <mês>": vem pronto do servidor e chega depois da lista
   corretora: Corretora
@@ -165,6 +192,7 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
   automacaoAte: { dia: string; hora: string } | null   // o registro mais recente feito em nome de outra pessoa (dia e hora de Brasília)
   lidaAs: string                      // a hora de Brasília em que o servidor leu esta lista
   semApoio: boolean                   // os retornos combinados ou os contatos pelo lead não puderam ser lidos agora
+  comResultado: boolean               // o resultado do contato (S69) está no banco; sem ele a linha fica como sempre foi
 }) {
   const router = useRouter()
   const { avisar } = useToast()
@@ -194,6 +222,12 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
   const [notaAberta, setNotaAberta] = useState<string | null>(null)
   const camposDeNota = useRef(new Map<string, HTMLInputElement>())
   useEffect(() => { if (notaAberta) camposDeNota.current.get(notaAberta)?.focus() }, [notaAberta])
+  // S69: o resultado escolhido em cada linha, ao lado da nota (vai junto no registro e é limpo depois, como ela)
+  const [resultados, setResultados] = useState<Record<string, string>>({})
+  // o cliente com a janela "Resultado do contato" aberta, e o que ela está gravando (o botão gira, os outros esperam)
+  const [informando, setInformando] = useState<LinhaParaChamar | null>(null)
+  const [gravandoResultado, setGravandoResultado] = useState<string | null>(null)
+  const [erroResultado, setErroResultado] = useState<string | null>(null)
   // o cliente que já tem contato de hoje e espera a resposta de "Registrar outro?"
   const [repetindo, setRepetindo] = useState<LinhaParaChamar | null>(null)
   const [perdendo, setPerdendo] = useState<LinhaParaChamar | null>(null)
@@ -211,7 +245,7 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
   // Com ação, janela ou releitura no ar a tela não começa outra ida ao servidor nem avisa o router do
   // endereço novo: duas releituras juntas, com um filtro recém-escrito no endereço, fazem o Next recarregar a
   // página inteira (perde a ordem guardada e as notas digitadas).
-  const ocupado = salvando.size > 0 || fechando || salvandoTroca || atualizando || relendo || !!repetindo || !!perdendo || !!trocando
+  const ocupado = salvando.size > 0 || fechando || salvandoTroca || !!gravandoResultado || atualizando || relendo || !!repetindo || !!perdendo || !!trocando || !!informando
   const ocupadoAgora = useRef(false)
   useEffect(() => { ocupadoAgora.current = ocupado }, [ocupado])
   useFiltrosNoEndereco({ situacao, busca, grupo }, ocupadoAgora)
@@ -234,8 +268,14 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
     for (const l of doServidor) {
       if (tiradas.has(l.cliente_id)) continue
       let x = l
+      // o que a janela do resultado gravou vale sobre a linha do servidor (é do último contato dela); os
+      // contatos registrados aqui vêm depois
+      const informado = aqui?.resultado.get(l.cliente_id)
+      if (informado !== undefined) x = aposResultadoNaLista(x, informado, hoje)
+      const retorno = aqui?.retorno.get(l.cliente_id)
+      if (retorno !== undefined) x = { ...x, proximo: retorno }
       // a ação devolve o total histórico do cliente; na rodada, cada contato daqui soma um
-      for (let i = aqui?.contatos.get(l.cliente_id) ?? 0; i > 0; i--) x = aposContatoNaLista(x, hoje)
+      for (const resultado of aqui?.contatos.get(l.cliente_id) ?? []) x = aposContatoNaLista(x, hoje, resultado)
       const novo = aqui?.ativador.get(l.cliente_id)
       out.push(novo ? { ...x, ativador: novo } : x)
     }
@@ -341,6 +381,15 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
     return () => { document.removeEventListener('visibilitychange', reler); window.removeEventListener('focus', reler); window.removeEventListener('online', reler) }
   }, [ocupado, planoDeAgora, atuais, router])
 
+  // S69: o resultado escolhido no seletor da linha (null = não informado; sem a S69 o seletor não existe)
+  const resultadoDaLinha = (id: string): ResultadoDoContato | null => (comResultado ? resultadoValido(resultados[id]) : null)
+  // O fim do aviso de um registro: o dia de chamar de novo ou, quando o resultado leva o cliente para lá
+  // (S69), que ele agora está em Para decidir
+  const oQueVemDepois = (depois: LinhaParaChamar): string => {
+    const q = quandoChamar(depois, hoje)
+    return q.grupo === 'decidir' && q.porResultado ? 'Agora em Para decidir.' : textoChamarDeNovo(depois, hoje)
+  }
+
   // `outroHoje` = a pessoa já respondeu "Registrar outro" na janela do segundo contato do dia
   const registrar = async (l: LinhaParaChamar, outroHoje = false) => {
     const id = l.cliente_id
@@ -349,19 +398,22 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
     if (!outroHoje && temContatoHoje(l, hoje)) { setRepetindo(l); return }
     setRepetindo(null)
     const baseNoClique = compacto
+    // S69: o resultado escolhido na linha vai junto; sem a S69 o campo não existe e nada vai
+    const resultado = resultadoDaLinha(id)
     guardarOrdem()
     setSalvando(s => new Set(s).add(id))
     try {
       // o mesmo registro do botão "Registrar contato" da ficha: a data de hoje, no nome de quem está logado
-      const r = await registrarContato({ tipo: 'cliente', id, corretora }, { nota: notas[id] ?? '' })
+      const r = await registrarContato({ tipo: 'cliente', id, corretora }, resultado ? { nota: notas[id] ?? '', resultado } : { nota: notas[id] ?? '' })
       if (!r.ok) { avisar({ titulo: 'Não consegui registrar o contato', detalhe: r.erro, tom: 'loss' }); return }
-      mexerAqui(baseNoClique, a => ({ ...a, contatos: new Map(a.contatos).set(id, (a.contatos.get(id) ?? 0) + 1) }))
+      mexerAqui(baseNoClique, a => ({ ...a, contatos: new Map(a.contatos).set(id, [...(a.contatos.get(id) ?? []), resultado]) }))
       setNotas(n => { const resto = { ...n }; delete resto[id]; return resto })
+      setResultados(x => { const resto = { ...x }; delete resto[id]; return resto })
       setNotaAberta(a => (a === id ? null : a))
       avisar({
         titulo: `Contato registrado · ${l.nome}`, tom: 'gain',
         detalhe: [
-          `${fmtNum(l.contatos + 1)}º contato desta rodada.`, textoChamarDeNovo(aposContatoNaLista(l, hoje), hoje),
+          `${fmtNum(l.contatos + 1)}º contato desta rodada.`, resultado ? `${rotuloDoResultado(resultado)}.` : '', oQueVemDepois(aposContatoNaLista(l, hoje, resultado)),
           // a conta nova que aparece na lista de uma pessoa sem ser dela: sem alguém no campo, ela sai da lista em 14 dias e a ativação não conta para ninguém
           ehPessoa(filtro) && !l.ativador ? 'Sem responsável pela ativação: atribua para a conta continuar na sua lista e o resultado contar.' : '',
         ].filter(Boolean).join(' '),
@@ -374,7 +426,9 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
     }
   }
 
-  const abrirPerda = (l: LinhaParaChamar) => { setPerdendo(l); setMotivo(''); setErroPerda(null) }
+  // S69: quando o resultado que vale é "número incorreto" ou "não quer operar", o motivo já abre escolhido (dá
+  // para mudar); sem resultado, ou com outro, abre vazio como sempre
+  const abrirPerda = (l: LinhaParaChamar) => { setPerdendo(l); setMotivo(motivoDoResultado(l.resultado)); setErroPerda(null) }
   const perder = async () => {
     if (!perdendo) return
     const l = perdendo
@@ -419,6 +473,53 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
   // o seletor começa em quem está no campo hoje, mesmo que a pessoa já não esteja entre os atendentes
   const nomesDaTroca = trocando?.ativador && !atendentes.includes(trocando.ativador) ? [trocando.ativador, ...atendentes] : atendentes
 
+  // S69, "informar depois, com um toque": a janela "Resultado do contato". Entra nos três mecanismos como as
+  // outras ações: a ordem é guardada antes, o que foi gravado vale na hora (aqui) e a tela fica ocupada até a
+  // resposta. O resultado vai para o último contato da rodada que a linha tinha quando a janela abriu.
+  const abrirResultado = (l: LinhaParaChamar) => { setInformando(l); setErroResultado(null) }
+  const informar = async (resultado: ResultadoDoContato | null) => {
+    if (!informando?.ultimoId || gravandoResultado) return
+    const l = informando, contato = informando.ultimoId, baseNoClique = compacto
+    const antes = porId.get(l.cliente_id) ?? l
+    guardarOrdem()
+    setGravandoResultado(resultado ?? TIRANDO_RESULTADO); setErroResultado(null)
+    try {
+      const r = await definirResultadoContato(corretora, l.cliente_id, contato, resultado)
+      if (!r.ok) { setErroResultado(r.erro); return }
+      const gravado = r.dados.resultado
+      mexerAqui(baseNoClique, a => ({ ...a, resultado: new Map(a.resultado).set(l.cliente_id, gravado) }))
+      if (gravado) avisar({ titulo: `Resultado informado · ${l.nome}`, detalhe: [`${rotuloDoResultado(gravado)}.`, oQueVemDepois(aposResultadoNaLista(antes, gravado, hoje))].filter(Boolean).join(' '), tom: 'gain' })
+      else avisar({ titulo: `Resultado tirado · ${l.nome}`, detalhe: 'O contato voltou a não informado.', tom: 'neutral' })
+      setInformando(null)
+    } catch {
+      setErroResultado(SEM_RESPOSTA_DO_SERVIDOR)
+    } finally {
+      setGravandoResultado(null)
+    }
+  }
+  // "Chamar de novo": grava (ou tira, com null) o retorno combinado, o mesmo da ficha
+  const combinarRetorno = async (dia: string | null) => {
+    if (!informando || gravandoResultado) return
+    const l = informando, baseNoClique = compacto
+    guardarOrdem()
+    setGravandoResultado(dia ?? TIRANDO_RETORNO); setErroResultado(null)
+    try {
+      const r = await agendarContato({ tipo: 'cliente', id: l.cliente_id, corretora }, dia)
+      if (!r.ok) { setErroResultado(r.erro); return }
+      const marcado = r.dados.proximo
+      mexerAqui(baseNoClique, a => ({ ...a, retorno: new Map(a.retorno).set(l.cliente_id, marcado) }))
+      if (marcado) avisar({ titulo: `Retorno combinado · ${l.nome}`, detalhe: `Chamar de novo ${diaComSemana(marcado)}.`, tom: 'gain' })
+      else avisar({ titulo: `Retorno tirado · ${l.nome}`, tom: 'neutral' })
+      setInformando(null)
+    } catch {
+      setErroResultado(SEM_RESPOSTA_DO_SERVIDOR)
+    } finally {
+      setGravandoResultado(null)
+    }
+  }
+  // a janela mostra a linha como está agora (com o que já foi feito aqui), não como estava quando abriu
+  const linhaDaJanela = informando ? porId.get(informando.cliente_id) ?? informando : null
+
   // a etiqueta do filtro no celular usa o nome da coluna em Clientes ("Ativação"), que é este mesmo campo
   const rotuloFiltro = filtro === FILTRO_SEM ? 'Sem responsável pela ativação' : `Ativação: ${filtro}`
   const ligados = (filtro !== FILTRO_TODOS ? 1 : 0) + (situacao ? 1 : 0)
@@ -444,7 +545,7 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
       <tr key={`abertura:${g}`} data-abertura={g}>
         <td colSpan={5} className="bg-surface-2 py-2 max-md:bg-transparent max-md:pb-0 max-md:pt-1">
           <span className="text-dense font-semibold text-fg">{ROTULO_DO_GRUPO[g]} · {fmtNum(noGrupo[g])}</span>
-          <span className="text-label font-normal text-fg-muted max-md:block"><span className="max-md:hidden"> · </span>{APOIO_DO_GRUPO[g]}{sobra && `; ${sobra}`}</span>
+          <span className="text-label font-normal text-fg-muted max-md:block"><span className="max-md:hidden"> · </span>{apoioDoGrupo(g, comResultado)}{sobra && `; ${sobra}`}</span>
         </td>
       </tr>
     )
@@ -457,8 +558,9 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
     const responsavelDoFiltro = ehPessoa(filtro) && nomeNoFiltro(l.ativador, filtro)
     const estado = estadoDaLinha(l, hoje, { grupoNaTela: g, whatsAbertoAs: whatsAbertos[l.cliente_id], saiu, porContaNova: ehPessoa(filtro) && !l.ativador })
     // celular: o campo da nota só aparece na linha em que foi aberto ou em que já se escreveu (mesmo que a
-    // pessoa apague tudo: o campo não some debaixo do dedo; só sai quando o contato é registrado)
-    const notaAVista = notaAberta === l.cliente_id || l.cliente_id in notas
+    // pessoa apague tudo: o campo não some debaixo do dedo; só sai quando o contato é registrado). Com a S69
+    // o seletor do resultado abre e fecha junto com ele.
+    const notaAVista = notaAberta === l.cliente_id || l.cliente_id in notas || l.cliente_id in resultados
     // Apagado = não é para chamar agora: quem já foi chamado hoje (ou saiu) e quem está na espera, em Já
     // chamados. Só o nome, a situação e o responsável; os contatos e os botões continuam com a tinta inteira.
     const apagada = estado.feita || estado.q.grupo === 'chamados' ? 'opacity-50' : undefined
@@ -498,19 +600,28 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
             depois do outro; entre 768 e 1279 px, um embaixo do outro (ali quem dá a altura é a coluna das
             ações). No celular o aviso tem uma linha só dele. Em Chamar hoje o lugar do aviso existe mesmo vazio
             (uma linha no celular, duas de 1280 px em diante): a linha que recebe contato, ou um registro que
-            chega, não muda de altura nem empurra as de baixo (medido em 390, 770, 1024, 1281 e 1366 px). */}
+            chega, não muda de altura nem empurra as de baixo (medido em 390, 770, 1024, 1281 e 1366 px).
+            Com o resultado do contato (S69) o último aviso é um botão em forma de link: "informar resultado",
+            ou o resultado que o último contato já tem. No celular ele fica numa linha só dele, embaixo dos
+            avisos, e o lugar reservado em Chamar hoje passa a ser de duas linhas: assim a linha que recebe
+            contato continua sem mudar de altura quando o botão aparece. Ali o botão não leva a altura mínima
+            de toque (ela esticaria a linha): a área de toque vem da folga em volta, como no "+ nota", com
+            pouca folga para cima, para não pegar o toque de quem mira o "+ nota ou resultado" da linha de apoio. */}
         <td className={cn('cel-sub whitespace-nowrap', !l.contatos && 'text-fg-muted')}>
           <span className={cn('max-md:hidden', temContatoHoje(l, hoje) && 'font-medium')}>{textoContatos(l, hoje)}</span>
           <span className="md:hidden">{contatosPorExtenso(l, hoje)}</span>
           {/* só no celular: abre o campo da nota desta linha (no computador ele está sempre à vista) */}
           {!notaAVista && !saiu && (
             <button type="button" className="link ml-2 text-label after:absolute after:-inset-x-2 after:-inset-y-3 md:hidden" onClick={() => setNotaAberta(l.cliente_id)}
-              aria-label={`Escrever uma nota para o contato com ${l.nome}`}>+ nota</button>
+              aria-label={comResultado ? `Escrever uma nota ou escolher o resultado do contato com ${l.nome}` : `Escrever uma nota para o contato com ${l.nome}`}>{comResultado ? '+ nota ou resultado' : '+ nota'}</button>
           )}
           {(estado.avisos.length > 0 || g === 'hoje') && (
-            <span className={cn('block whitespace-normal text-micro md:mt-0.5 md:max-xl:max-w-[184px] xl:max-w-[320px] max-md:mt-0.5 max-md:text-label', g === 'hoje' && 'max-md:min-h-[1.5em] xl:min-h-[2.6em]', estado.avisos.length === 0 && 'md:max-xl:hidden')} data-aviso>
+            <span className={cn('block whitespace-normal text-micro md:mt-0.5 md:max-xl:max-w-[184px] xl:max-w-[320px] max-md:mt-0.5 max-md:text-label', g === 'hoje' && (comResultado ? 'max-md:min-h-[2.7em] xl:min-h-[2.6em]' : 'max-md:min-h-[1.5em] xl:min-h-[2.6em]'), estado.avisos.length === 0 && 'md:max-xl:hidden')} data-aviso>
               {estado.avisos.map((a, i) => (
-                <span key={a.texto} className={cn('md:max-xl:block', COR_DO_AVISO[a.tom])}>{i > 0 && <span className="text-fg-muted md:max-xl:hidden"> · </span>}{a.texto}</span>
+                <span key={a.texto} className={cn('md:max-xl:block', a.acao && 'max-md:block', COR_DO_AVISO[a.tom])}>{i > 0 && <span className={cn('text-fg-muted md:max-xl:hidden', a.acao && 'max-md:hidden')}> · </span>}{a.acao === 'resultado'
+                  ? <button type="button" className="link after:absolute after:-inset-x-2 after:-top-1.5 after:-bottom-3 md:after:hidden max-md:min-h-0!" onClick={() => abrirResultado(l)}
+                      aria-label={`Resultado do último contato com ${l.nome}: ${a.texto}`}>{a.texto}</button>
+                  : a.texto}</span>
               ))}
             </span>
           )}
@@ -524,15 +635,38 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
             do "Registrar contato" em vez de ir para trás da rolagem. De 1280 px em diante a coluna tem só a
             largura do conteúdo (xl:w-px). Os botões ficam num grupo só do computador (no celular o grupo
             não existe: display contents).
-            Quem saiu da lista com a tela aberta fica sem os botões: não há mais o que registrar aqui. */}
-        <td className="cel-bloco xl:w-px">
+            Quem saiu da lista com a tela aberta fica sem os botões: não há mais o que registrar aqui.
+            Com o resultado do contato (S69) a coluna não alarga: a arrumação "campos em cima, botões embaixo,
+            a largura sai dos botões" vai até 1535 px, e só de 1536 px em diante fica tudo numa linha (nota,
+            resultado, botões). Em cima, a Nota e o Resultado ficam lado a lado de 1024 px em diante (o
+            Resultado com um pouco mais de largura; se o bloco ficar estreito demais para os dois, ele desce
+            para baixo da Nota); em tablet em pé, um embaixo do outro. No celular os dois abrem juntos no
+            "+ nota ou resultado", cada um numa linha, com 44 px. O seletor é nativo e Enter nele não registra. */}
+        <td className={cn('cel-bloco', comResultado ? '2xl:w-px' : 'xl:w-px')}>
           {!saiu && (
-            <div className="grid grid-cols-2 gap-2 md:flex md:flex-col md:items-stretch md:gap-1.5 md:max-xl:ml-auto md:max-xl:w-fit xl:flex-row xl:items-center xl:justify-end">
-              <input ref={el => { if (el) camposDeNota.current.set(l.cliente_id, el); else camposDeNota.current.delete(l.cliente_id) }}
-                className={cn('field-sm col-span-2 w-full min-w-0 max-md:h-11 md:max-xl:w-0 md:max-xl:min-w-full xl:w-28 xl:shrink-0 2xl:w-40', !notaAVista && 'max-md:hidden')}
-                aria-label="Nota" placeholder="nota (opcional)" value={notas[l.cliente_id] ?? ''}
-                onChange={e => setNotas(n => ({ ...n, [l.cliente_id]: e.target.value }))}
-                onKeyDown={e => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); void registrar(l) } }} />
+            <div className={cn('grid grid-cols-2 gap-2 md:flex md:flex-col md:items-stretch md:gap-1.5', comResultado ? 'md:max-2xl:ml-auto md:max-2xl:w-fit 2xl:flex-row 2xl:items-center 2xl:justify-end' : 'md:max-xl:ml-auto md:max-xl:w-fit xl:flex-row xl:items-center xl:justify-end')}>
+              {comResultado ? (
+                <div className={cn('col-span-2 flex flex-col gap-2 md:flex-row md:flex-wrap md:gap-1.5 md:max-2xl:w-0 md:max-2xl:min-w-full 2xl:contents', !notaAVista && 'max-md:hidden')}>
+                  <input ref={el => { if (el) camposDeNota.current.set(l.cliente_id, el); else camposDeNota.current.delete(l.cliente_id) }}
+                    className="field-sm w-full min-w-0 max-md:h-11 lg:max-2xl:min-w-16 lg:max-2xl:flex-1 2xl:w-28 2xl:shrink-0"
+                    aria-label="Nota" placeholder="nota (opcional)" value={notas[l.cliente_id] ?? ''}
+                    onChange={e => setNotas(n => ({ ...n, [l.cliente_id]: e.target.value }))}
+                    onKeyDown={e => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); void registrar(l) } }} />
+                  <select className="field-sm w-full min-w-0 max-md:h-11 lg:max-2xl:min-w-[6.5rem] lg:max-2xl:flex-[1.5] 2xl:w-40 2xl:shrink-0"
+                    aria-label="Resultado" value={resultados[l.cliente_id] ?? ''}
+                    onChange={e => setResultados(x => ({ ...x, [l.cliente_id]: e.target.value }))}>
+                    <OpcoesDeResultado vazio="resultado (opcional)" />
+                  </select>
+                </div>
+              ) : (
+                <input ref={el => { if (el) camposDeNota.current.set(l.cliente_id, el); else camposDeNota.current.delete(l.cliente_id) }}
+                  className={cn('field-sm col-span-2 w-full min-w-0 max-md:h-11 md:max-xl:w-0 md:max-xl:min-w-full xl:w-28 xl:shrink-0 2xl:w-40', !notaAVista && 'max-md:hidden')}
+                  aria-label="Nota" placeholder="nota (opcional)" value={notas[l.cliente_id] ?? ''}
+                  onChange={e => setNotas(n => ({ ...n, [l.cliente_id]: e.target.value }))}
+                  onKeyDown={e => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); void registrar(l) } }} />
+              )}
+              {/* de 1280 px em diante os dois botões não quebram, também com os campos em cima deles (S69): a
+                  coluna fica com a largura dos botões e não encolhe quando um aviso comprido aparece em outra linha */}
               <div className="contents md:flex md:flex-wrap md:justify-end md:gap-1.5 xl:shrink-0 xl:flex-nowrap">
                 <Button variant="secondary" size="xs" className={cn('max-md:h-11 max-md:text-dense!', semPerdido && 'max-md:col-span-2')} loading={gravando} onClick={() => registrar(l)}>
                   {!gravando && <PhoneCall className="h-3.5 w-3.5 md:max-xl:hidden" aria-hidden />}Registrar contato
@@ -550,6 +684,7 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
     )
   }
 
+  const dicaDoCartao = comResultado ? DICA_DO_CARTAO_COM_RESULTADO : DICA_DO_CARTAO
   // os grupos um embaixo do outro: cada um abre com a sua linha de título
   const corpo: ReactNode[] = []
   let grupoAnterior: GrupoDaLista | null = null
@@ -565,9 +700,9 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
       {/* Três grupos e o número do mês. Os grupos são atalhos: um toque mostra só aquele, outro toque volta a
           lista inteira. No celular a faixa vira uma fileira de etiquetas que rola de lado. */}
       <KpiRow cols={4} etiquetas>
-        <CartaoDoGrupo rotulo={ROTULO_DO_GRUPO.hoje} n={numeros.hoje} nota={`de ${fmtNum(total)} na lista`} dica={DICA_DO_CARTAO.hoje} ativo={grupo === 'hoje'} onClick={() => escolherGrupo(grupo === 'hoje' ? '' : 'hoje')} />
+        <CartaoDoGrupo rotulo={ROTULO_DO_GRUPO.hoje} n={numeros.hoje} nota={`de ${fmtNum(total)} na lista`} dica={dicaDoCartao.hoje} ativo={grupo === 'hoje'} onClick={() => escolherGrupo(grupo === 'hoje' ? '' : 'hoje')} />
         {(['chamados', 'decidir'] as const).map(g => (
-          <CartaoDoGrupo key={g} rotulo={ROTULO_DO_GRUPO[g]} n={numeros[g]} nota={NOTA_DO_CARTAO[g]} dica={DICA_DO_CARTAO[g]} ativo={grupo === g} onClick={() => escolherGrupo(grupo === g ? '' : g)} />
+          <CartaoDoGrupo key={g} rotulo={ROTULO_DO_GRUPO[g]} n={numeros[g]} nota={NOTA_DO_CARTAO[g]} dica={dicaDoCartao[g]} ativo={grupo === g} onClick={() => escolherGrupo(grupo === g ? '' : g)} />
         ))}
         {/* o Funil › Calendário tem um cartão com este mesmo nome e outra regra: o "i" avisa que os números não batem.
             No celular o cartão vira uma etiqueta que leva à aba Ativados (a explicação fica na aba). */}
@@ -580,7 +715,7 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
         </Link>
       </KpiRow>
 
-      <Panel title={<span className="inline-flex items-center gap-1.5">{tituloLista}<Dica texto={DICA_LISTA} /></span>}
+      <Panel title={<span className="inline-flex items-center gap-1.5">{tituloLista}<Dica texto={comResultado ? DICA_LISTA_COM_RESULTADO : DICA_LISTA} /></span>}
         action={grupo
           ? <button type="button" className="chip" data-active="true" aria-label="Voltar a ver a lista inteira" onClick={() => escolherGrupo('')}>Só {ROTULO_DO_GRUPO[grupo]}<X className="h-3.5 w-3.5 shrink-0" aria-hidden /></button>
           : numeros.antiga > 0 ? <button type="button" className="link text-label max-md:inline-flex max-md:min-h-11 max-md:items-center" onClick={() => escolherGrupo('antiga')}>ver só a base antiga ({fmtNum(numeros.antiga)})</button> : undefined}>
@@ -639,7 +774,7 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
                 <th>Situação</th>
                 {/* abaixo de 1280 px a coluna leva o nome curto que ela tem em Clientes ("Ativação"), para a tabela caber */}
                 <th><span className="inline-flex items-center gap-1"><span className="xl:hidden">Ativação</span><span className="max-xl:hidden">Responsável pela ativação</span><Dica texto={DICA_RESPONSAVEL} /></span></th>
-                <th><span className="inline-flex items-center gap-1">Contatos<Dica texto={DICA_CONTATOS} /></span></th>
+                <th><span className="inline-flex items-center gap-1">Contatos<Dica texto={comResultado ? DICA_CONTATOS_COM_RESULTADO : DICA_CONTATOS} /></span></th>
                 <th className="text-right">Ações</th>
               </tr>
             </thead>
@@ -676,6 +811,8 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
         </>}>
         <p className="text-dense text-fg">Este cliente já tem contato registrado hoje. Registrar outro?</p>
         {repetindo && notas[repetindo.cliente_id]?.trim() && <p className="mt-2 text-label text-fg-muted">Nota: {notas[repetindo.cliente_id].trim()}</p>}
+        {/* S69: o resultado escolhido na linha vai junto, como a nota */}
+        {repetindo && resultadoDaLinha(repetindo.cliente_id) && <p className="mt-2 text-label text-fg-muted">Resultado: {rotuloDoResultado(resultadoDaLinha(repetindo.cliente_id)!)}</p>}
       </Modal>
 
       {/* o mesmo desenho do "Marcar como perdido" de Leads, com os motivos de cliente */}
@@ -703,6 +840,12 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
         </Select>
         {atendentes.length === 0 && <p className="mt-2 text-label text-warn">Nenhum responsável que atende clientes em Parâmetros › Responsáveis: cadastre a pessoa antes.</p>}
       </Modal>
+
+      {/* S69, informar depois com um toque: o resultado do último contato da rodada e, embaixo, os atalhos de
+          "Chamar de novo" (o retorno combinado que está valendo aparece ali, com o "tirar o retorno") */}
+      <JanelaDoResultado aberta={!!informando} nome={informando?.nome} contato={informando?.ultimoContato} atual={linhaDaJanela?.ultimoResultado ?? null}
+        gravando={gravandoResultado} erro={erroResultado} onEscolher={informar} onFechar={() => setInformando(null)}
+        retorno={{ atual: linhaDaJanela ? quandoChamar(linhaDaJanela, hoje).retorno : null, hoje, onEscolher: combinarRetorno }} />
     </>
   )
 }

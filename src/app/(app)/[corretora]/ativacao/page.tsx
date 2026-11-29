@@ -24,6 +24,7 @@ import { MesPicker, SelectParam } from '@/components/gestao/Filtros'
 import { ParaChamar } from './ParaChamar'
 import { Ativados } from './Ativados'
 import { Perdidos } from './Perdidos'
+import { SCRIPTS_DA_ATIVACAO, ScriptsPendentes } from './ScriptsPendentes'
 
 // Os meses que têm cliente marcado como perdido (com quantos), do mais novo para o mais antigo, mais o mês
 // do endereço quando ele não tem nenhum: o seletor sempre mostra o que está valendo
@@ -144,7 +145,7 @@ export default async function AtivacaoPage({ params, searchParams }: { params: P
             )}
             filtro={filtro} opcoes={opcoes} ativacaoNoEndereco={noEndereco} atendentes={lista.atendentes}
             situacaoInicial={situacaoAtivacao(q.situacao)} buscaInicial={q.busca ?? ''} grupoInicial={grupoAtivacao(q.grupo)} semPerdido={lista.semS63}
-            automacaoAte={automacaoAte} lidaAs={horaBrasil(new Date())} semApoio={lista.semApoio}
+            automacaoAte={automacaoAte} lidaAs={horaBrasil(new Date())} semApoio={lista.semApoio} comResultado={!lista.semS69}
           />
         )}
         {aba === 'ativados' && ativados && <Ativados linhas={ativados.linhas} filtro={filtro} corretora={corretora} base={base} mes={ctx.mesRef} hoje={ativados.hoje} />}
@@ -152,6 +153,8 @@ export default async function AtivacaoPage({ params, searchParams }: { params: P
         {aba === 'perdidos' && !(lista.semS63 && admin) && (
           <Perdidos linhas={lista.perdidos} filtro={filtro} mes={ctx.mesEscolhido ? ctx.mesRef : null} corretora={corretora} base={base} hoje={lista.hoje} semMarcar={lista.semS63} />
         )}
+        {/* um aviso só, no fim, para os scripts novos que ainda não rodaram: sem eles a parte nova fica desligada */}
+        {admin && <ScriptsPendentes faltam={[...(lista.semS69 ? [SCRIPTS_DA_ATIVACAO.s69] : [])]} />}
       </PageBody>
     </>
   )

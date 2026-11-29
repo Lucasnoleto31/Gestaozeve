@@ -12,6 +12,7 @@ import { mesmaPessoa, normTexto } from '@/lib/texto'
 import { numeroParam } from './btg'
 import { diasEntre, somarDias, type MesRef } from './meses'
 import { momentoDoCliente, type ClienteDoMomento } from './momentoCliente'
+import type { ResultadoDoContato } from './origens'
 import type { ClienteRow } from './tipos'
 
 // ── Tabela que ainda não existe no banco ────────────────────────────────────
@@ -62,10 +63,15 @@ export type LinhaParaChamar = {
   foraUltimo: string | null        // último contato da rodada feito fora desta lista: na outra corretora ou pela tela de Leads
   foraOnde: string | null          // onde foi: o código da corretora ('BTG', 'GENIAL', 'XP') ou ONDE_LEAD
   foraContatos: number             // quantos contatos da rodada há nesse mesmo lugar (0 = nenhum de fora)
+  // O resultado do contato (S69; os quatro ficam vazios enquanto ela não rodar). Também não entram na contagem.
+  resultado: ResultadoDoContato | null         // o que vale na rodada: o informado por último
+  resultadoEm: string | null                   // o dia em que ele foi informado
+  ultimoId: string | null                      // o id do último contato da rodada nesta corretora: é nele que a tela informa o resultado depois
+  ultimoResultado: ResultadoDoContato | null   // o resultado desse contato (null = não informado)
 }
 export const CAMPOS_PARA_CHAMAR = [
   'cliente_id', 'nome', 'telefone', 'tipo', 'data_migracao', 'ultimo_giro', 'dias_sem_giro', 'ativador', 'contatos', 'ultimoContato',
-  'primeiroContato', 'proximo', 'foraUltimo', 'foraOnde', 'foraContatos',
+  'primeiroContato', 'proximo', 'foraUltimo', 'foraOnde', 'foraContatos', 'resultado', 'resultadoEm', 'ultimoId', 'ultimoResultado',
 ] as const satisfies readonly (keyof LinhaParaChamar)[]
 
 // ── Contatos da rodada ──────────────────────────────────────────────────────
@@ -105,6 +111,31 @@ export function primeiroContatoDaRodada(tipo: TipoNaLista, ultimoGiro: string | 
     if (primeiro == null || d < primeiro) primeiro = d
   }
   return primeiro
+}
+
+// ── Resultado do contato (S69) ──────────────────────────────────────────────
+// Lucas, 29/11/2026: "Ao registrar contato, um campo opcional 'Resultado' com lista fechada [...]. Começa em
+// 'não informado'; o registro com um clique continua funcionando." O resultado é de cada contato; na lista
+// vale o último INFORMADO da rodada (a rodada é a de contatosDaRodada): entre os contatos com resultado, o
+// que foi informado por último e, no mesmo dia, o do contato mais novo. Um contato posterior sem resultado
+// não apaga o resultado. O que a regra faz com ele está em chamarHoje.ts (quandoChamar).
+// `contatos` = os contatos do cliente na corretora, na ordem em que foram gravados.
+export type ContatoComResultado = { id: string; data: string; resultado: ResultadoDoContato | null; resultadoEm: string | null }
+export type ResultadoDaRodada = Pick<LinhaParaChamar, 'resultado' | 'resultadoEm' | 'ultimoId' | 'ultimoResultado'>
+
+export function resultadoDaRodada(tipo: TipoNaLista, ultimoGiro: string | null, contatos: readonly ContatoComResultado[]): ResultadoDaRodada {
+  let ultimo: { id: string; dia: string; resultado: ResultadoDoContato | null } | null = null
+  let vale: { resultado: ResultadoDoContato; em: string; dia: string } | null = null
+  for (const c of contatos) {
+    const dia = c.data.slice(0, 10)
+    if (tipo === 'parou' && ultimoGiro != null && dia <= ultimoGiro) continue
+    // no mesmo dia, o gravado por último (a lista vem na ordem da gravação)
+    if (!ultimo || dia >= ultimo.dia) ultimo = { id: c.id, dia, resultado: c.resultado }
+    if (!c.resultado) continue
+    const em = c.resultadoEm?.slice(0, 10) ?? dia
+    if (!vale || em > vale.em || (em === vale.em && dia >= vale.dia)) vale = { resultado: c.resultado, em, dia }
+  }
+  return { resultado: vale?.resultado ?? null, resultadoEm: vale?.em ?? null, ultimoId: ultimo?.id ?? null, ultimoResultado: ultimo?.resultado ?? null }
 }
 
 // ── Contato feito fora desta lista ──────────────────────────────────────────
@@ -209,6 +240,7 @@ const limpo = (v: string | null | undefined): string | null => v?.trim() || null
 export type ExtrasDaLista = {
   retornos?: ReadonlyMap<string, string>                      // cliente_id → retorno combinado (proximo_contato)
   deFora?: ReadonlyMap<string, readonly ContatoDeFora[]>      // cliente_id → contatos na outra corretora e pelo lead
+  resultados?: ReadonlyMap<string, readonly ContatoComResultado[]>   // cliente_id → os contatos daqui com o resultado (S69); sem ela, não vem
 }
 
 // A lista inteira de uma corretora: "Para chamar" = quem está na lista menos as marcas que valem (na ordem
@@ -238,6 +270,7 @@ export function montarParaChamar(
       paraChamar.push({
         ...comum, ativador: limpo(c.ativador), primeiroContato: primeiroContatoDaRodada(tipo, c.ultimo_giro, datas),
         proximo: deOutraRodada ? null : retorno, foraUltimo: fora?.data ?? null, foraOnde: fora?.onde ?? null, foraContatos: fora?.contatos ?? 0,
+        ...resultadoDaRodada(tipo, c.ultimo_giro, extras.resultados?.get(c.cliente_id) ?? []),
       })
     }
   }

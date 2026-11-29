@@ -465,16 +465,36 @@ export async function leadContatos(leadId: string): Promise<LeadContato[]> {
   }))
 }
 
-// Histórico de contatos de um cliente numa corretora (S52), do mais recente para o mais antigo; antes da S52 vem vazio
+// Erro da API quando a coluna ainda não existe na tabela. Tem de ser conferido ANTES de tabelaAusente, que
+// casa com qualquer "does not exist": sem isso, a coluna que falta faria o histórico inteiro voltar vazio.
+const colunaAusente = (e: { code?: string; message: string } | null) =>
+  !!e && (e.code === '42703' || e.code === 'PGRST204' || /column .* does not exist|could not find the .* column/i.test(e.message))
+
+// Histórico de contatos de um cliente numa corretora (S52), do mais recente para o mais antigo; antes da S52 vem vazio.
+// Com a S69 cada contato traz o resultado e o dia em que foi informado. Antes dela a leitura é refeita sem as
+// duas colunas e os contatos vêm sem essas chaves: é como a ficha sabe que o campo Resultado ainda não existe.
 export async function clienteContatos(corretora: Corretora, clienteId: string): Promise<ClienteContato[]> {
   const { db } = await equipe()
-  const { data, error } = await db.from('cliente_contatos').select('id, cliente_id, corretora, data, nota, criado_por_nome, created_at')
+  const ler = (colunas: string) => db.from('cliente_contatos').select(colunas)
     .eq('cliente_id', clienteId).eq('corretora', corretora).order('data', { ascending: false }).order('created_at', { ascending: false })
-  if (error) { if (tabelaAusente(error)) return []; falha(error, 'cliente_contatos') }
-  return linhas(data, r => ({
-    id: String(r.id), cliente_id: String(r.cliente_id), corretora: String(r.corretora), data: String(r.data), nota: str(r.nota),
-    criado_por_nome: str(r.criado_por_nome), created_at: String(r.created_at),
+  const DE_SEMPRE = 'id, cliente_id, corretora, data, nota, criado_por_nome, created_at'
+  let r = await ler(`${DE_SEMPRE}, resultado, resultado_em`)
+  const semS69 = colunaAusente(r.error)
+  if (semS69) r = await ler(DE_SEMPRE)
+  if (r.error) { if (tabelaAusente(r.error)) return []; falha(r.error, 'cliente_contatos') }
+  return linhas(r.data, c => ({
+    id: String(c.id), cliente_id: String(c.cliente_id), corretora: String(c.corretora), data: String(c.data), nota: str(c.nota),
+    criado_por_nome: str(c.criado_por_nome), created_at: String(c.created_at),
+    ...(semS69 ? {} : { resultado: str(c.resultado), resultado_em: str(c.resultado_em)?.slice(0, 10) ?? null }),
   }))
+}
+
+// O resultado do contato (S69) já está no banco? Para a ficha de quem ainda não tem contato nenhum (com
+// contatos, a própria leitura acima responde). Qualquer falha vale "não": o campo só aparece quando existe.
+export async function resultadoDoContatoNoBanco(): Promise<boolean> {
+  const { db } = await equipe()
+  const { error } = await db.from('cliente_contatos').select('resultado').limit(1)
+  return !error
 }
 
 // Contatos registrados com os clientes de uma corretora (cliente_contatos, S52): quantos e o último, por cliente.

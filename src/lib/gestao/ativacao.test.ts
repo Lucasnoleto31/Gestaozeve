@@ -4,9 +4,9 @@ import {
   comissoesPorGiro, contatosAteOGiro, contatosDaRodada, datasPorCliente, decidirTroca, diasParadoDe, eventosDoCliente, filtrarAtivados,
   filtrarParaChamar, filtrarPerdidos, filtroAtivacao, fraseAtivados, frasePerdidos, girosPorCliente, grupoAtivacao, grupoDoResponsavel, historicoPorCliente,
   hrefAtivacao, marcasValidas, montarAtivados, montarParaChamar, motivoMaisComum, naListaDeAtivacao, nomeNoFiltro, oQueFoi, opcoesDeAtivacao, ordenarParaChamar,
-  perdidoValido, primeiroContatoDaRodada, quemConferirNaTroca, relacaoAusente, responsavelNaData, resumoPorPessoa, situacaoAtivacao, situacaoDaLinha, temContatoHoje,
+  perdidoValido, primeiroContatoDaRodada, quemConferirNaTroca, relacaoAusente, responsavelNaData, resultadoDaRodada, resumoPorPessoa, situacaoAtivacao, situacaoDaLinha, temContatoHoje,
   textoComissao, textoContatos, textoResponsavel, textoResponsavelNaData, tipoNaLista, ultimoDeFora,
-  type ClienteDaAtivacao, type EventoDeComissao, type LinhaAtivado, type LinhaParaChamar, type LinhaPerdido, type MarcaPerdido, type PeriodoAtivador, type ResponsavelNaData,
+  type ClienteDaAtivacao, type ContatoComResultado, type EventoDeComissao, type LinhaAtivado, type LinhaParaChamar, type LinhaPerdido, type MarcaPerdido, type PeriodoAtivador, type ResponsavelNaData,
 } from './ativacao'
 import { somarDias } from './meses'
 import { contarPorMomento } from './momentoCliente'
@@ -27,7 +27,7 @@ const operando = (ultimoGiro: string, p: Partial<ClienteDaAtivacao> = {}) => cli
 
 const linha = (p: Partial<LinhaParaChamar> = {}): LinhaParaChamar => ({
   cliente_id: 'a', nome: 'Cliente A', telefone: null, tipo: 'nunca', data_migracao: '2026-11-03', ultimo_giro: null, dias_sem_giro: null, ativador: null, contatos: 0, ultimoContato: null,
-  primeiroContato: null, proximo: null, foraUltimo: null, foraOnde: null, foraContatos: 0, ...p,
+  primeiroContato: null, proximo: null, foraUltimo: null, foraOnde: null, foraContatos: 0, resultado: null, resultadoEm: null, ultimoId: null, ultimoResultado: null, ...p,
 })
 const perdido =(p: Partial<LinhaPerdido> = {}): LinhaPerdido => ({
   cliente_id: 'a', nome: 'Cliente A', telefone: null, tipo: 'nunca', data_migracao: '2026-11-03', ultimo_giro: null, dias_sem_giro: null, responsavel: null, contatos: 0, ultimoContato: null,
@@ -230,7 +230,7 @@ describe('a lista da corretora (montarParaChamar)', () => {
     expect(paraChamar.map(l => l.cliente_id)).toEqual(['a', 'e', 'b'])
     expect(paraChamar[0]).toEqual({
       cliente_id: 'a', nome: 'Cliente A', telefone: null, tipo: 'nunca', data_migracao: '2026-11-03', ultimo_giro: null, dias_sem_giro: null, ativador: 'Milena', contatos: 0, ultimoContato: null,
-      primeiroContato: null, proximo: null, foraUltimo: null, foraOnde: null, foraContatos: 0,
+      primeiroContato: null, proximo: null, foraUltimo: null, foraOnde: null, foraContatos: 0, resultado: null, resultadoEm: null, ultimoId: null, ultimoResultado: null,
     })
     // de três contatos, dois são de depois do último giro (11/11)
     expect(paraChamar[2]).toMatchObject({ cliente_id: 'b', tipo: 'parou', telefone: '(62) 99999-0000', ativador: null, contatos: 2, ultimoContato: '2026-11-20', primeiroContato: '2026-11-18' })
@@ -265,6 +265,23 @@ describe('a lista da corretora (montarParaChamar)', () => {
   it('os campos que vão para o navegador são todos os da linha', () => {
     expect(Object.keys(paraChamar[0]).sort()).toEqual([...CAMPOS_PARA_CHAMAR].sort())
     expect(Object.keys(perdidos[0]).sort()).toEqual([...CAMPOS_PERDIDO].sort())
+  })
+  it('o resultado do contato (S69): vale o informado por último na rodada; a linha leva o id e o resultado do último contato', () => {
+    const c = (id: string, data: string, resultado: ContatoComResultado['resultado'] = null, resultadoEm: string | null = resultado ? data : null): ContatoComResultado => ({ id, data, resultado, resultadoEm })
+    // contato posterior sem resultado não apaga o resultado
+    expect(resultadoDaRodada('nunca', null, [c('1', '2026-11-10', 'sem_margem'), c('2', '2026-11-18')]))
+      .toEqual({ resultado: 'sem_margem', resultadoEm: '2026-11-10', ultimoId: '2', ultimoResultado: null })
+    // informado depois num contato mais antigo: vale o que foi informado por último
+    expect(resultadoDaRodada('nunca', null, [c('1', '2026-11-10', 'vai_operar', '2026-11-20'), c('2', '2026-11-18', 'sem_resposta')]))
+      .toMatchObject({ resultado: 'vai_operar', resultadoEm: '2026-11-20', ultimoId: '2', ultimoResultado: 'sem_resposta' })
+    // quem parou: só os contatos de depois do último giro (a rodada de contatosDaRodada)
+    expect(resultadoDaRodada('parou', '2026-11-11', [c('1', '2026-11-11', 'nao_quer'), c('2', '2026-11-12')]))
+      .toEqual({ resultado: null, resultadoEm: null, ultimoId: '2', ultimoResultado: null })
+    expect(resultadoDaRodada('nunca', null, [])).toEqual({ resultado: null, resultadoEm: null, ultimoId: null, ultimoResultado: null })
+    // na lista: "b" parou em 11/11 e tem dois contatos na rodada (18/11 e 20/11); a contagem não muda
+    const resultados = new Map([['b', [c('x', '2026-11-05', 'nao_quer'), c('y', '2026-11-18', 'duvida'), c('z', '2026-11-20')]]])
+    const b = montarParaChamar(clientes, contatos, marcas, { resultados }).paraChamar[2]
+    expect(b).toMatchObject({ cliente_id: 'b', contatos: 2, ultimoContato: '2026-11-20', resultado: 'duvida', resultadoEm: '2026-11-18', ultimoId: 'z', ultimoResultado: null })
   })
 })
 

@@ -81,3 +81,37 @@ export function motivoEntre(valor: string | null | undefined, motivos: readonly 
   const m = motivos.find(x => normTexto(x) === normTexto(v))
   return m ? { escolha: m, texto: '' } : { escolha: OUTRO_MOTIVO, texto: v }
 }
+
+// ── Resultado do contato com o cliente (S69) ────────────────────────────────
+// Lucas, 29/11/2026: "Ao registrar contato, um campo opcional 'Resultado' com lista fechada: Sem resposta ·
+// Respondeu, vai operar · Dúvida ou problema na plataforma ou no robô · Sem margem agora · Parou por
+// prejuízo · Não quer operar · Número incorreto. Começa em 'não informado'". O que vai para o banco é o
+// código (cliente_contatos.resultado; a mesma lista está na regra da S69). `rotulo` = o texto do pedido,
+// para o seletor e a janela; `curto` = o que cabe na linha da lista e no histórico da ficha. Contato sem
+// resultado continua valendo: é o registro com um clique.
+export const RESULTADOS_DO_CONTATO = [
+  { codigo: 'sem_resposta', rotulo: 'Sem resposta', curto: 'sem resposta' },
+  { codigo: 'vai_operar', rotulo: 'Respondeu, vai operar', curto: 'vai operar' },
+  { codigo: 'duvida', rotulo: 'Dúvida ou problema na plataforma ou no robô', curto: 'dúvida ou problema' },
+  { codigo: 'sem_margem', rotulo: 'Sem margem agora', curto: 'sem margem agora' },
+  { codigo: 'prejuizo', rotulo: 'Parou por prejuízo', curto: 'parou por prejuízo' },
+  { codigo: 'nao_quer', rotulo: 'Não quer operar', curto: 'não quer operar' },
+  { codigo: 'numero_incorreto', rotulo: 'Número incorreto', curto: 'número incorreto' },
+] as const
+export type ResultadoDoContato = (typeof RESULTADOS_DO_CONTATO)[number]['codigo']
+export const TEXTO_NAO_INFORMADO = 'não informado'
+
+// O código como veio do banco ou do navegador: um da lista, ou null (vazio, ou um código que a lista não tem)
+export const resultadoValido = (v: unknown): ResultadoDoContato | null =>
+  RESULTADOS_DO_CONTATO.find(r => r.codigo === v)?.codigo ?? null
+export const rotuloDoResultado = (codigo: ResultadoDoContato): string => RESULTADOS_DO_CONTATO.find(r => r.codigo === codigo)!.rotulo
+export const resultadoCurto = (codigo: ResultadoDoContato): string => RESULTADOS_DO_CONTATO.find(r => r.codigo === codigo)!.curto
+
+// O motivo com que o "Perdido" da Ativação já abre quando o resultado que vale é um destes dois. Só vale o
+// que está em MOTIVOS_PERDIDO_CLIENTE (se o motivo sair da lista, o seletor volta a abrir vazio). "Não quer
+// operar" casa com "Sem interesse", o motivo da lista que quer dizer isso.
+const MOTIVO_DO_RESULTADO: Partial<Record<ResultadoDoContato, string>> = { numero_incorreto: 'Número incorreto', nao_quer: 'Sem interesse' }
+export function motivoDoResultado(codigo: ResultadoDoContato | null | undefined): string {
+  const motivo = codigo ? MOTIVO_DO_RESULTADO[codigo] : undefined
+  return MOTIVOS_PERDIDO_CLIENTE.find(m => m === motivo) ?? ''
+}

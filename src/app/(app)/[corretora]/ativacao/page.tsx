@@ -7,12 +7,15 @@ import { contexto, mesReferencia, type Params, type SearchParams } from '@/lib/g
 import { ativadosDoMesDeReferencia, dadosAtivados, dadosParaChamar } from '@/lib/gestao/consultasAtivacao'
 import {
   ABAS_ATIVACAO, ABA_PADRAO, CAMPOS_PARA_CHAMAR, FILTRO_SEM, FILTRO_TODOS, ROTULO_DA_ABA,
-  abaAtivacao, ativacaoPadrao, ativadosNoMes, filtrarParaChamar, filtrarPerdidos, filtroAtivacao, hrefAtivacao, opcoesDeAtivacao, perdidosNoMes, situacaoAtivacao,
+  abaAtivacao, ativacaoPadrao, ativadosNoMes, filtrarPerdidos, filtroAtivacao, grupoAtivacao, hrefAtivacao, opcoesDeAtivacao, situacaoAtivacao,
   type AbaAtivacao, type LinhaAtivado, type LinhaPerdido,
 } from '@/lib/gestao/ativacao'
+import { listaDe, ultimoRegistroEmLote } from '@/lib/gestao/chamarHoje'
 import { mesCurto, mesLongo, type MesRef } from '@/lib/gestao/meses'
 import { compactar } from '@/lib/compacto'
 import { fmtNum } from '@/lib/format'
+import { horaBrasil } from '@/lib/gestao/mensagens'
+import { diaBrasil } from '@/lib/periodo'
 import { normTexto } from '@/lib/texto'
 import { PageBody, PageHeader } from '@/components/ui/PageHeader'
 import { Alert } from '@/components/ui/Alert'
@@ -49,14 +52,14 @@ async function AtivadosNoMes({ eventos, filtro, mes }: { eventos: Promise<LinhaA
 
 // Ativação: a lista única de quem precisa ser chamado até operar (Lucas, 23/11/2026: "É a lista única de
 // quem precisa ser chamado. Quando o cliente gira, ele sai da lista sozinho."). Três abas no endereço:
-//  - Para chamar (padrão): quem nunca operou e quem parou de operar, com os contatos da rodada e os botões
-//    "Registrar contato" e "Perdido";
+//  - Para chamar (padrão): quem nunca operou e quem parou de operar, em grupos (chamar hoje, já chamados,
+//    para decidir), com os contatos da rodada e os botões "Registrar contato" e "Perdido";
 //  - Ativados (?aba=ativados&mes=): quem saiu da lista porque operou, com o responsável na data, os
 //    contatos até o giro e a comissão que o motor já tem;
 //  - Perdidos (?aba=perdidos): quem foi marcado como "ninguém precisa mais chamar", com o "Desfazer".
 // O endereço manda: ?ativacao= é o responsável pela ativação (nome, "sem" ou "todos"; sem ele, quem está
-// logado, se tiver cliente na lista); ?situacao= e ?busca= só existem em Para chamar; ?mes= só nas outras
-// duas. A lista de Para chamar é sempre a de hoje: usa o mês de referência da corretora (o da tela
+// logado, se tiver cliente na lista); ?situacao=, ?busca= e ?grupo= só existem em Para chamar; ?mes= só nas
+// outras duas. A lista de Para chamar é sempre a de hoje: usa o mês de referência da corretora (o da tela
 // Clientes sem ?mes=), nunca o mês escolhido no endereço.
 export default async function AtivacaoPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   const ctx = await contexto(params, searchParams)
@@ -64,7 +67,7 @@ export default async function AtivacaoPage({ params, searchParams }: { params: P
   const aba = abaAtivacao(q.aba)
   const noEndereco = q.ativacao?.trim() || null
   // Para chamar não tem mês: o link que vem das outras abas ainda o traz e ele sai do endereço aqui
-  if (aba === 'chamar' && q.mes != null) redirect(hrefAtivacao(base, { ativacao: noEndereco, situacao: situacaoAtivacao(q.situacao), busca: q.busca }))
+  if (aba === 'chamar' && q.mes != null) redirect(hrefAtivacao(base, { ativacao: noEndereco, situacao: situacaoAtivacao(q.situacao), busca: q.busca, grupo: grupoAtivacao(q.grupo) }))
 
   const mesPadrao = await mesReferencia(corretora)
   // Os ativados do mês de referência (só o cartão de Para chamar usa) começam a ser lidos já, junto com a
@@ -91,8 +94,13 @@ export default async function AtivacaoPage({ params, searchParams }: { params: P
   ])
   const filtro = opcoes.find(o => normTexto(o.valor) === normTexto(pedido))?.valor ?? pedido
 
-  const paraChamar = filtrarParaChamar(lista.paraChamar, filtro)
+  // a lista de quem está no filtro: os clientes da pessoa e, com uma pessoa no filtro, as contas novas que
+  // ainda não têm responsável (listaDe). É o que a aba conta e o que vai para a tela.
+  const paraChamar = listaDe(lista.paraChamar, filtro, lista.hoje)
   const mesNoEndereco = ctx.mesEscolhido ? ctx.mesRef.slice(0, 7) : null
+  // até quando vão os registros feitos em nome de outra pessoa (os da automação), no dia e na hora de Brasília
+  const ultimoLote = aba === 'chamar' ? ultimoRegistroEmLote(lista.registros, lista.responsaveis, filtro) : null
+  const automacaoAte = ultimoLote ? { dia: diaBrasil(ultimoLote), hora: horaBrasil(new Date(ultimoLote)) } : null
 
   const descricao: Record<AbaAtivacao, string> = {
     chamar: 'Quem precisa ser chamado até operar: quem migrou e nunca operou e quem parou de operar. Quando o cliente gira, sai da lista sozinho.',
@@ -123,17 +131,20 @@ export default async function AtivacaoPage({ params, searchParams }: { params: P
             Rode a S63 no Supabase para marcar clientes como perdidos; até lá o botão “Perdido” não aparece e a aba Perdidos fica vazia.
           </Alert>
         )}
+        {/* a chave remonta a lista quando muda o responsável do filtro ou o dia: a ordem guardada, as notas e
+            o que foi feito na tela são da lista de uma pessoa, num dia */}
         {aba === 'chamar' && eventosDoMes && (
           <ParaChamar
+            key={`${filtro}|${lista.hoje}`}
             linhas={compactar(paraChamar, CAMPOS_PARA_CHAMAR)} corretora={corretora} base={base} hoje={lista.hoje} mes={mesPadrao}
-            perdidosNoMes={perdidosNoMes(lista.perdidos, { filtro, mes: mesPadrao })}
             ativadosNoMes={(
               <Suspense fallback={<><span className="skeleton inline-block h-6 w-10 rounded-sm align-middle" aria-hidden /><span className="sr-only">carregando</span></>}>
                 <AtivadosNoMes eventos={eventosDoMes} filtro={filtro} mes={mesPadrao} />
               </Suspense>
             )}
             filtro={filtro} opcoes={opcoes} ativacaoNoEndereco={noEndereco} atendentes={lista.atendentes}
-            situacaoInicial={situacaoAtivacao(q.situacao)} buscaInicial={q.busca ?? ''} semPerdido={lista.semS63}
+            situacaoInicial={situacaoAtivacao(q.situacao)} buscaInicial={q.busca ?? ''} grupoInicial={grupoAtivacao(q.grupo)} semPerdido={lista.semS63}
+            automacaoAte={automacaoAte} lidaAs={horaBrasil(new Date())} semApoio={lista.semApoio}
           />
         )}
         {aba === 'ativados' && ativados && <Ativados linhas={ativados.linhas} filtro={filtro} corretora={corretora} base={base} mes={ctx.mesRef} hoje={ativados.hoje} />}

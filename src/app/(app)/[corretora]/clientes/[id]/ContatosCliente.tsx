@@ -14,6 +14,7 @@ import { useToast } from '@/components/ui/Toast'
 import { TRACO, dataCurta } from '@/components/gestao/Celulas'
 import { excluirContatoCliente, listarContatosCliente } from '@/lib/gestao/acoes'
 import { agendarContato, registrarContato } from '@/lib/gestao/acoesFila'
+import { DATA_MINIMA_DO_CONTATO } from '@/lib/gestao/contatos'
 import { quando } from '@/lib/gestao/fichaCliente'
 import type { Corretora } from '@/lib/corretoras'
 import type { ClienteContato } from '@/lib/gestao/tipos'
@@ -98,7 +99,7 @@ export function ContatosCliente({ corretora, clienteId, nome, ativador, contatos
         </p>
       )}
       <div className="flex flex-wrap items-end gap-2">
-        <div className={cn('w-40 max-md:order-2', DATA_NO_CELULAR)}><Input label="Data" type="date" className="max-md:w-48" value={data} max={hoje} onChange={e => setData(e.target.value)} /></div>
+        <div className={cn('w-40 max-md:order-2', DATA_NO_CELULAR)}><Input label="Data" type="date" className="max-md:w-48" value={data} min={DATA_MINIMA_DO_CONTATO} max={hoje} onChange={e => setData(e.target.value)} /></div>
         <div className="min-w-[180px] flex-1 max-md:order-1 max-md:basis-full">
           <Input label="Nota" className="max-md:placeholder:text-label" value={nota} onChange={e => setNota(e.target.value)} placeholder="Ligou, mandou WhatsApp, pediu retorno…"
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void registrar() } }} />

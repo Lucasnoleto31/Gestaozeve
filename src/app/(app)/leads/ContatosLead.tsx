@@ -12,6 +12,7 @@ import { useToast } from '@/components/ui/Toast'
 import { TRACO, dataCurta } from '@/components/gestao/Celulas'
 import { excluirContatoLead, listarContatosLead } from '@/lib/gestao/acoes'
 import { registrarContato } from '@/lib/gestao/acoesFila'
+import { DATA_MINIMA_DO_CONTATO } from '@/lib/gestao/contatos'
 import type { LeadContato } from '@/lib/gestao/tipos'
 import { somarDias } from '@/lib/gestao/meses'
 import { fmtDate, hojeBrasil } from '@/lib/periodo'
@@ -88,7 +89,7 @@ export function ContatosLead({ leadId, nome, status, aberto, onRegistrado, onExc
       </p>
       {erro && <p className="mb-2 text-label text-loss">{erro}</p>}
       <div className="flex flex-wrap items-end gap-2 max-md:grid max-md:grid-cols-2 max-md:gap-3">
-        <div className="w-44 max-md:w-auto"><Input label="Data" type="date" value={data} max={hoje} onChange={e => setData(e.target.value)} /></div>
+        <div className="w-44 max-md:w-auto"><Input label="Data" type="date" value={data} min={DATA_MINIMA_DO_CONTATO} max={hoje} onChange={e => setData(e.target.value)} /></div>
         <div className="min-w-[220px] flex-1 max-md:order-first max-md:col-span-2 max-md:min-w-0">
           <Input label="Nota" value={nota} onChange={e => setNota(e.target.value)} placeholder="Ligou, mandou WhatsApp, pediu retorno…" className="max-md:placeholder:text-label"
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void registrar() } }} />

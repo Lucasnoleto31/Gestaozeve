@@ -25,13 +25,21 @@ export function ultimosDias(hoje: string, n: number): string[] {
   return out
 }
 
+// A data mais antiga que um contato pode ter (o escritório não tem contato anterior a isto). Os campos de data
+// das fichas aceitam o ano digitado com dois dígitos, e "0026-11-27" passava como data válida e não futura.
+export const DATA_MINIMA_DO_CONTATO = '2020-01-01'
+
 const DIAS_SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb']
+// 'qua 14/10': o dia com o dia da semana na frente, sempre por extenso (nunca 'hoje' nem 'ontem')
+export function diaComSemana(iso: string): string {
+  const d = new Date(iso + 'T12:00:00')
+  return `${DIAS_SEMANA[d.getDay()]} ${iso.slice(8, 10)}/${iso.slice(5, 7)}`
+}
 // 'hoje', 'ontem' ou 'qua 14/10'
 export function rotuloDia(iso: string, hoje: string): string {
   if (iso === hoje) return 'hoje'
   if (iso === somarDias(hoje, -1)) return 'ontem'
-  const d = new Date(iso + 'T12:00:00')
-  return `${DIAS_SEMANA[d.getDay()]} ${iso.slice(8, 10)}/${iso.slice(5, 7)}`
+  return diaComSemana(iso)
 }
 
 // Soma de uma coluna nos últimos N dias da série (a série vem do mais antigo ao mais recente)

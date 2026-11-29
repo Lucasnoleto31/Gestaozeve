@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
-  CAMPOS_ATIVADO, CAMPOS_PARA_CHAMAR, CAMPOS_PERDIDO, RECUSA_FORA_DA_LISTA, abaAtivacao, aposContato, ativacaoPadrao, ativadoNoFiltro, ativadosNoMes,
-  cartoesParaChamar, comissoesPorGiro, contatosAteOGiro, contatosDaRodada, datasPorCliente, decidirTroca, diasParadoDe, eventosDoCliente, filtrarAtivados,
-  filtrarParaChamar, filtrarPerdidos, filtroAtivacao, fraseAtivados, fraseParaChamar, frasePerdidos, girosPorCliente, grupoDoResponsavel, historicoPorCliente,
+  CAMPOS_ATIVADO, CAMPOS_PARA_CHAMAR, CAMPOS_PERDIDO, ONDE_LEAD, RECUSA_FORA_DA_LISTA, abaAtivacao, aposContato, ativacaoPadrao, ativadoNoFiltro, ativadosNoMes,
+  comissoesPorGiro, contatosAteOGiro, contatosDaRodada, datasPorCliente, decidirTroca, diasParadoDe, eventosDoCliente, filtrarAtivados,
+  filtrarParaChamar, filtrarPerdidos, filtroAtivacao, fraseAtivados, frasePerdidos, girosPorCliente, grupoAtivacao, grupoDoResponsavel, historicoPorCliente,
   hrefAtivacao, marcasValidas, montarAtivados, montarParaChamar, motivoMaisComum, naListaDeAtivacao, nomeNoFiltro, oQueFoi, opcoesDeAtivacao, ordenarParaChamar,
-  perdidoValido, perdidosNoMes, quemConferirNaTroca, relacaoAusente, responsavelNaData, resumoPorPessoa, situacaoAtivacao, situacaoDaLinha, temContatoHoje,
-  textoComissao, textoContatos, textoResponsavel, textoResponsavelNaData, tipoNaLista,
+  perdidoValido, primeiroContatoDaRodada, quemConferirNaTroca, relacaoAusente, responsavelNaData, resumoPorPessoa, situacaoAtivacao, situacaoDaLinha, temContatoHoje,
+  textoComissao, textoContatos, textoResponsavel, textoResponsavelNaData, tipoNaLista, ultimoDeFora,
   type ClienteDaAtivacao, type EventoDeComissao, type LinhaAtivado, type LinhaParaChamar, type LinhaPerdido, type MarcaPerdido, type PeriodoAtivador, type ResponsavelNaData,
 } from './ativacao'
 import { somarDias } from './meses'
@@ -26,9 +26,10 @@ const inativo = (ultimoGiro: string, p: Partial<ClienteDaAtivacao> = {}) => clie
 const operando = (ultimoGiro: string, p: Partial<ClienteDaAtivacao> = {}) => cliente({ situacao: 'Ativo', lotes_media_3m: 40, ultimo_giro: ultimoGiro, dias_sem_giro: 0, ...p })
 
 const linha = (p: Partial<LinhaParaChamar> = {}): LinhaParaChamar => ({
-  cliente_id: 'a', nome: 'Cliente A', telefone: null, tipo: 'nunca', data_migracao: '2026-11-03', ultimo_giro: null, dias_sem_giro: null, ativador: null, contatos: 0, ultimoContato: null, ...p,
+  cliente_id: 'a', nome: 'Cliente A', telefone: null, tipo: 'nunca', data_migracao: '2026-11-03', ultimo_giro: null, dias_sem_giro: null, ativador: null, contatos: 0, ultimoContato: null,
+  primeiroContato: null, proximo: null, foraUltimo: null, foraOnde: null, foraContatos: 0, ...p,
 })
-const perdido = (p: Partial<LinhaPerdido> = {}): LinhaPerdido => ({
+const perdido =(p: Partial<LinhaPerdido> = {}): LinhaPerdido => ({
   cliente_id: 'a', nome: 'Cliente A', telefone: null, tipo: 'nunca', data_migracao: '2026-11-03', ultimo_giro: null, dias_sem_giro: null, responsavel: null, contatos: 0, ultimoContato: null,
   motivo: null, marcado_em: '2026-11-20', marcado_por_nome: 'Lucas', ...p,
 })
@@ -108,6 +109,44 @@ describe('contatos da rodada (R3)', () => {
   it('rodada nova: quem voltou a operar e parou de novo começa com a contagem zerada', () => {
     // 3 contatos na rodada antiga; operou em 18/11 e parou de novo
     expect(contatosDaRodada('parou', '2026-11-18', ['2026-11-05', '2026-11-11', '2026-11-12'])).toEqual({ contatos: 0, ultimoContato: null })
+  })
+  it('o primeiro contato da rodada segue a mesma regra, olhando para o começo', () => {
+    expect(primeiroContatoDaRodada('nunca', null, datas)).toBe('2026-10-02')
+    expect(primeiroContatoDaRodada('nunca', null, [...datas].reverse())).toBe('2026-10-02')
+    expect(primeiroContatoDaRodada('parou', '2026-11-11', datas)).toBe('2026-11-12')
+    expect(primeiroContatoDaRodada('parou', '2026-11-20', datas)).toBeNull()
+    expect(primeiroContatoDaRodada('nunca', null, [])).toBeNull()
+  })
+})
+
+describe('contato feito fora desta lista', () => {
+  const fora = [{ data: '2026-10-20', onde: ONDE_LEAD }, { data: '2026-11-12', onde: 'GENIAL' }, { data: '2026-11-19', onde: ONDE_LEAD }]
+  it('quem nunca operou: o da outra corretora vale sempre; o do lead, só o de depois do dia da migração', () => {
+    expect(ultimoDeFora(linha({ data_migracao: '2026-11-03' }), fora)).toEqual({ data: '2026-11-19', onde: ONDE_LEAD, contatos: 1 })
+    expect(ultimoDeFora(linha({ data_migracao: '2026-11-20' }), fora)).toEqual({ data: '2026-11-12', onde: 'GENIAL', contatos: 1 })
+    // no dia da migração o contato do lead ainda é a conversa de quem vendeu: não segura a conta nova
+    expect(ultimoDeFora(linha({ data_migracao: '2026-11-19' }), fora)).toEqual({ data: '2026-11-12', onde: 'GENIAL', contatos: 1 })
+    expect(ultimoDeFora(linha({ data_migracao: '2026-11-18' }), fora)).toEqual({ data: '2026-11-19', onde: ONDE_LEAD, contatos: 1 })
+    expect(ultimoDeFora(linha({ data_migracao: null }), fora)).toEqual({ data: '2026-11-19', onde: ONDE_LEAD, contatos: 2 })
+    expect(ultimoDeFora(linha({ data_migracao: '2026-11-20' }), [fora[0]])).toBeNull()
+    expect(ultimoDeFora(linha(), [])).toBeNull()
+  })
+  it('quem parou: só o que veio depois do último giro, de qualquer lugar; e o do lead continua valendo só depois da migração', () => {
+    expect(ultimoDeFora(linha({ tipo: 'parou', ultimo_giro: '2026-11-11' }), fora)).toEqual({ data: '2026-11-19', onde: ONDE_LEAD, contatos: 1 })
+    expect(ultimoDeFora(linha({ tipo: 'parou', ultimo_giro: '2026-11-12' }), [fora[0], fora[1]])).toBeNull()   // o do dia do giro é da rodada antiga
+    expect(ultimoDeFora(linha({ tipo: 'parou', ultimo_giro: '2026-11-19' }), fora)).toBeNull()
+    // a conta migrou depois do último giro (o giro era de outra conta do cadastro): o contato do lead de antes da migração é a venda
+    expect(ultimoDeFora(linha({ tipo: 'parou', ultimo_giro: '2026-10-25', data_migracao: '2026-11-20' }), fora)).toEqual({ data: '2026-11-12', onde: 'GENIAL', contatos: 1 })
+  })
+  it('no mesmo dia em dois lugares, fica o que veio primeiro na lista; data com hora vale pelo dia', () => {
+    expect(ultimoDeFora(linha(), [{ data: '2026-11-19', onde: 'GENIAL' }, { data: '2026-11-19', onde: ONDE_LEAD }])).toEqual({ data: '2026-11-19', onde: 'GENIAL', contatos: 1 })
+    expect(ultimoDeFora(linha(), [{ data: '2026-11-19T00:00:00', onde: 'GENIAL' }])).toEqual({ data: '2026-11-19', onde: 'GENIAL', contatos: 1 })
+  })
+  it('conta quantos contatos da rodada há no mesmo lugar do último', () => {
+    const muitos = [...['2026-11-05', '2026-11-09', '2026-11-12', '2026-11-16'].map(data => ({ data, onde: 'BTG' })), { data: '2026-11-10', onde: ONDE_LEAD }, { data: '2026-10-01', onde: 'BTG' }]
+    expect(ultimoDeFora(linha(), muitos)).toEqual({ data: '2026-11-16', onde: 'BTG', contatos: 5 })
+    // para quem parou em 08/11, só os três de depois
+    expect(ultimoDeFora(linha({ tipo: 'parou', ultimo_giro: '2026-11-08' }), muitos)).toEqual({ data: '2026-11-16', onde: 'BTG', contatos: 3 })
   })
 })
 
@@ -191,9 +230,26 @@ describe('a lista da corretora (montarParaChamar)', () => {
     expect(paraChamar.map(l => l.cliente_id)).toEqual(['a', 'e', 'b'])
     expect(paraChamar[0]).toEqual({
       cliente_id: 'a', nome: 'Cliente A', telefone: null, tipo: 'nunca', data_migracao: '2026-11-03', ultimo_giro: null, dias_sem_giro: null, ativador: 'Milena', contatos: 0, ultimoContato: null,
+      primeiroContato: null, proximo: null, foraUltimo: null, foraOnde: null, foraContatos: 0,
     })
     // de três contatos, dois são de depois do último giro (11/11)
-    expect(paraChamar[2]).toMatchObject({ cliente_id: 'b', tipo: 'parou', telefone: '(62) 99999-0000', ativador: null, contatos: 2, ultimoContato: '2026-11-20' })
+    expect(paraChamar[2]).toMatchObject({ cliente_id: 'b', tipo: 'parou', telefone: '(62) 99999-0000', ativador: null, contatos: 2, ultimoContato: '2026-11-20', primeiroContato: '2026-11-18' })
+  })
+  it('o que a lista de hoje lê a mais (retorno combinado e contato de fora) entra na linha sem mexer nos contatos da rodada', () => {
+    const extras = {
+      // "e" operou em 12/11: o retorno de 10/11 era de uma rodada que já acabou; o de "b" (parou em 11/11) é desta rodada
+      retornos: new Map([['a', '2026-11-27'], ['c', '2026-11-27'], ['e', '2026-11-10'], ['b', '2026-11-27']]),
+      deFora: new Map([
+        ['a', [{ data: '2026-11-01', onde: ONDE_LEAD }, { data: '2026-11-19', onde: ONDE_LEAD }, { data: '2026-11-21', onde: 'GENIAL' }]],
+        ['b', [{ data: '2026-11-10', onde: 'GENIAL' }, { data: '2026-11-22', onde: ONDE_LEAD }]],
+      ]),
+    }
+    const comExtras = montarParaChamar(clientes, contatos, marcas, extras)
+    expect(comExtras.paraChamar.map(l => l.cliente_id)).toEqual(paraChamar.map(l => l.cliente_id))
+    expect(comExtras.paraChamar[0]).toMatchObject({ cliente_id: 'a', contatos: 0, ultimoContato: null, proximo: '2026-11-27', foraUltimo: '2026-11-21', foraOnde: 'GENIAL', foraContatos: 1 })
+    expect(comExtras.paraChamar[1]).toMatchObject({ cliente_id: 'e', proximo: null, foraUltimo: null, foraOnde: null, foraContatos: 0 })
+    expect(comExtras.paraChamar[2]).toMatchObject({ cliente_id: 'b', contatos: 2, ultimoContato: '2026-11-20', proximo: '2026-11-27', foraUltimo: '2026-11-22', foraOnde: ONDE_LEAD, foraContatos: 1 })
+    expect(comExtras.perdidos).toEqual(perdidos)
   })
   it('Perdidos = as marcas que valem, da mais nova para a mais antiga, com motivo, data e quem marcou', () => {
     expect(perdidos.map(l => [l.cliente_id, l.marcado_em, l.motivo, l.responsavel, l.contatos])).toEqual([
@@ -582,6 +638,14 @@ describe('o que vem do endereço', () => {
     expect(hrefAtivacao('/genial', { aba: 'perdidos', ativacao: 'sem' })).toBe('/genial/ativacao?ativacao=sem&aba=perdidos')
     expect(hrefAtivacao('/genial', { aba: 'perdidos' })).toBe('/genial/ativacao?aba=perdidos')
   })
+  it('o grupo da lista de hoje: só em Para chamar, e só os que existem', () => {
+    expect(['hoje', 'chamados', 'decidir', 'antiga'].map(grupoAtivacao)).toEqual(['hoje', 'chamados', 'decidir', 'antiga'])
+    expect([grupoAtivacao(undefined), grupoAtivacao(''), grupoAtivacao('todos'), grupoAtivacao('Hoje')]).toEqual(['', '', '', ''])
+    expect(hrefAtivacao('/btg', { ativacao: 'Milena', grupo: 'hoje' })).toBe('/btg/ativacao?ativacao=Milena&grupo=hoje')
+    expect(hrefAtivacao('/btg', { ativacao: 'todos', situacao: 'nunca', busca: 'ana', grupo: 'decidir' })).toBe('/btg/ativacao?ativacao=todos&situacao=nunca&busca=ana&grupo=decidir')
+    expect(hrefAtivacao('/btg', { grupo: '' })).toBe('/btg/ativacao')
+    expect(hrefAtivacao('/btg', { aba: 'ativados', ativacao: 'Milena', grupo: 'hoje' })).toBe('/btg/ativacao?ativacao=Milena&aba=ativados')
+  })
 })
 
 describe('textos da linha', () => {
@@ -617,79 +681,24 @@ describe('textos da linha', () => {
   })
 })
 
-describe('cartões de Para chamar (R11)', () => {
-  const paraChamar = [
-    linha({ ativador: 'Milena' }), linha({ ativador: 'Milena', contatos: 2, ultimoContato: '2026-11-20' }), linha({ ativador: 'Milena', tipo: 'parou' }),
-    linha({ ativador: null }), linha({ ativador: 'Aikon', contatos: 1, ultimoContato: '2026-11-19' }),
-  ]
+// Os cartões dos grupos e a frase de "Para chamar" são da lista de hoje: os testes deles estão em
+// chamarHoje.test.ts. Aqui fica o único cartão que sai dos lotes do mês.
+describe('o cartão "Ativados em <mês>" de Para chamar (R11)', () => {
   const ativados = [
     ativado({ responsavel: { nome: 'Milena' } }), ativado({ responsavel: { nome: 'Milena', semData: true }, dia: '2026-11-12' }), ativado({ responsavel: null }),
     ativado({ responsavel: { naoRegistrado: true } }), ativado({ responsavel: { nome: 'Milena' }, dia: '2026-10-30' }),   // o último é de outubro
   ]
-  const perdidos = [
-    perdido({ responsavel: 'Milena', marcado_em: '2026-11-20' }), perdido({ responsavel: 'Milena', marcado_em: '2026-10-28' }),
-    perdido({ responsavel: null, marcado_em: '2026-11-02' }), perdido({ responsavel: 'Aikon', marcado_em: '2026-11-21' }),
-  ]
-  it('seguem o filtro de responsável: a lista de hoje, os sem contato, os ativados e os perdidos do mês de referência', () => {
-    expect(cartoesParaChamar({ paraChamar, ativados, perdidos, filtro: 'todos', mes: NOV })).toEqual({ naLista: 5, semContato: 3, ativadosNoMes: 4, perdidosNoMes: 3 })
-    expect(cartoesParaChamar({ paraChamar, ativados, perdidos, filtro: 'Milena', mes: NOV })).toEqual({ naLista: 3, semContato: 2, ativadosNoMes: 2, perdidosNoMes: 1 })
-    expect(cartoesParaChamar({ paraChamar, ativados, perdidos, filtro: 'sem', mes: NOV })).toEqual({ naLista: 1, semContato: 1, ativadosNoMes: 1, perdidosNoMes: 1 })
-    expect(cartoesParaChamar({ paraChamar, ativados, perdidos, filtro: 'Karen', mes: NOV })).toEqual({ naLista: 0, semContato: 0, ativadosNoMes: 0, perdidosNoMes: 0 })
-  })
-  it('os dois números do mês, que a tela lê em separado, são os mesmos dos cartões', () => {
-    for (const filtro of ['todos', 'Milena', 'sem', 'Karen']) {
-      const c = cartoesParaChamar({ paraChamar, ativados, perdidos, filtro, mes: NOV })
-      expect(ativadosNoMes(ativados, { filtro, mes: NOV })).toBe(c.ativadosNoMes)
-      expect(perdidosNoMes(perdidos, { filtro, mes: NOV })).toBe(c.perdidosNoMes)
-    }
+  it('segue o filtro de responsável e o mês de referência: conta por quem era o responsável na data do giro', () => {
+    expect(ativadosNoMes(ativados, { filtro: 'todos', mes: NOV })).toBe(4)
+    expect(ativadosNoMes(ativados, { filtro: 'Milena', mes: NOV })).toBe(2)
+    expect(ativadosNoMes(ativados, { filtro: 'sem', mes: NOV })).toBe(1)
+    expect(ativadosNoMes(ativados, { filtro: 'Karen', mes: NOV })).toBe(0)
     expect(ativadosNoMes(ativados, { filtro: 'Milena', mes: '2026-10-01' })).toBe(1)
-    expect(perdidosNoMes(perdidos, { filtro: 'Milena', mes: '2026-10-01' })).toBe(1)
     expect(ativadosNoMes([], { filtro: 'todos', mes: NOV })).toBe(0)
-  })
-  it('os cartões e a frase saem da mesma conta', () => {
-    const c = cartoesParaChamar({ paraChamar, ativados, perdidos, filtro: 'Milena', mes: NOV })
-    const f = fraseParaChamar({ linhas: paraChamar, filtro: 'Milena', corretora: 'BTG' })
-    expect(f.frase).toContain(`${c.naLista} clientes para chamar`)
-    expect(f.apoio).toBe(`${c.semContato} ainda sem nenhum contato.`)
   })
 })
 
 describe('frases do topo (R12)', () => {
-  const lista = (nuncaN: number, parouN: number, sem: number, ativador: string | null = null) => [
-    ...vezes(nuncaN, () => linha({ ativador })), ...vezes(parouN, () => linha({ ativador, tipo: 'parou' })),
-  ].map((l, i) => (i < sem ? l : { ...l, contatos: 1, ultimoContato: '2026-11-20' }))
-
-  it('Para chamar, a corretora inteira', () => {
-    expect(fraseParaChamar({ linhas: lista(90, 19, 41), filtro: 'todos', corretora: 'BTG' })).toEqual({
-      frase: 'No BTG, 109 clientes para chamar: 90 nunca operaram e 19 pararam de operar.', apoio: '41 ainda sem nenhum contato.',
-    })
-    expect(fraseParaChamar({ linhas: lista(955, 421, 1200), filtro: 'todos', corretora: 'GENIAL' })).toEqual({
-      frase: 'Na Genial, 1.376 clientes para chamar: 955 nunca operaram e 421 pararam de operar.', apoio: '1.200 ainda sem nenhum contato.',
-    })
-  })
-  it('Para chamar, com uma pessoa ou "sem responsável" no filtro: só os clientes dela entram na conta', () => {
-    const linhas = [...lista(58, 5, 4, 'Milena'), ...lista(32, 13, 37), ...lista(0, 1, 0, 'Aikon')]
-    expect(fraseParaChamar({ linhas, filtro: 'Milena', corretora: 'BTG' })).toEqual({
-      frase: 'Milena tem 63 clientes para chamar no BTG: 58 nunca operaram e 5 pararam de operar.', apoio: '4 ainda sem nenhum contato.',
-    })
-    expect(fraseParaChamar({ linhas, filtro: 'sem', corretora: 'BTG' })).toEqual({
-      frase: 'No BTG, 45 clientes sem responsável pela ativação para chamar: 32 nunca operaram e 13 pararam de operar.', apoio: '37 ainda sem nenhum contato.',
-    })
-    expect(fraseParaChamar({ linhas, filtro: 'Aikon', corretora: 'BTG' })).toEqual({ frase: 'Aikon tem 1 cliente para chamar no BTG, que parou de operar.', apoio: 'Já teve contato.' })
-  })
-  it('Para chamar, singular e um grupo só', () => {
-    expect(fraseParaChamar({ linhas: lista(1, 1, 1), filtro: 'todos', corretora: 'BTG' })).toEqual({
-      frase: 'No BTG, 2 clientes para chamar: 1 nunca operou e 1 parou de operar.', apoio: '1 ainda sem nenhum contato.',
-    })
-    expect(fraseParaChamar({ linhas: lista(1, 0, 1), filtro: 'todos', corretora: 'BTG' })).toEqual({ frase: 'No BTG, 1 cliente para chamar, que nunca operou.', apoio: 'Ainda sem nenhum contato.' })
-    expect(fraseParaChamar({ linhas: lista(5, 0, 0), filtro: 'todos', corretora: 'XP' })).toEqual({ frase: 'Na XP, 5 clientes para chamar: nenhum operou ainda.', apoio: 'Todos já tiveram contato.' })
-    expect(fraseParaChamar({ linhas: lista(0, 5, 5), filtro: 'todos', corretora: 'BTG' })).toEqual({ frase: 'No BTG, 5 clientes para chamar: todos pararam de operar.', apoio: '5 ainda sem nenhum contato.' })
-  })
-  it('Para chamar, lista vazia', () => {
-    expect(fraseParaChamar({ linhas: [], filtro: 'todos', corretora: 'BTG' })).toEqual({ frase: 'Ninguém para chamar no BTG.', apoio: null })
-    expect(fraseParaChamar({ linhas: lista(3, 0, 3), filtro: 'Milena', corretora: 'GENIAL' })).toEqual({ frase: 'Milena não tem ninguém para chamar na Genial.', apoio: null })
-    expect(fraseParaChamar({ linhas: lista(3, 0, 3, 'Milena'), filtro: 'sem', corretora: 'BTG' })).toEqual({ frase: 'Ninguém sem responsável pela ativação para chamar no BTG.', apoio: null })
-  })
 
   const eventos = (primeiras: number, voltas: number, responsavel: ResponsavelNaData = null) =>
     [...vezes(primeiras, () => ativado({ responsavel })), ...vezes(voltas, () => ativado({ responsavel, tipo: 'volta', giroAnterior: '2026-10-20', diasParado: 21 }))]

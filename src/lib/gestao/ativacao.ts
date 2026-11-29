@@ -56,9 +56,16 @@ export type LinhaParaChamar = {
   ativador: string | null          // responsável pela ativação (campo "Campanha de ativação" da ficha)
   contatos: number                 // só os da rodada atual
   ultimoContato: string | null     // o último da rodada
+  // O que a lista de hoje (chamarHoje.ts) lê a mais. Nenhum destes entra na conta dos contatos da rodada.
+  primeiroContato: string | null   // o primeiro da rodada
+  proximo: string | null           // retorno combinado na ficha (cliente_corretora.proximo_contato, S59)
+  foraUltimo: string | null        // último contato da rodada feito fora desta lista: na outra corretora ou pela tela de Leads
+  foraOnde: string | null          // onde foi: o código da corretora ('BTG', 'GENIAL', 'XP') ou ONDE_LEAD
+  foraContatos: number             // quantos contatos da rodada há nesse mesmo lugar (0 = nenhum de fora)
 }
 export const CAMPOS_PARA_CHAMAR = [
   'cliente_id', 'nome', 'telefone', 'tipo', 'data_migracao', 'ultimo_giro', 'dias_sem_giro', 'ativador', 'contatos', 'ultimoContato',
+  'primeiroContato', 'proximo', 'foraUltimo', 'foraOnde', 'foraContatos',
 ] as const satisfies readonly (keyof LinhaParaChamar)[]
 
 // ── Contatos da rodada ──────────────────────────────────────────────────────
@@ -88,6 +95,42 @@ export function datasPorCliente(contatos: readonly { cliente_id: string; data: s
   }
   for (const x of m.values()) x.sort()
   return m
+}
+
+// O primeiro contato da rodada: a mesma regra de contatosDaRodada, olhando para o começo
+export function primeiroContatoDaRodada(tipo: TipoNaLista, ultimoGiro: string | null, datas: readonly string[]): string | null {
+  let primeiro: string | null = null
+  for (const d of datas) {
+    if (tipo === 'parou' && ultimoGiro != null && d <= ultimoGiro) continue
+    if (primeiro == null || d < primeiro) primeiro = d
+  }
+  return primeiro
+}
+
+// ── Contato feito fora desta lista ──────────────────────────────────────────
+// A mesma pessoa pode ter sido chamada por outro caminho: o cadastro tem conta nas duas corretoras (o
+// contato fica na lista da outra) ou alguém registrou pela tela de Leads depois de a conta migrar. Esses
+// contatos NÃO entram na contagem da rodada ("o mesmo registro de contatos da ficha", por corretora); só
+// servem para a lista de hoje não mandar chamar de novo quem acabou de ser chamado. Vale o que cai na
+// rodada: de quem parou, só depois do último giro; do lead, só o de DEPOIS do dia da migração (até o dia em
+// que a conta migra, o contato é a conversa de quem vendeu, não a ativação: 30 dos 63 contatos de lead em
+// clientes da lista do BTG eram do próprio dia da migração e seguravam a conta nova fora de Chamar hoje).
+export const ONDE_LEAD = 'lead'
+export type ContatoDeFora = { data: string; onde: string }   // onde = código da corretora ou ONDE_LEAD
+// O último contato de fora que vale na rodada e quantos há nesse mesmo lugar (a outra corretora ou o lead)
+export type UltimoDeFora = ContatoDeFora & { contatos: number }
+
+export function ultimoDeFora(l: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro'>, contatos: readonly ContatoDeFora[]): UltimoDeFora | null {
+  let ultimo: ContatoDeFora | null = null
+  const porLugar = new Map<string, number>()
+  for (const c of contatos) {
+    const dia = c.data.slice(0, 10)
+    if (l.tipo === 'parou' && l.ultimo_giro != null && dia <= l.ultimo_giro.slice(0, 10)) continue
+    if (c.onde === ONDE_LEAD && l.data_migracao != null && dia <= l.data_migracao.slice(0, 10)) continue
+    porLugar.set(c.onde, (porLugar.get(c.onde) ?? 0) + 1)
+    if (!ultimo || dia > ultimo.data) ultimo = { data: dia, onde: c.onde }
+  }
+  return ultimo && { ...ultimo, contatos: porLugar.get(ultimo.onde) ?? 1 }
 }
 
 // Quando começou a rodada: a migração (nunca operou) ou o último giro (parou)
@@ -162,24 +205,41 @@ export const CAMPOS_PERDIDO = [
 
 const limpo = (v: string | null | undefined): string | null => v?.trim() || null
 
+// O que a lista de hoje lê além dos contatos da corretora (tudo opcional: sem eles a lista é a de sempre)
+export type ExtrasDaLista = {
+  retornos?: ReadonlyMap<string, string>                      // cliente_id → retorno combinado (proximo_contato)
+  deFora?: ReadonlyMap<string, readonly ContatoDeFora[]>      // cliente_id → contatos na outra corretora e pelo lead
+}
+
 // A lista inteira de uma corretora: "Para chamar" = quem está na lista menos as marcas que valem (na ordem
 // padrão); "Perdidos" = as marcas que valem, da mais nova para a mais antiga. `contatos` = datasPorCliente.
 export function montarParaChamar(
-  clientes: readonly ClienteDaAtivacao[], contatos: ReadonlyMap<string, readonly string[]>, marcas: readonly MarcaPerdido[] = [],
+  clientes: readonly ClienteDaAtivacao[], contatos: ReadonlyMap<string, readonly string[]>, marcas: readonly MarcaPerdido[] = [], extras: ExtrasDaLista = {},
 ): { paraChamar: LinhaParaChamar[]; perdidos: LinhaPerdido[] } {
   const marcaDe = new Map(marcas.map(m => [m.cliente_id, m]))
   const paraChamar: LinhaParaChamar[] = [], perdidos: LinhaPerdido[] = []
   for (const c of clientes) {
     const tipo = tipoNaLista(c)
     if (!tipo) continue
+    const datas = contatos.get(c.cliente_id) ?? []
     const comum = {
       cliente_id: c.cliente_id, nome: c.nome, telefone: c.telefone, tipo, data_migracao: c.data_migracao, ultimo_giro: c.ultimo_giro, dias_sem_giro: c.dias_sem_giro,
-      ...contatosDaRodada(tipo, c.ultimo_giro, contatos.get(c.cliente_id) ?? []),
+      ...contatosDaRodada(tipo, c.ultimo_giro, datas),
     }
     const marca = marcaDe.get(c.cliente_id)
     if (marca && perdidoValido(marca, c)) {
       perdidos.push({ ...comum, responsavel: limpo(marca.responsavel), motivo: limpo(marca.motivo), marcado_em: marca.marcado_em.slice(0, 10), marcado_por_nome: limpo(marca.marcado_por_nome) })
-    } else paraChamar.push({ ...comum, ativador: limpo(c.ativador) })
+    } else {
+      const fora = ultimoDeFora(comum, extras.deFora?.get(c.cliente_id) ?? [])
+      // o retorno combinado numa rodada que já acabou (marcado antes de o cliente operar pela última vez) não
+      // vale para a rodada nova: nada o apaga no banco quando o cliente opera
+      const retorno = extras.retornos?.get(c.cliente_id)?.slice(0, 10) ?? null
+      const deOutraRodada = retorno != null && tipo === 'parou' && c.ultimo_giro != null && retorno <= c.ultimo_giro.slice(0, 10)
+      paraChamar.push({
+        ...comum, ativador: limpo(c.ativador), primeiroContato: primeiroContatoDaRodada(tipo, c.ultimo_giro, datas),
+        proximo: deOutraRodada ? null : retorno, foraUltimo: fora?.data ?? null, foraOnde: fora?.onde ?? null, foraContatos: fora?.contatos ?? 0,
+      })
+    }
   }
   perdidos.sort((a, b) => b.marcado_em.localeCompare(a.marcado_em) || a.nome.localeCompare(b.nome, 'pt-BR'))
   return { paraChamar: ordenarParaChamar(paraChamar), perdidos }
@@ -475,16 +535,24 @@ export const situacaoAtivacao = (v: string | null | undefined): TipoNaLista | ''
 // Responsável: o que veio no endereço ou, sem nada, o padrão (ativacaoPadrao)
 export const filtroAtivacao = (v: string | null | undefined, padrao: string): string => v?.trim() || padrao
 
-// O endereço de uma aba. Leva o responsável para as três; situação e busca só existem em "Para chamar" e o
-// mês só em Ativados e Perdidos (em "Para chamar" a lista é sempre a de hoje). A aba padrão não vai para o
-// endereço; o responsável vai sempre que for informado, porque sem ele vale quem está logado.
-export function hrefAtivacao(base: string, p: { aba?: AbaAtivacao; ativacao?: string | null; situacao?: TipoNaLista | '' | null; busca?: string | null; mes?: string | null } = {}): string {
+// Os grupos da lista de hoje (as regras estão em chamarHoje.ts). No endereço (?grupo=) mostra um só; sem o
+// parâmetro, ou com qualquer outra coisa, a lista vem inteira, um grupo embaixo do outro: nenhuma linha
+// some sem alguém pedir.
+export const GRUPOS_DA_LISTA = ['hoje', 'chamados', 'decidir', 'antiga'] as const
+export type GrupoDaLista = (typeof GRUPOS_DA_LISTA)[number]
+export const grupoAtivacao = (v: string | null | undefined): GrupoDaLista | '' => GRUPOS_DA_LISTA.find(g => g === v) ?? ''
+
+// O endereço de uma aba. Leva o responsável para as três; situação, busca e grupo só existem em "Para
+// chamar" e o mês só em Ativados e Perdidos (em "Para chamar" a lista é sempre a de hoje). A aba padrão não
+// vai para o endereço; o responsável vai sempre que for informado, porque sem ele vale quem está logado.
+export function hrefAtivacao(base: string, p: { aba?: AbaAtivacao; ativacao?: string | null; situacao?: TipoNaLista | '' | null; busca?: string | null; grupo?: GrupoDaLista | '' | null; mes?: string | null } = {}): string {
   const aba = p.aba ?? ABA_PADRAO
   const q = new URLSearchParams()
   if (p.ativacao) q.set('ativacao', p.ativacao)
   if (aba === 'chamar') {
     if (p.situacao) q.set('situacao', p.situacao)
     if (p.busca?.trim()) q.set('busca', p.busca.trim())
+    if (p.grupo) q.set('grupo', p.grupo)
   } else if (p.mes) q.set('mes', p.mes.slice(0, 7))
   if (aba !== ABA_PADRAO) q.set('aba', aba)
   const qs = q.toString()
@@ -653,42 +721,18 @@ export function resumoPorPessoa(linhas: readonly Pick<LinhaAtivado, 'responsavel
   return { pessoas, total: fechar(total) }
 }
 
-// ── Cartões de "Para chamar" ────────────────────────────────────────────────
-// "no máximo 4 cartões: na lista hoje, sem nenhum contato, ativados no mês, perdidos no mês". Seguem o
-// filtro de responsável (não a situação nem a busca): os ativados, por quem era o responsável na data; os
-// perdidos, pelo responsável de quando foram marcados. Recebem as listas inteiras e filtram aqui, para a
-// frase e os cartões nunca saírem de contas diferentes.
-// Os dois do mês têm função própria porque chegam à tela por caminhos diferentes: os perdidos saem da
-// lista que a página já leu; os ativados dependem dos lotes do mês, a leitura pesada da aba, e só o cartão
-// deles espera por ela (a lista e a resposta de cada clique não).
-export type CartoesParaChamar = { naLista: number; semContato: number; ativadosNoMes: number; perdidosNoMes: number }
-type FiltroDoMes = { filtro: string; mes: MesRef }   // `mes` = o mês de referência (o da tela Clientes sem ?mes=)
-
-// `ativados` = os eventos do mês de referência (montarAtivados), de todos os responsáveis
-export const ativadosNoMes = (ativados: readonly Pick<LinhaAtivado, 'responsavel' | 'dia'>[], { filtro, mes }: FiltroDoMes): number =>
+// ── O cartão "Ativados em <mês>" de "Para chamar" ───────────────────────────
+// Os cartões dos grupos e a frase de "Para chamar" são da lista de hoje (chamarHoje.ts). Este é o único
+// que sai dos lotes do mês, a leitura pesada da aba: só ele espera por ela (a lista e a resposta de cada
+// clique não). Segue o filtro de responsável: conta por quem era o responsável na data do giro.
+// `ativados` = os eventos do mês de referência (montarAtivados), de todos os responsáveis; `mes` = o mês de
+// referência (o da tela Clientes sem ?mes=)
+export const ativadosNoMes = (ativados: readonly Pick<LinhaAtivado, 'responsavel' | 'dia'>[], { filtro, mes }: { filtro: string; mes: MesRef }): number =>
   ativados.filter(l => doMes(l.dia, mes) && ativadoNoFiltro(l.responsavel, filtro)).length
-// `perdidos` = as marcas que ainda valem
-export const perdidosNoMes = (perdidos: readonly Pick<LinhaPerdido, 'responsavel' | 'marcado_em'>[], { filtro, mes }: FiltroDoMes): number =>
-  perdidos.filter(l => doMes(l.marcado_em, mes) && nomeNoFiltro(l.responsavel, filtro)).length
-
-export function cartoesParaChamar(d: FiltroDoMes & {
-  paraChamar: readonly Pick<LinhaParaChamar, 'ativador' | 'contatos'>[]
-  ativados: readonly Pick<LinhaAtivado, 'responsavel' | 'dia'>[]
-  perdidos: readonly Pick<LinhaPerdido, 'responsavel' | 'marcado_em'>[]
-}): CartoesParaChamar {
-  const lista = d.paraChamar.filter(l => nomeNoFiltro(l.ativador, d.filtro))
-  return {
-    naLista: lista.length,
-    semContato: lista.filter(l => l.contatos === 0).length,
-    ativadosNoMes: ativadosNoMes(d.ativados, d),
-    perdidosNoMes: perdidosNoMes(d.perdidos, d),
-  }
-}
 
 // ── As frases do topo ───────────────────────────────────────────────────────
 const naCorretora = (c: Corretora) => (c === 'BTG' ? 'no BTG' : `na ${CORRETORA_LABEL[c]}`)
 const maiuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
-const clientes = (v: number) => tantos(v, 'cliente', 'clientes')
 const comFiltro = (filtro: string) => !!filtro && filtro !== FILTRO_TODOS
 // 'novembro'; com o ano quando não é o de hoje ('novembro de 2025')
 function nomeDoMes(mes: MesRef, hoje?: string): string {
@@ -696,31 +740,7 @@ function nomeDoMes(mes: MesRef, hoje?: string): string {
   return hoje && hoje.slice(0, 4) !== mes.slice(0, 4) ? `${nome} de ${mes.slice(0, 4)}` : nome
 }
 
-// Para chamar: "No BTG, 109 clientes para chamar: 90 nunca operaram e 19 pararam de operar." e, com uma
-// pessoa no filtro, "Milena tem 63 clientes para chamar no BTG: 58 nunca operaram e 5 pararam de operar."
-// A linha de apoio diz quantos ainda não tiveram contato na rodada.
-export function fraseParaChamar(d: { linhas: readonly Pick<LinhaParaChamar, 'ativador' | 'tipo' | 'contatos'>[]; filtro: string; corretora: Corretora }): { frase: string; apoio: string | null } {
-  const lista = d.linhas.filter(l => nomeNoFiltro(l.ativador, d.filtro))
-  const total = lista.length, nunca = lista.filter(l => l.tipo === 'nunca').length, parou = total - nunca
-  const sem = lista.filter(l => l.contatos === 0).length
-  const onde = naCorretora(d.corretora)
-  if (total === 0) {
-    const frase = !comFiltro(d.filtro) ? `Ninguém para chamar ${onde}.`
-      : d.filtro === FILTRO_SEM ? `Ninguém ${SEM_RESPONSAVEL_PELA_ATIVACAO} para chamar ${onde}.`
-      : `${d.filtro} não tem ninguém para chamar ${onde}.`
-    return { frase, apoio: null }
-  }
-  const abre = !comFiltro(d.filtro) ? `${maiuscula(onde)}, ${clientes(total)} para chamar`
-    : d.filtro === FILTRO_SEM ? `${maiuscula(onde)}, ${clientes(total)} ${SEM_RESPONSAVEL_PELA_ATIVACAO} para chamar`
-    : `${d.filtro} tem ${clientes(total)} para chamar ${onde}`
-  const detalhe = nunca > 0 && parou > 0 ? `: ${nunca === 1 ? '1 nunca operou' : `${fmtNum(nunca)} nunca operaram`} e ${parou === 1 ? '1 parou de operar' : `${fmtNum(parou)} pararam de operar`}.`
-    : nunca > 0 ? (total === 1 ? ', que nunca operou.' : ': nenhum operou ainda.')
-    : total === 1 ? ', que parou de operar.' : ': todos pararam de operar.'
-  const apoio = sem === 0 ? (total === 1 ? 'Já teve contato.' : 'Todos já tiveram contato.')
-    : total === 1 ? 'Ainda sem nenhum contato.' : `${fmtNum(sem)} ainda sem nenhum contato.`
-  return { frase: abre + detalhe, apoio }
-}
-
+// (A frase de "Para chamar" é a da lista de hoje: fraseDaLista, em chamarHoje.ts.)
 // Ativados: "Em novembro, 36 ativados no BTG: 30 primeiras operações e 6 voltas." Com uma pessoa no filtro,
 // "14 ativados com Milena" (ela era a responsável na data; a frase não diz que foi ela quem ativou).
 export function fraseAtivados(d: { linhas: readonly Pick<LinhaAtivado, 'responsavel' | 'tipo'>[]; filtro: string; corretora: Corretora; mes: MesRef; hoje?: string }): string {

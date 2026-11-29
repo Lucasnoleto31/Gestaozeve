@@ -7,7 +7,7 @@
 // Perdido (S63) e, se ele quiser, o histórico do responsável (S64): as duas tabelas são lidas com
 // tolerância (antes do script, vem vazio e um aviso).
 import { cache } from 'react'
-import type { Corretora } from '@/lib/corretoras'
+import { isCorretora, podeVerCorretora, type Corretora } from '@/lib/corretoras'
 import { fmtDate, hojeBrasil } from '@/lib/periodo'
 import { normTexto } from '@/lib/texto'
 import { clientesLista, funcaoAusente, mapCliente, responsaveisAtivos, todasAsLinhas } from './consultas'
@@ -15,10 +15,11 @@ import { equipe, falha, num, str, type Admin } from './guard'
 import { diasDeAcoes } from './consultasGiroAcoes'
 import { somarDias, somarMeses, type MesRef } from './meses'
 import {
-  datasPorCliente, diasParadoDe, girosPorCliente, montarAtivados, montarParaChamar, relacaoAusente,
-  type EventoDeComissao, type LinhaAtivado, type LinhaParaChamar, type LinhaPerdido,
+  ONDE_LEAD, datasPorCliente, diasParadoDe, girosPorCliente, montarAtivados, montarParaChamar, relacaoAusente,
+  type ContatoDeFora, type EventoDeComissao, type LinhaAtivado, type LinhaParaChamar, type LinhaPerdido,
   type MarcaPerdido, type PeriodoAtivador, type VinculoAtivador,
 } from './ativacao'
+import type { RegistroDeContato } from './chamarHoje'
 import type { ClienteRow } from './tipos'
 
 type Row = Record<string, unknown>
@@ -51,13 +52,58 @@ const limpo = (v: unknown): string | null => str(v)?.trim() || null
 // A lista de clientes de hoje: a mesma chamada da tela Clientes, com o mesmo mês
 const listaAtual = cache((corretora: Corretora, mes: string): Promise<ClienteRow[]> => clientesLista(corretora, mes))
 
-// As datas de contato de cada cliente na corretora. Leitura paginada e em ordem: o resumo que as outras
-// telas usam lê uma página só e traz apenas o total histórico, que não serve à rodada. Antes da S52, vazio.
-const datasDeContato = cache(async (corretora: Corretora): Promise<Map<string, string[]>> => {
+// Os contatos de cliente (cliente_contatos) de todas as corretoras. Leitura paginada e em ordem: o resumo
+// que as outras telas usam lê uma página só e traz apenas o total histórico, que não serve à rodada. Vêm as
+// corretoras todas porque a lista de hoje (chamarHoje.ts) precisa saber se o mesmo cadastro foi chamado na
+// outra; a nota, quem gravou e quando servem para dizer até quando vão os registros da automação. Antes
+// da S52, vazio.
+type ContatoLido = RegistroDeContato & { cliente_id: string; corretora: string; data: string }
+const contatosDeClientes = cache(async (): Promise<ContatoLido[]> => {
   const { db } = await equipe()
-  const linhas = await lerSeExistir<Row>((de, ate) => db.from('cliente_contatos').select('cliente_id, data')
-    .eq('corretora', corretora).order('id').range(de, ate), 'cliente_contatos')
-  return datasPorCliente((linhas ?? []).map(r => ({ cliente_id: String(r.cliente_id), data: String(r.data) })))
+  // na ordem em que foram gravados (o id é sorteado): o contato novo vai sempre para o fim e não embaralha as páginas
+  const linhas = await lerSeExistir<Row>((de, ate) => db.from('cliente_contatos').select('cliente_id, corretora, data, nota, criado_por_nome, created_at')
+    .order('created_at').order('id').range(de, ate), 'cliente_contatos')
+  return (linhas ?? []).map(r => ({
+    cliente_id: String(r.cliente_id), corretora: String(r.corretora), data: String(r.data).slice(0, 10),
+    nota: str(r.nota), criado_por_nome: str(r.criado_por_nome), created_at: str(r.created_at),
+  }))
+})
+
+// As datas de contato de cada cliente na corretora (é o que a rodada conta)
+const datasDeContato = cache(async (corretora: Corretora): Promise<Map<string, string[]>> =>
+  datasPorCliente((await contatosDeClientes()).filter(c => c.corretora === corretora)))
+
+// O retorno combinado de cada cliente na corretora (cliente_corretora.proximo_contato, S59), que só a ficha
+// preenche. Antes da S59 a coluna não existe: ninguém tem retorno.
+const retornosCombinados = cache(async (corretora: Corretora): Promise<Map<string, string>> => {
+  const { db } = await equipe()
+  try {
+    const linhas = await todasAsLinhas<Row>((de, ate) => db.from('cliente_corretora').select('cliente_id, proximo_contato')
+      .eq('corretora', corretora).not('proximo_contato', 'is', null).order('cliente_id').range(de, ate), 'cliente_corretora')
+    return new Map(linhas.map(r => [String(r.cliente_id), String(r.proximo_contato).slice(0, 10)]))
+  } catch (e) {
+    if (e instanceof Error && colunaAusente({ message: e.message })) return new Map()
+    throw e
+  }
+})
+
+// Contatos registrados pela tela de Leads em lead que já virou cliente (leads.cliente_id): as datas por
+// cliente. Vem a história inteira (808 linhas em nov/26, uma página): quem decide o que vale na rodada é
+// ultimoDeFora, pela migração e pelo último giro, e a linha mostra quantos são. Antes da S47, nenhum.
+const contatosPeloLead = cache(async (): Promise<Map<string, string[]>> => {
+  const { db } = await equipe()
+  const linhas = await lerSeExistir<Row>((de, ate) => db.from('lead_contatos').select('data, leads!inner(cliente_id)')
+    .not('leads.cliente_id', 'is', null).order('created_at').order('id').range(de, ate), 'lead_contatos')
+  const out = new Map<string, string[]>()
+  for (const r of linhas ?? []) {
+    // a API devolve o lead como objeto (a ligação é de muitos contatos para um lead); se vier em lista, vale o primeiro
+    const lead = (Array.isArray(r.leads) ? r.leads[0] : r.leads) as Row | null | undefined
+    const id = str(lead?.cliente_id)
+    if (!id) continue
+    const dia = String(r.data).slice(0, 10), x = out.get(id)
+    if (x) x.push(dia); else out.set(id, [dia])
+  }
+  return out
 })
 
 // As marcas de Perdido da corretora, como estão gravadas (quem decide se ainda valem é ativacao.ts)
@@ -76,12 +122,39 @@ const lerMarcas = cache(async (corretora: Corretora): Promise<{ marcas: MarcaPer
   }
 })
 
-// A lista inteira da corretora já montada: "Para chamar" na ordem padrão e os Perdidos que ainda valem
+// Leitura de apoio: o retorno combinado e o contato pelo lead só adiam ou explicam uma linha. Se uma delas
+// falhar (tempo esgotado, a ligação entre as duas tabelas fora do cache da API), a lista de quem chamar, os
+// Perdidos e os Ativados não podem cair junto: segue sem ela, o erro vai para o log do servidor e a tela
+// avisa que a lista pode mandar chamar quem já foi chamado por outro caminho.
+async function leituraDeApoio<T>(leitura: () => Promise<T>, vazio: T, contexto: string): Promise<{ dados: T; falhou: boolean }> {
+  try {
+    return { dados: await leitura(), falhou: false }
+  } catch (e) {
+    console.error(`Ativação: não foi possível ler ${contexto}`, e)
+    return { dados: vazio, falhou: true }
+  }
+}
+
+// A lista inteira da corretora já montada: "Para chamar" na ordem padrão e os Perdidos que ainda valem.
+// Cada linha leva também o retorno combinado e o último contato do mesmo cadastro fora desta lista: o da
+// outra corretora (só as que quem está logado pode ver) e o da tela de Leads.
 const base = cache(async (corretora: Corretora, mesPadrao: string) => {
-  const [clientes, contatos, marcas, responsaveis] = await Promise.all([
-    listaAtual(corretora, mesPadrao), datasDeContato(corretora), lerMarcas(corretora), responsaveisAtivos(),
+  const { profile } = await equipe()
+  const [clientes, todos, marcas, responsaveis, retornos, peloLead] = await Promise.all([
+    listaAtual(corretora, mesPadrao), contatosDeClientes(), lerMarcas(corretora), responsaveisAtivos(),
+    leituraDeApoio(() => retornosCombinados(corretora), new Map<string, string>(), 'os retornos combinados'),
+    leituraDeApoio(() => contatosPeloLead(), new Map<string, string[]>(), 'os contatos pelo lead'),
   ])
-  return { ...montarParaChamar(clientes, contatos, marcas.marcas), semS63: marcas.semS63, responsaveis }
+  const daqui = todos.filter(c => c.corretora === corretora)
+  const deFora = new Map<string, ContatoDeFora[]>()
+  const guardar = (id: string, c: ContatoDeFora) => { const x = deFora.get(id); if (x) x.push(c); else deFora.set(id, [c]) }
+  for (const c of todos) if (c.corretora !== corretora && isCorretora(c.corretora) && podeVerCorretora(profile, c.corretora)) guardar(c.cliente_id, { data: c.data, onde: c.corretora })
+  for (const [id, datas] of peloLead.dados) for (const data of datas) guardar(id, { data, onde: ONDE_LEAD })
+  return {
+    ...montarParaChamar(clientes, datasPorCliente(daqui), marcas.marcas, { retornos: retornos.dados, deFora }), semS63: marcas.semS63, responsaveis, hoje: hojeIso(),
+    semApoio: retornos.falhou || peloLead.falhou,
+    registros: daqui.map<RegistroDeContato>(c => ({ nota: c.nota, criado_por_nome: c.criado_por_nome, created_at: c.created_at })),
+  }
 })
 
 // ── Para chamar ─────────────────────────────────────────────────────────────
@@ -91,6 +164,8 @@ export type DadosParaChamar = {
   semS63: boolean                 // a tabela dos Perdidos ainda não existe: sem botão "Perdido" e sem a aba
   atendentes: string[]            // quem atende clientes (opções do filtro e da atribuição)
   responsaveis: string[]          // todos os nomes ativos (para achar quem está logado: ativacaoPadrao)
+  registros: RegistroDeContato[]  // nota, quem gravou e quando, de cada contato da corretora (ultimoRegistroEmLote); não vai para o navegador
+  semApoio: boolean               // os retornos combinados ou os contatos pelo lead não puderam ser lidos agora: a lista saiu sem eles
   usuario: string                 // nome de quem está logado
   hoje: string                    // dia de Brasília
 }
@@ -103,8 +178,8 @@ export async function dadosParaChamar(corretora: Corretora, mesPadrao: MesRef): 
   return {
     paraChamar: b.paraChamar, perdidos: b.perdidos, semS63: b.semS63,
     atendentes: b.responsaveis.filter(r => r.atende_clientes).map(r => r.nome),
-    responsaveis: b.responsaveis.map(r => r.nome),
-    usuario: profile.nome, hoje: hojeIso(),
+    responsaveis: b.responsaveis.map(r => r.nome), registros: b.registros, semApoio: b.semApoio,
+    usuario: profile.nome, hoje: b.hoje,
   }
 }
 

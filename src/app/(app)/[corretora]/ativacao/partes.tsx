@@ -21,10 +21,10 @@ export const NAO_E_O_FUNIL = 'Não é o número do Funil nem o de Comissões: l�
 // os dias e fica na ficha.
 // `tablet` = uma linha a mais que só aparece em tablet em pé (768 a 1023 px), para o que a tabela tira da
 // vista nessa largura continuar em algum lugar da linha (na aba Perdidos, os contatos).
-export function CelulaSituacao({ linha, hoje, tablet }: { linha: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro' | 'dias_sem_giro'>; hoje: string; tablet?: string }) {
+export function CelulaSituacao({ linha, hoje, tablet, className }: { linha: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro' | 'dias_sem_giro'>; hoje: string; tablet?: string; className?: string }) {
   const s = situacaoDaLinha(linha, hoje)
   return (
-    <td className="cel-sub whitespace-nowrap">
+    <td className={cn('cel-sub whitespace-nowrap', className)}>
       <span className="font-medium text-fg">{s.texto}</span>
       {s.apoio && (
         <span className={cn('block text-micro text-fg-muted', linha.tipo === 'nunca' ? 'max-md:inline max-md:text-label' : 'max-md:hidden')}>
@@ -42,6 +42,24 @@ export function contatosPorExtenso(l: Pick<LinhaParaChamar, 'contatos' | 'ultimo
   const texto = textoContatos(l, hoje)
   if (!l.contatos || !texto.includes(' · ')) return 'nenhum contato'
   return texto.replace(' · ', l.contatos === 1 ? ' contato · ' : ' contatos · ')
+}
+
+// Um grupo da lista de hoje (Chamar hoje, Já chamados, Para decidir): o nome, quantos clientes e o que ele
+// quer dizer. Um toque mostra só o grupo; outro toque no mesmo volta a lista inteira; o escolhido fica na
+// tinta. É o desenho dos cartões que filtram a tela Clientes: no celular vira uma etiqueta (nome e número)
+// numa fileira que rola de lado. O nome não repete o de nenhum botão da linha ("Registrar contato",
+// "Perdido"): a rotina automática acha os botões pelo texto.
+// `dica` = a regra do grupo, que aparece ao passar o mouse (o cartão é um botão e não comporta o "i" dos
+// outros cartões; a mesma regra está na linha que abre o grupo e no "i" do título da lista).
+export function CartaoDoGrupo({ rotulo, n, nota, dica, ativo, onClick }: { rotulo: string; n: number; nota: string; dica?: string; ativo: boolean; onClick: () => void }) {
+  return (
+    <button type="button" aria-pressed={ativo} onClick={onClick} title={dica} aria-label={`${rotulo}: ${fmtNum(n)} ${n === 1 ? 'cliente' : 'clientes'}, ${nota}`}
+      className={cn('kpi min-w-0 cursor-pointer px-5 py-4 text-left transition-colors', ativo ? 'bg-fg' : 'hover:bg-surface-2')}>
+      <span className={cn('label block', ativo && 'text-bg/70')}>{rotulo}</span>
+      <span className={cn('mt-1.5 block truncate text-kpi font-bold tracking-tight tabular-nums', ativo ? 'text-bg' : 'text-fg')}>{fmtNum(n)}</span>
+      <span className={cn('mt-1.5 hidden text-micro md:block', ativo ? 'text-bg/70' : 'text-fg-muted')}>{nota}</span>
+    </button>
+  )
 }
 
 // O fim da lista. No celular é um botão largo: a lista corre com a página e termina aqui (DESIGN.md §8.7).

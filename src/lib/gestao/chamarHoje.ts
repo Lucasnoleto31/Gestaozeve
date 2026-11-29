@@ -1,0 +1,362 @@
+// Ativação › a lista de hoje. Lucas, 29/11/2026: "A página ativação a Milena disse que tem dificuldades e
+// não entende, e muitas vezes acaba chamando o mesmo lead. Melhore ela pensando no dia-dia do atendimento da
+// Milena e conversão para fazer os clientes realizar a primeira operação."
+// O que os dados mostraram (BTG, 29/11): a lista dela dava a volta inteira em 4 dias úteis e punha em cima
+// quem esperava há mais tempo; o contato rende 7,7 % até o terceiro e 2,8 % do quinto em diante; 74 % das
+// primeiras operações saem em até 7 dias da migração e nenhuma depois de 30. Daí as três decisões daqui:
+//  1. cada cliente tem um dia de "chamar de novo", calculado na hora (nada é gravado): 3 dias úteis depois
+//     do contato até o terceiro, 5 do quarto em diante; o retorno combinado na ficha (S59) vale no lugar;
+//  2. a lista se divide em Chamar hoje · Já chamados · Para decidir (5 contatos ou mais e mais de 30 dias
+//     sem operar: marcar como perdido ou combinar um retorno) e, à parte, a base antiga sem contato;
+//  3. dentro de Chamar hoje, a conta mais nova vem primeiro.
+// Ele aprovou trocar a ordem e os cartões de 23/11 por isto ("1. A"). A automação "chama os do card chamar
+// hoje" e registra pelo botão "Registrar contato"; cada linha dela é "qualquer dia com conversa", e por isso
+// o grupo de quem já tem muitos contatos se chama "Para decidir", nunca "sem resposta".
+// O contato feito fora desta lista (o mesmo cadastro na outra corretora, ou pela tela de Leads depois da
+// migração: 12 cadastros estavam nas duas listas e 17 clientes do BTG tinham contato no lead) SÓ SEGURA: adia
+// o dia de chamar de novo, para a lista não mandar chamar hoje quem acabou de ser chamado por outro
+// caminho. Não entra na contagem da rodada (contatosDaRodada não muda), não põe ninguém em Para decidir e
+// não tira ninguém da base antiga.
+// Só funções puras (testes em chamarHoje.test.ts); quem lê o banco é consultasAtivacao.ts.
+import { CORRETORA_LABEL, isCorretora, type Corretora } from '@/lib/corretoras'
+import { fmtNum } from '@/lib/format'
+import { normTexto } from '@/lib/texto'
+import { atendenteDoContato, diaComSemana, ehDiaUtil, rotuloDia } from './contatos'
+import { diasEntre, ehIso, somarDias } from './meses'
+import {
+  FILTRO_SEM, FILTRO_TODOS, GRUPOS_DA_LISTA, ONDE_LEAD, SEM_RESPONSAVEL_PELA_ATIVACAO, aposContato, nomeNoFiltro, temContatoHoje,
+  type GrupoDaLista, type LinhaParaChamar, type TipoNaLista,
+} from './ativacao'
+
+// ── Os prazos ───────────────────────────────────────────────────────────────
+export const ESPERA_ATE_O_TERCEIRO = 3     // dias úteis entre um contato e o seguinte, até o terceiro contato
+export const ESPERA_DO_QUARTO = 5          // do quarto contato em diante
+export const CONTATOS_PARA_DECIDIR = 5     // com tantos contatos na rodada…
+export const DIAS_PARA_DECIDIR = 30        // …e mais de tantos dias sem operar, o cliente pede uma decisão
+export const DIAS_CONTA_NOVA = 14          // conta migrada há até tantos dias é "conta nova"
+// Quem nunca foi chamado e está parado há mais tempo que isto é base antiga, não trabalho de hoje: na
+// Genial, 1.381 dos 1.383 da lista nunca tiveram contato e 708 migraram há mais de um ano.
+export const DIAS_BASE_ANTIGA: Record<TipoNaLista, number> = { nunca: 60, parou: 90 }
+
+export const ROTULO_DO_GRUPO: Record<GrupoDaLista, string> = {
+  hoje: 'Chamar hoje', chamados: 'Já chamados', decidir: 'Para decidir', antiga: 'Base antiga sem contato',
+}
+// O que cada grupo quer dizer, na linha que abre o grupo dentro da lista
+export const APOIO_DO_GRUPO: Record<GrupoDaLista, string> = {
+  hoje: 'a conta mais nova em cima',
+  chamados: 'cada linha diz o dia de chamar de novo',
+  decidir: `${CONTATOS_PARA_DECIDIR} contatos ou mais e mais de ${DIAS_PARA_DECIDIR} dias sem operar: saíram de Chamar hoje. Marque como perdido ou, se a conversa continua, combine o retorno na ficha`,
+  antiga: `sem contato registrado: migraram há mais de ${DIAS_BASE_ANTIGA.nunca} dias ou pararam há mais de ${DIAS_BASE_ANTIGA.parou}`,
+}
+
+// "Dias úteis" é o do sistema inteiro: segunda a sexta, sem lista de feriados (o feriado conta como dia útil).
+// Data que não é data (o campo da ficha aceita ano digitado com dois dígitos, "0026-11-27") volta como veio:
+// o dia fica vencido e a linha cai em Chamar hoje, em vez de a conta rodar para sempre.
+export function somarDiasUteis(iso: string, n: number): string {
+  let dia = iso.slice(0, 10)
+  if (!ehIso(dia) || dia < '1000-01-01' || Number.isNaN(new Date(dia + 'T12:00:00').getTime())) return dia
+  let faltam = n
+  for (let voltas = 7 * n + 7; faltam > 0 && voltas > 0; voltas--) { dia = somarDias(dia, 1); if (ehDiaUtil(dia)) faltam-- }
+  return dia
+}
+// A espera depois do contato de número `contatos` (o primeiro, o segundo…)
+export const esperaDepoisDe = (contatos: number): number => (contatos >= 4 ? ESPERA_DO_QUARTO : ESPERA_ATE_O_TERCEIRO)
+
+// ── Quando chamar ───────────────────────────────────────────────────────────
+export type QuandoChamar = {
+  grupo: GrupoDaLista
+  ultimo: string | null      // o último contato conhecido: o da rodada nesta corretora ou o de fora, o mais novo
+  deFora: boolean            // o último foi feito fora desta lista (outra corretora ou tela de Leads)
+  retorno: string | null     // retorno combinado que ainda vale (posterior ao último contato)
+  chamarEm: string | null    // o dia de chamar de novo; null = nunca chamado por aqui, ou o grupo não tem data (decidir, antiga)
+  idade: number | null       // dias sem operar: desde a migração (quem nunca operou) ou desde o último giro (quem parou)
+}
+
+// Há quantos dias o cliente está sem operar. Quem parou usa o número da coluna Situação (até o último dia
+// lançado), para a linha não dizer "Parou há 28 dias" e o grupo contar 31. Quem migrou sem data conta do
+// primeiro contato.
+export function diasSemOperar(l: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro' | 'dias_sem_giro' | 'primeiroContato'>, hoje: string): number | null {
+  if (l.tipo === 'parou') return l.dias_sem_giro ?? (l.ultimo_giro ? Math.max(0, diasEntre(l.ultimo_giro.slice(0, 10), hoje)) : null)
+  const desde = l.data_migracao?.slice(0, 10) ?? l.primeiroContato
+  return desde ? Math.max(0, diasEntre(desde, hoje)) : null
+}
+
+// Nunca foi chamado por aqui e já é antigo demais para ser o trabalho de hoje (quem migrou sem data entra
+// aqui: conta nova sempre tem data)
+function ehBaseAntiga(l: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro' | 'dias_sem_giro' | 'primeiroContato'>, hoje: string): boolean {
+  if (l.tipo === 'nunca') return !l.data_migracao || diasEntre(l.data_migracao.slice(0, 10), hoje) > DIAS_BASE_ANTIGA.nunca
+  const dias = diasSemOperar(l, hoje)
+  return dias != null && dias > DIAS_BASE_ANTIGA.parou
+}
+
+type LinhaDaRegra = Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro' | 'dias_sem_giro' | 'contatos' | 'ultimoContato' | 'primeiroContato' | 'proximo' | 'foraUltimo'>
+
+// Em que grupo o cliente está hoje e quando é para chamar de novo. Na ordem:
+//  1. retorno combinado que ainda vale manda: vencido ou de hoje, Chamar hoje; futuro, Já chamados;
+//  2. 5 contatos ou mais na rodada e mais de 30 dias sem operar: Para decidir (não depende da data: sai
+//     deste grupo marcando como perdido, combinando um retorno ou quando o cliente opera);
+//  3. nunca chamado por aqui: a base antiga, quando já passou do prazo dela; senão Chamar hoje, a não ser
+//     que um contato de fora ainda esteja segurando (Já chamados até o fim da espera);
+//  4. senão, o último contato conhecido mais a espera em dias úteis: vencida, Chamar hoje; a vencer, Já chamados.
+export function quandoChamar(l: LinhaDaRegra, hoje: string): QuandoChamar {
+  const daqui = l.ultimoContato, fora = l.foraUltimo
+  const deFora = fora != null && (daqui == null || fora > daqui)
+  const ultimo = deFora ? fora : daqui
+  const retorno = l.proximo && (ultimo == null || l.proximo > ultimo) ? l.proximo : null
+  const comum = { ultimo, deFora, retorno, idade: diasSemOperar(l, hoje) }
+  if (retorno) return { ...comum, grupo: retorno > hoje ? 'chamados' : 'hoje', chamarEm: retorno }
+  if (l.contatos >= CONTATOS_PARA_DECIDIR && comum.idade != null && comum.idade > DIAS_PARA_DECIDIR) return { ...comum, grupo: 'decidir', chamarEm: null }
+  if (daqui == null && ehBaseAntiga(l, hoje)) return { ...comum, grupo: 'antiga', chamarEm: null }
+  if (ultimo == null) return { ...comum, grupo: 'hoje', chamarEm: null }
+  const chamarEm = somarDiasUteis(ultimo, esperaDepoisDe(l.contatos))
+  if (chamarEm > hoje) return { ...comum, grupo: 'chamados', chamarEm }
+  // vencido: quem nunca foi chamado por aqui volta a ser "sem contato" (a espera era só a do contato de fora)
+  return { ...comum, grupo: 'hoje', chamarEm: daqui == null ? null : chamarEm }
+}
+
+// ── A ordem dentro de cada grupo ────────────────────────────────────────────
+// Chamar hoje: retorno combinado primeiro (o mais antigo na frente); depois quem nunca operou antes de quem
+// parou, a migração mais recente em cima (quem parou: o que parou há menos tempo); o atraso só desempata.
+// Já chamados: quem volta antes, primeiro. Para decidir: quem está há mais tempo sem contato em cima (quem
+// acabou de ser chamado desce). Base antiga: a mesma ordem de conta mais nova primeiro.
+type Item = { linha: LinhaParaChamar; q: QuandoChamar }
+
+const porNome = (a: Item, b: Item) => a.linha.nome.localeCompare(b.linha.nome, 'pt-BR') || a.linha.cliente_id.localeCompare(b.linha.cliente_id)
+const antes = (a: string | null, b: string | null) => (a === b ? 0 : a == null ? -1 : b == null ? 1 : a < b ? -1 : 1)
+function maisNovaPrimeiro(a: Item, b: Item): number {
+  if (a.linha.tipo !== b.linha.tipo) return a.linha.tipo === 'nunca' ? -1 : 1
+  if (a.linha.tipo === 'nunca') {
+    const x = a.linha.data_migracao?.slice(0, 10) ?? '', y = b.linha.data_migracao?.slice(0, 10) ?? ''   // sem data, por último
+    return x === y ? 0 : x > y ? -1 : 1
+  }
+  const x = a.linha.dias_sem_giro, y = b.linha.dias_sem_giro                                             // sem o número, por último
+  return x === y ? 0 : x == null ? 1 : y == null ? -1 : x - y
+}
+const ORDEM: Record<GrupoDaLista, (a: Item, b: Item) => number> = {
+  hoje: (a, b) => (a.q.retorno ? 0 : 1) - (b.q.retorno ? 0 : 1) || (a.q.retorno && b.q.retorno ? antes(a.q.retorno, b.q.retorno) : 0)
+    || maisNovaPrimeiro(a, b) || antes(a.q.chamarEm, b.q.chamarEm) || porNome(a, b),
+  chamados: (a, b) => antes(a.q.chamarEm, b.q.chamarEm) || maisNovaPrimeiro(a, b) || porNome(a, b),
+  decidir: (a, b) => antes(a.q.ultimo, b.q.ultimo) || b.linha.contatos - a.linha.contatos || porNome(a, b),
+  antiga: (a, b) => maisNovaPrimeiro(a, b) || porNome(a, b),
+}
+
+// A lista na ordem em que aparece: os grupos um embaixo do outro, cada linha com o grupo dela
+export type ItemDoPlano = { id: string; grupo: GrupoDaLista }
+export function planoDaLista(linhas: readonly LinhaParaChamar[], hoje: string): ItemDoPlano[] {
+  const porGrupo: Record<GrupoDaLista, Item[]> = { hoje: [], chamados: [], decidir: [], antiga: [] }
+  for (const linha of linhas) { const q = quandoChamar(linha, hoje); porGrupo[q.grupo].push({ linha, q }) }
+  return GRUPOS_DA_LISTA.flatMap(g => porGrupo[g].sort(ORDEM[g]).map(i => ({ id: i.linha.cliente_id, grupo: g })))
+}
+
+// ── Quem aparece na lista de quem ───────────────────────────────────────────
+// O filtro de responsável é o nome de uma pessoa (nem "todos", nem "sem responsável")
+export const ehPessoa = (filtro: string): boolean => !!filtro && filtro !== FILTRO_TODOS && filtro !== FILTRO_SEM
+
+// Conta nova sem responsável: migrou há pouco, nunca operou e ainda não tem ninguém no campo. A conta leva
+// 9 dias (mediana) da migração à atribuição, e é nos primeiros 7 que saem 74 % das primeiras operações.
+// Por isso ela aparece na lista de qualquer pessoa, para ser chamada já. A tela não atribui ninguém sozinha
+// (resposta dele, "3. A"): o "atribuir" da linha continua sendo uma decisão de quem clica. Depois de 14
+// dias ela sai da lista das pessoas (fica em Todos e em Sem responsável): a linha avisa antes (estadoDaLinha).
+export const contaNovaSemResponsavel = (l: Pick<LinhaParaChamar, 'ativador' | 'tipo' | 'data_migracao'>, hoje: string): boolean =>
+  !l.ativador && l.tipo === 'nunca' && !!l.data_migracao && diasEntre(l.data_migracao.slice(0, 10), hoje) <= DIAS_CONTA_NOVA
+
+export const naListaDe = (l: Pick<LinhaParaChamar, 'ativador' | 'tipo' | 'data_migracao'>, filtro: string, hoje: string): boolean =>
+  nomeNoFiltro(l.ativador, filtro) || (ehPessoa(filtro) && contaNovaSemResponsavel(l, hoje))
+// A lista de um filtro de responsável: os clientes dele e, quando é uma pessoa, as contas novas sem responsável
+export const listaDe = <T extends Pick<LinhaParaChamar, 'ativador' | 'tipo' | 'data_migracao'>>(linhas: readonly T[], filtro: string, hoje: string): T[] =>
+  linhas.filter(l => naListaDe(l, filtro, hoje))
+
+// ── Os números dos cartões e da frase ───────────────────────────────────────
+// "Os cartões e a frase saem da mesma conta": os dois leem daqui. `linhas` = a lista do filtro (listaDe).
+export type NumerosDaLista = Record<GrupoDaLista, number> & { total: number; novasSemResponsavel: number }
+
+export function numerosDaLista(linhas: readonly LinhaParaChamar[], filtro: string, hoje: string): NumerosDaLista {
+  const n: NumerosDaLista = { hoje: 0, chamados: 0, decidir: 0, antiga: 0, total: linhas.length, novasSemResponsavel: 0 }
+  for (const l of linhas) {
+    n[quandoChamar(l, hoje).grupo]++
+    if (ehPessoa(filtro) && !l.ativador) n.novasSemResponsavel++
+  }
+  return n
+}
+
+const daCorretora = (c: Corretora) => (c === 'BTG' ? 'do BTG' : `da ${CORRETORA_LABEL[c]}`)
+const naCorretora = (c: Corretora) => (c === 'BTG' ? 'no BTG' : `na ${CORRETORA_LABEL[c]}`)
+const clientes = (v: number) => `${fmtNum(v)} ${v === 1 ? 'cliente' : 'clientes'}`
+
+// "Milena tem 95 clientes na lista do BTG, mais 9 contas novas sem responsável: 34 para chamar hoje." Sem
+// pessoa no filtro, "A lista do BTG tem 104 clientes: 34 para chamar hoje." A linha de apoio diz onde estão
+// os outros, com palavras que servem a "clientes" e a "contas".
+export function fraseDaLista(d: { numeros: NumerosDaLista; filtro: string; corretora: Corretora }): { frase: string; apoio: string | null } {
+  const n = d.numeros, sem = d.filtro === FILTRO_SEM
+  if (n.total === 0) {
+    const onde = naCorretora(d.corretora)
+    return {
+      frase: ehPessoa(d.filtro) ? `${d.filtro} não tem ninguém para chamar ${onde}.`
+        : sem ? `Ninguém ${SEM_RESPONSAVEL_PELA_ATIVACAO} para chamar ${onde}.` : `Ninguém para chamar ${onde}.`,
+      apoio: null,
+    }
+  }
+  // na lista de uma pessoa, as contas novas sem responsável não são "dela": a frase diz as duas partes
+  const novas = ehPessoa(d.filtro) ? Math.min(n.novasSemResponsavel, n.total) : 0, dela = n.total - novas
+  const maisNovas = novas === 0 ? '' : novas === 1 ? '1 conta nova sem responsável' : `${fmtNum(novas)} contas novas sem responsável`
+  const abre = ehPessoa(d.filtro)
+    ? (dela === 0 ? `${d.filtro} tem ${maisNovas} na lista ${daCorretora(d.corretora)}` : `${d.filtro} tem ${clientes(dela)} na lista ${daCorretora(d.corretora)}${maisNovas ? `, mais ${maisNovas}` : ''}`)
+    : `A lista ${daCorretora(d.corretora)} tem ${clientes(n.total)}${sem ? ` ${SEM_RESPONSAVEL_PELA_ATIVACAO}` : ''}`
+  const paraHoje = n.hoje === 0 ? 'ninguém para chamar hoje'
+    : n.hoje === n.total ? (n.total === 1 ? 'é para chamar hoje' : novas > 0 && dela === 0 ? 'todas para chamar hoje' : 'todos para chamar hoje')
+    : `${fmtNum(n.hoje)} para chamar hoje`
+  const partes = [
+    n.chamados === 1 ? '1 já teve contato e tem dia de chamar de novo.' : n.chamados > 1 ? `${fmtNum(n.chamados)} já tiveram contato e têm dia de chamar de novo.` : '',
+    n.decidir === 1 ? '1 espera decisão: encerrar ou combinar um retorno.' : n.decidir > 1 ? `${fmtNum(n.decidir)} esperam decisão: encerrar ou combinar um retorno.` : '',
+    n.antiga === 1 ? '1 é da base antiga, sem contato registrado.' : n.antiga > 1 ? `${fmtNum(n.antiga)} são da base antiga, sem contato registrado.` : '',
+  ].filter(Boolean)
+  return { frase: `${abre}: ${paraHoje}.`, apoio: partes.length ? partes.join(' ') : null }
+}
+
+// ── A linha ─────────────────────────────────────────────────────────────────
+// "A linha atualiza na hora": o contato de hoje entra na rodada, vira o primeiro se não havia nenhum, e o
+// retorno combinado que já venceu cai (é o que a função do banco faz ao registrar sem próximo contato)
+export const aposContatoNaLista = (l: LinhaParaChamar, hoje: string): LinhaParaChamar =>
+  ({ ...aposContato(l, hoje), primeiroContato: l.primeiroContato ?? hoje, proximo: l.proximo && l.proximo <= hoje ? null : l.proximo })
+
+// '26/11'; com o ano quando não é o de hoje ('26/11/25'), como a coluna Contatos faz
+const diaCurto = (iso: string, hoje: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}${iso.slice(0, 4) !== hoje.slice(0, 4) ? `/${iso.slice(2, 4)}` : ''}`
+// "pelo lead", "no BTG", "na Genial"
+export const ondeFoi = (onde: string | null | undefined): string =>
+  (!onde ? '' : onde === ONDE_LEAD ? 'pelo lead' : onde === 'BTG' ? 'no BTG' : `na ${isCorretora(onde) ? CORRETORA_LABEL[onde] : onde}`)
+
+// O que a linha diz embaixo dos contatos. A primeira linha da coluna continua sendo a de sempre
+// (textoContatos); aqui vai o que a pessoa precisa saber antes de chamar:
+//  - "✓ chamado hoje" (ou "✓ chamado sex 27/11", quando o registro chegou com a tela aberta): a linha fica
+//    apagada e no lugar; nada some debaixo do cursor de quem está clicando;
+//  - "chamar de novo qua 02/12" ou "retorno combinado: sex 04/12";
+//  - "WhatsApp aberto às 10:12 · falta registrar": o WhatsApp foi aberto por esta tela hoje e ainda não há
+//    contato de hoje nesta corretora (em 17 % dos cliques dela havia um contato que a tela não mostrava);
+//  - "conta nova"; "sem responsável: sai desta lista qua 02/12" (a conta nova que ninguém atribuiu deixa a
+//    lista das pessoas depois de 14 dias); "7 contatos no BTG, o último em 26/11".
+// `grupoNaTela` = o grupo em que a linha está desenhada (a ordem fica guardada enquanto a pessoa trabalha);
+// `saiu` = o cliente já não está na lista que o servidor mandou (operou, foi marcado ou mudou de
+// responsável); `porContaNova` = a linha está na lista de uma pessoa só por ser conta nova sem responsável.
+export type TomDoAviso = 'feito' | 'alerta' | 'neutro'
+export type AvisoDaLinha = { texto: string; tom: TomDoAviso }
+export type EstadoDaLinha = { feita: boolean; avisos: AvisoDaLinha[]; q: QuandoChamar }
+// quantos dias antes de sair da lista a conta nova sem responsável passa a avisar
+const AVISAR_SAIDA_COM = 3
+
+export function estadoDaLinha(l: LinhaParaChamar, hoje: string, d: { grupoNaTela?: GrupoDaLista; whatsAbertoAs?: string | null; saiu?: boolean; porContaNova?: boolean } = {}): EstadoDaLinha {
+  const q = quandoChamar(l, hoje)
+  if (d.saiu) return { feita: true, avisos: [{ texto: 'saiu da lista: operou, foi marcado como perdido ou mudou de responsável', tom: 'neutro' }], q }
+  const avisos: AvisoDaLinha[] = []
+  const lugar = ondeFoi(l.foraOnde)
+  const chamadoHoje = q.ultimo != null && q.ultimo >= hoje
+  // estava em Chamar hoje e deixou de estar enquanto a tela ficou aberta (um registro chegou, um retorno foi combinado)
+  const saiuDeHoje = d.grupoNaTela === 'hoje' && q.grupo !== 'hoje'
+  const feita = chamadoHoje || saiuDeHoje
+  let disseOUltimo = false
+  if (chamadoHoje) { avisos.push({ texto: `✓ chamado hoje${q.deFora && lugar ? ` ${lugar}` : ''}`, tom: 'feito' }); disseOUltimo = true }
+  else if (saiuDeHoje && q.grupo === 'chamados' && q.ultimo != null && !q.retorno) {
+    avisos.push({ texto: `✓ chamado ${rotuloDia(q.ultimo, hoje)}${q.deFora && lugar ? ` ${lugar}` : ''}`, tom: 'feito' }); disseOUltimo = true
+  }
+  if (saiuDeHoje && q.grupo === 'decidir') avisos.push({ texto: 'agora em Para decidir', tom: 'neutro' })
+  if (d.whatsAbertoAs && !temContatoHoje(l, hoje)) avisos.push({ texto: `WhatsApp aberto às ${d.whatsAbertoAs} · falta registrar`, tom: 'alerta' })
+  // a conta nova sem responsável deixa a lista das pessoas no 15º dia: avisa quando o dia de chamar de novo
+  // já cai fora, ou quando faltam poucos dias
+  const saiEm = d.porContaNova && l.data_migracao ? somarDias(l.data_migracao.slice(0, 10), DIAS_CONTA_NOVA + 1) : null
+  const vaiSair = saiEm != null && (saiEm <= somarDias(hoje, AVISAR_SAIDA_COM) || (q.grupo === 'chamados' && q.chamarEm != null && q.chamarEm >= saiEm))
+  if (q.grupo === 'chamados' && q.chamarEm && !(vaiSair && saiEm != null && q.chamarEm >= saiEm)) {
+    avisos.push({ texto: q.retorno ? `retorno combinado: ${diaComSemana(q.chamarEm)}` : `chamar de novo ${diaComSemana(q.chamarEm)}`, tom: 'neutro' })
+  } else if (q.grupo === 'hoje' && !feita) {
+    if (q.retorno) avisos.push({ texto: q.retorno >= hoje ? `retorno combinado: ${diaComSemana(q.retorno)}` : `retorno combinado venceu ${diaComSemana(q.retorno)}`, tom: 'alerta' })
+    else if (l.contatos === 0 && l.tipo === 'nunca' && l.data_migracao && diasEntre(l.data_migracao.slice(0, 10), hoje) <= DIAS_CONTA_NOVA) avisos.push({ texto: 'conta nova', tom: 'neutro' })
+  }
+  if (vaiSair && saiEm != null) avisos.push({ texto: `sem responsável: sai desta lista ${diaComSemana(saiEm)}`, tom: 'alerta' })
+  // o contato de fora: sempre que ele é o último conhecido; e, mesmo não sendo, quando já são muitos por lá
+  // (o cadastro pode estar em Para decidir na outra corretora)
+  if (l.foraUltimo && lugar && ((q.deFora && !disseOUltimo) || l.foraContatos >= CONTATOS_PARA_DECIDIR)) {
+    avisos.push(l.foraContatos > 1
+      ? { texto: `${fmtNum(l.foraContatos)} contatos ${lugar}, o último em ${diaCurto(l.foraUltimo, hoje)}`, tom: l.foraContatos >= CONTATOS_PARA_DECIDIR ? 'alerta' : 'neutro' }
+      : { texto: `último contato ${lugar} em ${diaCurto(l.foraUltimo, hoje)}`, tom: 'neutro' })
+  }
+  return { feita, avisos, q }
+}
+
+// "Chamar de novo qui 03/12." para o aviso de contato registrado; '' quando o grupo não tem data
+export function textoChamarDeNovo(l: LinhaParaChamar, hoje: string): string {
+  const q = quandoChamar(l, hoje)
+  return q.grupo === 'chamados' && q.chamarEm && !q.retorno ? `Chamar de novo ${diaComSemana(q.chamarEm)}.` : ''
+}
+
+// ── A ordem guardada ────────────────────────────────────────────────────────
+// Enquanto a pessoa trabalha, nenhuma linha muda de lugar nem some sozinha: a tela relê os dados (ao voltar
+// do WhatsApp, depois de cada clique) e troca só os textos. Uma linha que trocasse de lugar um segundo
+// depois de a pessoa voltar levaria o "Registrar contato" para o cliente errado, e a página não desfaz
+// contato. Por isso a ordem e o grupo de cada linha são guardados (`plano`) com as linhas daquele momento
+// (`guardadas`): quem saiu da lista do servidor continua desenhado, apagado; quem entrou espera o "Atualizar
+// a lista". Só sai na hora o que a própria pessoa tirou (`tiradas`: marcou como perdido ou passou para outro).
+export type LinhaNaTela = { linha: LinhaParaChamar; grupo: GrupoDaLista; saiu: boolean }
+
+export function linhasNaTela(d: {
+  plano: readonly ItemDoPlano[]
+  atuais: ReadonlyMap<string, LinhaParaChamar>                 // a lista de agora: o servidor mais o que foi feito aqui
+  guardadas?: ReadonlyMap<string, LinhaParaChamar> | null      // as linhas de quando a ordem foi guardada
+  tiradas?: ReadonlySet<string>
+}): LinhaNaTela[] {
+  const out: LinhaNaTela[] = []
+  for (const item of d.plano) {
+    if (d.tiradas?.has(item.id)) continue
+    const atual = d.atuais.get(item.id)
+    const linha = atual ?? d.guardadas?.get(item.id)
+    if (linha) out.push({ linha, grupo: item.grupo, saiu: !atual })
+  }
+  return out
+}
+
+// ── Os registros feitos em nome de outra pessoa (a automação) ───────────────
+// 444 dos 586 contatos do BTG entraram pelo login de uma pessoa em nome de outra ("WhatsApp (Milena)"), em
+// lote e depois da conversa: é a automação. Ela grava com atraso e fora de ordem (26 % dos registros de um
+// lote são de conversas anteriores ao lote de antes), então a tela não tem como saber o que já foi enviado
+// e ainda não foi gravado. Nas manhãs em que o lote estava 2 dias úteis atrasado, 28 % de Chamar hoje já
+// tinha sido chamado por ela. O que a tela sabe dizer é quando foi o último registro, e avisar com força
+// quando ele está velho.
+export type RegistroDeContato = { nota: string | null; criado_por_nome: string | null; created_at: string | null }
+
+// Quem atendeu, quando o contato foi gravado pelo login de outra pessoa; null = quem gravou foi quem atendeu
+export function atendidoPorOutro(c: Pick<RegistroDeContato, 'nota' | 'criado_por_nome'>, equipe: readonly string[]): string | null {
+  if (!/\([^)]+\)/.test(c.nota ?? '')) return null
+  const quem = atendenteDoContato(c, [...equipe])
+  const login = atendenteDoContato({ nota: null, criado_por_nome: c.criado_por_nome }, [...equipe])
+  return normTexto(quem) !== normTexto(login) ? quem : null
+}
+
+// O instante (created_at) do registro em lote mais recente: de uma pessoa, quando o filtro é ela; senão, de todas
+export function ultimoRegistroEmLote(contatos: readonly RegistroDeContato[], equipe: readonly string[], filtro: string): string | null {
+  let ultimo: string | null = null, instante = -Infinity
+  for (const c of contatos) {
+    const t = c.created_at ? new Date(c.created_at).getTime() : NaN
+    if (Number.isNaN(t) || t <= instante) continue
+    const quem = atendidoPorOutro(c, equipe)
+    if (!quem || (ehPessoa(filtro) && normTexto(quem) !== normTexto(filtro))) continue
+    ultimo = c.created_at; instante = t
+  }
+  return ultimo
+}
+
+// Quantos dias úteis (segunda a sexta) há depois de `de` até `ate`, contando `ate`
+function diasUteisDesde(de: string, ate: string): number {
+  let n = 0
+  for (let dia = somarDias(de, 1), voltas = 400; dia <= ate && voltas > 0; dia = somarDias(dia, 1), voltas--) if (ehDiaUtil(dia)) n++
+  return n
+}
+// A frase de cima da lista sobre a automação. Com o último registro em dia (de hoje ou do dia útil
+// anterior), só informa. De 2 a 10 dias úteis sem registro, vira alerta: é quando Chamar hoje mais tem
+// gente que ela já chamou. Mais velho que isso, ela parou de gravar assim: volta a só informar.
+export const ATRASO_QUE_ALERTA = 2
+export const ATRASO_QUE_DESISTE = 10
+export function avisoDaAutomacao(ate: { dia: string; hora: string }, hoje: string): { texto: string; alerta: boolean } {
+  const quando = `${rotuloDia(ate.dia, hoje)} às ${ate.hora}`
+  const atraso = diasUteisDesde(ate.dia, hoje)
+  if (atraso >= ATRASO_QUE_ALERTA && atraso <= ATRASO_QUE_DESISTE) {
+    return { alerta: true, texto: `A automação não registra desde ${quando}: parte de Chamar hoje pode já ter sido chamada por ela.` }
+  }
+  return { alerta: false, texto: `Último registro da automação: ${quando}. Conversa que ela ainda não gravou, mesmo de dias anteriores, não aparece aqui.` }
+}

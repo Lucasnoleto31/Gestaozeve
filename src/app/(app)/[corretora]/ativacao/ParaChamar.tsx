@@ -1,22 +1,27 @@
 'use client'
 
-// Ativação › Para chamar: a lista única de quem precisa ser chamado até operar (Lucas, 23/11/2026: "É a
-// lista única de quem precisa ser chamado. Quando o cliente gira, ele sai da lista sozinho."). Em cima, a
-// frase e os quatro cartões; embaixo, uma linha por cliente com a situação, o responsável pela ativação, os
-// contatos da rodada e as duas ações.
-// Os botões se chamam exatamente "Registrar contato" e "Perdido" ("a rotina automática vai usar"): texto à
-// vista, sem aria-label por linha. Quem diz de qual cliente é o botão é o link do nome, na mesma linha.
-// Pelo mesmo motivo nada aqui abre diálogo do navegador (confirm, alert): ele trava a rotina, que não tem
-// como responder. A pergunta do segundo contato do dia é uma janela da própria página.
-// "A linha atualiza na hora, sem recarregar a página": o que foi feito aqui (contato, perdido, troca de
-// responsável) vale na tela enquanto os dados do servidor são os mesmos; quando o servidor manda a lista
-// nova, que já traz a mudança, o que era daqui é esquecido.
-// Celular (DESIGN.md §8): o nome com o WhatsApp ao lado, uma linha de apoio (situação · responsável ·
-// contatos) e os dois botões numa linha, meia largura cada; a busca fica à vista e os filtros sobem na folha.
+// Ativação › Para chamar: a lista de hoje. Lucas, 23/11/2026: "É a lista única de quem precisa ser chamado.
+// Quando o cliente gira, ele sai da lista sozinho." e, em 29/11: "a Milena disse que tem dificuldades e não
+// entende, e muitas vezes acaba chamando o mesmo lead. Melhore ela pensando no dia-dia do atendimento".
+// A lista continua uma só, agora em grupos (as regras estão em chamarHoje.ts): Chamar hoje, Já chamados,
+// Para decidir e, quando existe, a base antiga sem contato. Sem escolher nada, os grupos vêm todos, um
+// embaixo do outro: nenhuma linha some sem alguém pedir. Os três cartões são atalhos (?grupo=).
+// O que não muda (a rotina automática usa): os botões se chamam exatamente "Registrar contato" e "Perdido",
+// com o texto à vista e sem aria-label por linha; quem diz de qual cliente é o botão é o link do nome, na
+// mesma linha (data-linha; data-grupo diz o grupo em que a linha está desenhada e data-feita, que ela já foi
+// chamada); os campos "Nota" e "Buscar"; "atribuir" e "trocar". Nada aqui abre diálogo do navegador
+// (confirm, alert): ele trava a rotina, que não tem como responder. A pergunta do segundo contato do dia é
+// uma janela da própria página.
+// Enquanto a pessoa trabalha, nenhuma linha muda de lugar nem some sozinha. Quem recebe contato fica onde
+// estava, apagado, com "✓ chamado hoje". A tela relê os dados depois de cada clique e ao voltar do
+// WhatsApp, mas só troca os textos: uma linha que subisse um segundo depois da volta levaria o "Registrar
+// contato" para o cliente errado, e esta página não desfaz contato. Quem reorganiza é o "Atualizar a lista".
+// Celular (DESIGN.md §8): o nome com o WhatsApp ao lado, uma linha de apoio (situação · contatos), o aviso da
+// linha e os dois botões, meia largura cada; os grupos viram etiquetas e os filtros sobem na folha.
 import Link from 'next/link'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
 import { useRouter } from 'next/navigation'
-import { MessageCircle, PhoneCall, Search, X, XCircle } from 'lucide-react'
+import { MessageCircle, PhoneCall, RefreshCw, Search, X, XCircle } from 'lucide-react'
 import { Panel } from '@/components/ui/Panel'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
@@ -34,9 +39,13 @@ import { LinhaVazia } from '@/components/gestao/Celulas'
 import { registrarContato } from '@/lib/gestao/acoesFila'
 import { marcarPerdido, trocarResponsavelAtivacao } from '@/lib/gestao/acoesAtivacao'
 import {
-  FILTRO_SEM, FILTRO_TODOS, SEM_RESPONSAVEL_PELA_ATIVACAO, abaAtivacao, aposContato, filtrarParaChamar, fraseParaChamar, hrefAtivacao, situacaoAtivacao,
-  temContatoHoje, textoContatos, textoResponsavel, type LinhaParaChamar, type TipoNaLista,
+  FILTRO_SEM, FILTRO_TODOS, SEM_RESPONSAVEL_PELA_ATIVACAO, abaAtivacao, grupoAtivacao, hrefAtivacao, nomeNoFiltro, situacaoAtivacao,
+  temContatoHoje, textoContatos, textoResponsavel, type GrupoDaLista, type LinhaParaChamar, type TipoNaLista,
 } from '@/lib/gestao/ativacao'
+import {
+  APOIO_DO_GRUPO, ROTULO_DO_GRUPO, aposContatoNaLista, avisoDaAutomacao, ehPessoa, estadoDaLinha, fraseDaLista, linhasNaTela, naListaDe, numerosDaLista,
+  planoDaLista, textoChamarDeNovo, type ItemDoPlano, type LinhaNaTela, type TomDoAviso,
+} from '@/lib/gestao/chamarHoje'
 import { MOTIVOS_PERDIDO_CLIENTE } from '@/lib/gestao/origens'
 import { linkTelefone } from '@/lib/gestao/fila'
 import { telefoneCurto } from '@/lib/gestao/listaClientes'
@@ -46,50 +55,68 @@ import { casaBusca, indexarBusca, lerBusca } from '@/lib/busca'
 import { expandir, type Compacto } from '@/lib/compacto'
 import { fmtNum } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { BotaoMostrarMais, CelulaSituacao, NAO_E_O_FUNIL, PASSO, contatosPorExtenso } from './partes'
+import { BotaoMostrarMais, CartaoDoGrupo, CelulaSituacao, NAO_E_O_FUNIL, PASSO, contatosPorExtenso } from './partes'
+import { marcarWhatsAberto, useWhatsAbertos } from './whatsAberto'
 
-const DICA_LISTA = 'Em cima fica quem ainda não teve contato nesta rodada, de quem espera há mais tempo para quem entrou agora; depois, quem teve o último contato há mais tempo. Quem recebe um contato agora continua no lugar até a página ser aberta de novo. Quando o cliente opera, sai da lista sozinho e aparece em Ativados.'
+const DICA_LISTA = 'Como a lista se divide. Chamar hoje: quem ainda não teve contato, quem tem retorno combinado vencido e quem já passou do dia de chamar de novo (3 dias úteis depois de cada contato até o terceiro; 5 do quarto em diante), com a conta mais nova em cima. Já chamados: cada linha diz o dia de chamar de novo. Para decidir: 5 contatos ou mais e mais de 30 dias sem operar. Com a tela aberta, ninguém muda de lugar: quem recebe contato fica marcado onde estava, e quem opera aparece como "saiu da lista", até você atualizar a lista.'
 const DICA_RESPONSAVEL = 'É o campo Campanha de ativação da ficha (a coluna Ativação em Clientes): quem chama o cliente e de quem é a comissão da ativação quando ele operar. Não é o Assessor nem o Responsável do cliente.'
 // a regra dos contatos da rodada (contatosDaRodada): quem nunca operou está na primeira rodada e leva todos
-const DICA_CONTATOS = 'Os contatos da rodada atual: para quem nunca operou, todos os já feitos com o cliente nesta corretora; para quem parou, só os de depois do último giro. O total de contatos do cliente continua na ficha.'
+const DICA_CONTATOS = 'Os contatos da rodada atual: para quem nunca operou, todos os já feitos com o cliente nesta corretora; para quem parou, só os de depois do último giro. Embaixo, o dia de chamar de novo. O total de contatos do cliente continua na ficha.'
 const DICA_ATIVADOS_NO_MES = `Clientes que operaram pela primeira vez ou voltaram a operar depois de parados, no mês, contados por quem era o responsável pela ativação no dia do giro. ${NAO_E_O_FUNIL}`
 const ROTULO_SITUACAO: Record<TipoNaLista, string> = { nunca: 'Nunca operaram', parou: 'Pararam de operar' }
+// a segunda linha de cada cartão e a regra que aparece ao passar o mouse
+const NOTA_DO_CARTAO: Record<'chamados' | 'decidir', string> = { chamados: 'têm dia de chamar de novo', decidir: 'encerrar ou combinar retorno' }
+const DICA_DO_CARTAO: Record<'hoje' | 'chamados' | 'decidir', string> = {
+  hoje: 'Quem ainda não teve contato, quem tem retorno combinado vencido e quem já passou do dia de chamar de novo. Um toque mostra só este grupo; outro toque volta a lista inteira.',
+  chamados: 'Quem já teve contato e ainda está na espera: 3 dias úteis depois de cada contato até o terceiro, 5 do quarto em diante, ou até o retorno combinado na ficha.',
+  decidir: '5 contatos ou mais nesta rodada e mais de 30 dias sem operar. Saem de Chamar hoje até alguém decidir: marcar como perdido ou combinar um retorno na ficha.',
+}
+const COR_DO_AVISO: Record<TomDoAviso, string> = { feito: 'font-medium text-gain', alerta: 'font-medium text-warn', neutro: 'text-fg-muted' }
+const SEM_RESPOSTA_DO_SERVIDOR = 'Sem resposta do servidor. Atualize a lista e confira antes de tentar de novo.'
 const clientes = (n: number) => `${fmtNum(n)} ${n === 1 ? 'cliente' : 'clientes'}`
 // link dentro da frase da lista vazia: no celular o toque pega uma área maior que a palavra
 const LINK_NO_VAZIO = 'link after:absolute after:-inset-3 md:after:hidden'
+// A tela relê os dados ao voltar para a aba quando a última leitura tem mais que isto. Ela leva de 60 a 80
+// segundos em cada cliente: reler a cada volta atrasaria o clique seguinte sem trazer nada de novo.
+const RELER_DEPOIS_DE = 3 * 60_000
 
 // O que foi feito nesta tela desde que o servidor mandou a lista (`base` = a lista que ele mandou): contatos
-// registrados, quem foi marcado como perdido e quem trocou de responsável. Vale só enquanto a lista é a mesma.
-type Aqui = { base: unknown; contatos: Map<string, number>; perdidos: Set<string>; ativador: Map<string, string> }
-const nadaAqui = (base: unknown): Aqui => ({ base, contatos: new Map(), perdidos: new Set(), ativador: new Map() })
+// registrados e quem trocou de responsável. Vale só enquanto a lista é a mesma: a seguinte já traz a mudança.
+type Aqui = { base: unknown; contatos: Map<string, number>; ativador: Map<string, string> }
+const nadaAqui = (base: unknown): Aqui => ({ base, contatos: new Map(), ativador: new Map() })
+// A ordem e o grupo de cada linha, guardados no primeiro clique (ou na primeira releitura) com as linhas
+// daquele momento. null = a ordem de agora.
+type Fixo = { itens: ItemDoPlano[]; linhas: Map<string, LinhaParaChamar> }
 
-type FiltrosDaLista = { situacao: TipoNaLista | ''; busca: string }
+type FiltrosDaLista = { situacao: TipoNaLista | ''; busca: string; grupo: GrupoDaLista | '' }
 
-// Situação e busca como estão no endereço, lidas no navegador: no botão voltar o Next reaproveita a página
-// com as propriedades antigas, mas o endereço é o restaurado. Só vale quando o endereço já é o desta aba
-// (ao chegar por um link, ele ainda é o da tela anterior e vale o que o servidor mandou).
+// Situação, busca e grupo como estão no endereço, lidos no navegador: no botão voltar o Next reaproveita a
+// página com as propriedades antigas, mas o endereço é o restaurado. Só vale quando o endereço já é o desta
+// aba (ao chegar por um link, ele ainda é o da tela anterior e vale o que o servidor mandou).
 function filtrosDoEndereco(base: string): FiltrosDaLista | null {
   if (typeof window === 'undefined') return null
   try {
     if (window.location.pathname !== `${base}/ativacao`) return null
     const p = new URLSearchParams(window.location.search)
     if (abaAtivacao(p.get('aba')) !== 'chamar') return null
-    return { situacao: situacaoAtivacao(p.get('situacao')), busca: p.get('busca') ?? '' }
+    return { situacao: situacaoAtivacao(p.get('situacao')), busca: p.get('busca') ?? '', grupo: grupoAtivacao(p.get('grupo')) }
   } catch {
     return null
   }
 }
 
-// "Guarde os filtros na URL, como nas outras telas": a situação e a busca filtram no navegador e vão para o
-// endereço sem navegar nem recarregar (um instante depois da última mudança e no começo de qualquer clique,
-// antes de um link sair da tela). Os outros parâmetros do endereço ficam como estão.
+// "Guarde os filtros na URL, como nas outras telas": a situação, a busca e o grupo filtram no navegador e
+// vão para o endereço sem navegar nem recarregar (um instante depois da última mudança e no começo de
+// qualquer clique, antes de um link sair da tela). Os outros parâmetros do endereço ficam como estão.
 // O router do Next precisa saber do endereço novo (replaceState sem o estado interno dele: é a forma que a
 // documentação do Next dá). Sem isso ele continua com o endereço antigo: trocar o responsável tirava a
 // situação e a busca do endereço com a tela ainda filtrada, e cada "Registrar contato" devolvia o endereço
-// antigo e somava uma entrada no histórico (um "voltar" a mais por contato). Só no clique em um link o
-// endereço é trocado por fora do router, como em Clientes e Leads, para a navegação que começa ali não ser
-// cancelada.
-function useFiltrosNoEndereco({ situacao, busca }: FiltrosDaLista) {
+// antigo e somava uma entrada no histórico (um "voltar" a mais por contato). Só no clique em um link que
+// navega nesta aba o endereço é trocado por fora do router, como em Clientes e Leads, para a navegação que
+// começa ali não ser cancelada (o WhatsApp abre em outra aba: não é saída da tela).
+// O router só é avisado com a tela parada (`ocupado`): avisá-lo com uma ação ou uma releitura no ar faz o
+// Next descartar a resposta que está chegando ou, pior, aproveitar uma lista lida antes da gravação.
+function useFiltrosNoEndereco({ situacao, busca, grupo }: FiltrosDaLista, ocupado: RefObject<boolean>) {
   useEffect(() => {
     const caminho = window.location.pathname
     const gravar = (peloRouter: boolean) => {
@@ -100,22 +127,29 @@ function useFiltrosNoEndereco({ situacao, busca }: FiltrosDaLista) {
         const termo = busca.trim()
         if (situacao) url.searchParams.set('situacao', situacao); else url.searchParams.delete('situacao')
         if (termo) url.searchParams.set('busca', termo); else url.searchParams.delete('busca')
+        if (grupo) url.searchParams.set('grupo', grupo); else url.searchParams.delete('grupo')
         const novo = `${url.pathname}${url.search}${url.hash}`
         if (novo === `${window.location.pathname}${window.location.search}${window.location.hash}`) return
         window.history.replaceState(peloRouter ? null : { ...(window.history.state ?? {}) }, '', novo)
       } catch { /* o endereço fica como está */ }
     }
-    const t = setTimeout(() => gravar(true), 500)
-    const noClique = (e: MouseEvent) => gravar(!(e.target instanceof Element && e.target.closest('a[href]')))
+    let t: ReturnType<typeof setTimeout>
+    const quandoParar = () => { if (ocupado.current) t = setTimeout(quandoParar, 300); else gravar(true) }
+    t = setTimeout(quandoParar, 500)
+    const noClique = (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest('a[href]:not([target="_blank"])')) gravar(false)
+      else if (!ocupado.current) gravar(true)
+    }
     document.addEventListener('click', noClique, true)
     return () => { clearTimeout(t); document.removeEventListener('click', noClique, true) }
-  }, [situacao, busca])
+  }, [situacao, busca, grupo, ocupado])
 }
 
-export function ParaChamar({ linhas: compacto, ativadosNoMes, perdidosNoMes, corretora, base, hoje, mes, filtro, opcoes, ativacaoNoEndereco, atendentes, situacaoInicial, buscaInicial, semPerdido }: {
-  linhas: Compacto<LinhaParaChamar>   // a lista de hoje, na ordem padrão, já no filtro de responsável
+// A página remonta este componente quando o responsável do filtro ou o dia mudam (key): tudo o que é daqui
+// (ordem guardada, notas, o que foi feito) começa de novo com a lista nova.
+export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, hoje, mes, filtro, opcoes, ativacaoNoEndereco, atendentes, situacaoInicial, buscaInicial, grupoInicial, semPerdido, automacaoAte, lidaAs, semApoio }: {
+  linhas: Compacto<LinhaParaChamar>   // a lista de hoje de quem está no filtro (listaDe), em qualquer ordem
   ativadosNoMes: ReactNode            // o número do cartão "Ativados em <mês>": vem pronto do servidor e chega depois da lista
-  perdidosNoMes: number               // marcados como perdidos no mês de referência, no filtro de responsável
   corretora: Corretora
   base: string
   hoje: string
@@ -126,27 +160,32 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, perdidosNoMes, cor
   atendentes: string[]                // quem pode ser responsável pela ativação (Parâmetros › Responsáveis)
   situacaoInicial: TipoNaLista | ''
   buscaInicial: string
+  grupoInicial: GrupoDaLista | ''
   semPerdido: boolean                 // a S63 ainda não rodou: sem o botão "Perdido"
+  automacaoAte: { dia: string; hora: string } | null   // o registro mais recente feito em nome de outra pessoa (dia e hora de Brasília)
+  lidaAs: string                      // a hora de Brasília em que o servidor leu esta lista
+  semApoio: boolean                   // os retornos combinados ou os contatos pelo lead não puderam ser lidos agora
 }) {
   const router = useRouter()
   const { avisar } = useToast()
   const doServidor = useMemo(() => expandir(compacto), [compacto])
 
-  const [inicio] = useState<FiltrosDaLista>(() => filtrosDoEndereco(base) ?? { situacao: situacaoInicial, busca: buscaInicial })
+  const [inicio] = useState<FiltrosDaLista>(() => filtrosDoEndereco(base) ?? { situacao: situacaoInicial, busca: buscaInicial, grupo: grupoInicial })
   const [situacao, setSituacao] = useState(inicio.situacao)
   const [busca, setBusca] = useState(inicio.busca)
-  useFiltrosNoEndereco({ situacao, busca })
-  // quantas linhas aparecem: volta para o primeiro passo quando muda o responsável (vem do servidor) ou um filtro daqui
-  const [limiteDe, setLimiteDe] = useState({ filtro, n: PASSO })
-  const limite = limiteDe.filtro === filtro ? limiteDe.n : PASSO
+  const [grupo, setGrupo] = useState(inicio.grupo)
+  // quantas linhas aparecem: volta para o primeiro passo quando muda um filtro daqui
+  const [limite, setLimite] = useState(PASSO)
 
   const [aquiDe, setAquiDe] = useState<Aqui>(() => nadaAqui(compacto))
   const aqui = aquiDe.base === compacto ? aquiDe : null
   const mexerAqui = (baseNoClique: unknown, fn: (a: Aqui) => Aqui) => setAquiDe(a => fn(a.base === baseNoClique ? a : nadaAqui(baseNoClique)))
-  // A lista vem do servidor com quem espera há mais tempo em cima. Depois de um contato, a linha desceria
-  // para o fim e sumiria da vista de quem acabou de clicar: a ordem em que a tela estava no clique fica
-  // valendo até a página ser aberta de novo (ou o responsável do filtro mudar).
-  const [ordemFixa, setOrdemFixa] = useState<{ filtro: string; ids: string[] } | null>(null)
+  // quem a própria pessoa tirou da lista (marcou como perdido ou passou para outro responsável): sai na
+  // hora e não volta desenhado como "saiu da lista" quando o servidor mandar a lista sem ele. O "Atualizar a
+  // lista" esquece isso: se alguém desfez a marca ou devolveu o cliente, ele reaparece.
+  const [tiradas, setTiradas] = useState<Set<string>>(() => new Set())
+  const [fixo, setFixo] = useState<Fixo | null>(null)
+  const whatsAbertos = useWhatsAbertos(corretora, hoje)
 
   const [salvando, setSalvando] = useState<Set<string>>(() => new Set())
   const [notas, setNotas] = useState<Record<string, string>>({})
@@ -165,53 +204,142 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, perdidosNoMes, cor
   const [novoNome, setNovoNome] = useState('')
   const [salvandoTroca, setSalvandoTroca] = useState(false)
   const [erroTroca, setErroTroca] = useState<string | null>(null)
+  // as duas idas ao servidor que não são ação: o botão "Atualizar a lista" e a releitura ao voltar para a aba
+  const [atualizando, iniciarAtualizacao] = useTransition()
+  const [relendo, iniciarReleitura] = useTransition()
 
-  // a lista do servidor com o que foi feito aqui, na ordem que está valendo e dentro do filtro de responsável
-  // (quem acabou de passar para outra pessoa sai da lista de quem está no filtro)
-  const doFiltro = useMemo(() => {
-    let lista = doServidor
-    if (aqui) {
-      lista = []
-      for (const l of doServidor) {
-        if (aqui.perdidos.has(l.cliente_id)) continue
-        let x = l
-        // a ação devolve o total histórico do cliente; na rodada, cada contato daqui soma um
-        for (let i = aqui.contatos.get(l.cliente_id) ?? 0; i > 0; i--) x = aposContato(x, hoje)
-        const novo = aqui.ativador.get(l.cliente_id)
-        lista.push(novo ? { ...x, ativador: novo } : x)
-      }
+  // Com ação, janela ou releitura no ar a tela não começa outra ida ao servidor nem avisa o router do
+  // endereço novo: duas releituras juntas, com um filtro recém-escrito no endereço, fazem o Next recarregar a
+  // página inteira (perde a ordem guardada e as notas digitadas).
+  const ocupado = salvando.size > 0 || fechando || salvandoTroca || atualizando || relendo || !!repetindo || !!perdendo || !!trocando
+  const ocupadoAgora = useRef(false)
+  useEffect(() => { ocupadoAgora.current = ocupado }, [ocupado])
+  useFiltrosNoEndereco({ situacao, busca, grupo }, ocupadoAgora)
+
+  // A lista nova do servidor não pode levar a página para o topo. Acontece quando um filtro foi para o
+  // endereço e a ida seguinte ao servidor (uma ação, uma releitura) volta com a página "nova" para o Next,
+  // que então rola até o começo dela: 1 ou 2 segundos depois do clique ou da volta do WhatsApp, na hora de
+  // clicar em "Registrar contato". A rolagem de antes é devolvida antes de a tela ser pintada. Na montagem
+  // não: quem chega de outra tela começa no topo.
+  const jaMontou = useRef(false)
+  useLayoutEffect(() => {
+    if (!jaMontou.current) { jaMontou.current = true; return }
+    const y = window.scrollY
+    queueMicrotask(() => { if (window.scrollY !== y) window.scrollTo({ top: y, behavior: 'instant' }) })
+  }, [compacto])
+
+  // a lista de agora: o que o servidor mandou mais o que foi feito aqui
+  const atuais = useMemo(() => {
+    const out: LinhaParaChamar[] = []
+    for (const l of doServidor) {
+      if (tiradas.has(l.cliente_id)) continue
+      let x = l
+      // a ação devolve o total histórico do cliente; na rodada, cada contato daqui soma um
+      for (let i = aqui?.contatos.get(l.cliente_id) ?? 0; i > 0; i--) x = aposContatoNaLista(x, hoje)
+      const novo = aqui?.ativador.get(l.cliente_id)
+      out.push(novo ? { ...x, ativador: novo } : x)
     }
-    if (ordemFixa && ordemFixa.filtro === filtro) {
-      const lugar = new Map(ordemFixa.ids.map((id, i) => [id, i]))
-      const de = (l: LinhaParaChamar) => lugar.get(l.cliente_id) ?? -1   // quem entrou na lista depois vem em cima (entre eles, na ordem do servidor), não atrás do "mostrar mais"
-      lista = [...lista].sort((a, b) => de(a) - de(b))
-    }
-    return filtrarParaChamar(lista, filtro)
-  }, [doServidor, aqui, ordemFixa, filtro, hoje])
+    return out
+  }, [doServidor, aqui, tiradas, hoje])
+  const porId = useMemo(() => new Map(atuais.map(l => [l.cliente_id, l])), [atuais])
+  // a ordem de agora, e o grupo em que cada cliente está agora (os números da tela saem sempre daqui)
+  const planoDeAgora = useMemo(() => planoDaLista(atuais, hoje), [atuais, hoje])
+  const grupoDeAgora = useMemo(() => new Map(planoDeAgora.map(i => [i.id, i.grupo])), [planoDeAgora])
+  // o que está desenhado: a ordem guardada (se houver) com os dados de agora
+  const naTela = useMemo(() => linhasNaTela({ plano: fixo?.itens ?? planoDeAgora, atuais: porId, guardadas: fixo?.linhas, tiradas }),
+    [fixo, planoDeAgora, porId, tiradas])
 
   // busca pelo nome ou pelo telefone, no navegador
-  const indice = useMemo(() => new Map(doServidor.map(l => [l.cliente_id, indexarBusca({ textos: [l.nome], telefones: [l.telefone] })])), [doServidor])
-  const filtradas = useMemo(() => {
+  const indice = useMemo(() => {
+    const m = new Map<string, ReturnType<typeof indexarBusca>>()
+    const guardar = (l: LinhaParaChamar) => { if (!m.has(l.cliente_id)) m.set(l.cliente_id, indexarBusca({ textos: [l.nome], telefones: [l.telefone] })) }
+    doServidor.forEach(guardar)
+    fixo?.linhas.forEach(guardar)
+    return m
+  }, [doServidor, fixo])
+  const passa = useMemo(() => {
     const termo = lerBusca(busca)
-    return filtrarParaChamar(doFiltro, filtro, situacao).filter(l => { if (!termo) return true; const ix = indice.get(l.cliente_id); return !!ix && casaBusca(termo, ix) })
-  }, [doFiltro, filtro, situacao, busca, indice])
+    return (l: LinhaParaChamar): boolean => {
+      if (situacao && l.tipo !== situacao) return false
+      if (!termo) return true
+      const ix = indice.get(l.cliente_id)
+      return !!ix && casaBusca(termo, ix)
+    }
+  }, [situacao, busca, indice])
+  const filtradas = useMemo(() => naTela.filter(x => (!grupo || x.grupo === grupo) && passa(x.linha)), [naTela, grupo, passa])
   const visiveis = filtradas.slice(0, limite)
+  // Quantos há em cada grupo AGORA, dentro da situação e da busca: é o número que abre cada grupo na lista
+  // (sem filtro nenhum, o mesmo do cartão). Com a ordem guardada, a linha fica desenhada no grupo em que
+  // estava: `movidas` conta, por grupo de agora, as que continuam desenhadas em Chamar hoje, para a linha que
+  // abre cada grupo dizer onde elas estão.
+  const { noGrupo, movidas, casamAgora } = useMemo(() => {
+    const noGrupo: Record<GrupoDaLista, number> = { hoje: 0, chamados: 0, decidir: 0, antiga: 0 }
+    const movidas: Record<GrupoDaLista, number> = { hoje: 0, chamados: 0, decidir: 0, antiga: 0 }
+    let casamAgora = 0
+    for (const l of atuais) {
+      const g = grupoDeAgora.get(l.cliente_id)
+      if (!g || !passa(l)) continue
+      noGrupo[g]++
+      if (!grupo || g === grupo) casamAgora++
+    }
+    for (const x of naTela) {
+      if (x.saiu || x.grupo !== 'hoje' || !passa(x.linha)) continue
+      const g = grupoDeAgora.get(x.linha.cliente_id)
+      if (g && g !== 'hoje') movidas[g]++
+    }
+    return { noGrupo, movidas, casamAgora }
+  }, [atuais, naTela, grupoDeAgora, passa, grupo])
+  const feitasEmHoje = movidas.chamados + movidas.decidir + movidas.antiga
 
-  // A frase e os cartões seguem o responsável do filtro, não a situação nem a busca, e acompanham o que foi feito aqui
-  const total = doFiltro.length
-  const nunca = doFiltro.filter(l => l.tipo === 'nunca').length
-  const semContato = doFiltro.filter(l => l.contatos === 0).length
-  const resumo = fraseParaChamar({ linhas: doFiltro, filtro, corretora })
-  // quem foi marcado aqui entra na conta do mês antes de o servidor responder
-  const perdidosDoMes = perdidosNoMes + (aqui && hoje.slice(0, 7) === mes.slice(0, 7) ? aqui.perdidos.size : 0)
-  // "responsável" sozinho é outro campo na tela Clientes (o Responsável do cliente): fora da coluna vai o nome inteiro
-  const quem = filtro === FILTRO_TODOS ? 'a lista inteira' : filtro === FILTRO_SEM ? SEM_RESPONSAVEL_PELA_ATIVACAO : `com ${filtro}`
+  // A frase e os cartões seguem o responsável do filtro, não a situação, a busca nem o grupo, e acompanham o que foi feito aqui
+  const numeros = useMemo(() => numerosDaLista(atuais, filtro, hoje), [atuais, filtro, hoje])
+  const total = numeros.total
+  const nunca = atuais.reduce((n, l) => (l.tipo === 'nunca' ? n + 1 : n), 0)
+  const resumo = fraseDaLista({ numeros, filtro, corretora })
+  // o que mudou na lista do servidor desde que a ordem foi guardada
+  const entraram = fixo ? atuais.reduce((n, l) => (fixo.linhas.has(l.cliente_id) ? n : n + 1), 0) : 0
+  const sairam = naTela.reduce((n, x) => (x.saiu ? n + 1 : n), 0)
+  // WhatsApp aberto por esta tela hoje e ainda sem contato de hoje nesta corretora (a mesma regra do aviso da linha)
+  const semRegistro = atuais.reduce((n, l) => (whatsAbertos[l.cliente_id] && !temContatoHoje(l, hoje) ? n + 1 : n), 0)
+  const automacao = automacaoAte ? avisoDaAutomacao(automacaoAte, hoje) : null
 
-  const escolherSituacao = (v: TipoNaLista | '') => { setSituacao(v); setLimiteDe({ filtro, n: PASSO }) }
-  const escolherBusca = (v: string) => { setBusca(v); setLimiteDe({ filtro, n: PASSO }) }
-  const limpar = () => { setSituacao(''); setBusca(''); setLimiteDe({ filtro, n: PASSO }) }
+  const escolherSituacao = (v: TipoNaLista | '') => { setSituacao(v); setLimite(PASSO) }
+  const escolherBusca = (v: string) => { setBusca(v); setLimite(PASSO) }
+  const escolherGrupo = (v: GrupoDaLista | '') => { setGrupo(v); setLimite(PASSO) }
+  // o "limpar" da barra tira a situação e a busca e deixa o grupo escolhido (como em Clientes); o da lista vazia tira os três
+  const limpar = () => { setSituacao(''); setBusca(''); setLimite(PASSO) }
+  const limparTudo = () => { setSituacao(''); setBusca(''); setGrupo(''); setLimite(PASSO) }
   // "com opção de ver todos": todos vai escrito no endereço, porque sem o parâmetro a tela abre em quem está logado
-  const verTodos = () => router.push(hrefAtivacao(base, { ativacao: FILTRO_TODOS, situacao, busca }))
+  const verTodos = () => router.push(hrefAtivacao(base, { ativacao: FILTRO_TODOS, situacao, busca, grupo }))
+
+  // Guarda a ordem e o grupo de cada linha como estão DESENHADOS, se ainda não estavam guardados. Vem antes
+  // de tudo o que faz o servidor mandar uma lista nova (os três botões e a releitura ao voltar para a aba).
+  // (`fixo ??`: com um "Atualizar a lista" ainda no ar, a ordem que vale é a que está na tela, não a de agora.)
+  const guardarOrdem = () => setFixo(f => f ?? fixo ?? { itens: planoDeAgora, linhas: new Map(atuais.map(l => [l.cliente_id, l])) })
+  // "Atualizar a lista": relê o servidor e, quando a lista nova chega, solta a ordem guardada (quem foi
+  // chamado desce para Já chamados, quem entrou aparece, quem saiu some). Tudo de uma vez só: a ordem não
+  // muda no clique para mudar de novo um segundo depois.
+  const atualizar = () => { if (!ocupado) iniciarAtualizacao(() => { setFixo(null); setTiradas(new Set()); router.refresh() }) }
+
+  // Ao voltar para a aba (do WhatsApp, de outra janela), relê os dados se a última leitura já tem alguns
+  // minutos: é quando os registros da automação e os de outra pessoa aparecem. A ordem é guardada antes, e
+  // nada é relido com ação, janela ou outra releitura no ar, nem sem rede (o Next trocaria a releitura que
+  // falha por uma recarga da página).
+  const ultimaLeitura = useRef(0)
+  useEffect(() => { ultimaLeitura.current = Date.now() }, [compacto])
+  useEffect(() => {
+    const reler = () => {
+      if (document.visibilityState !== 'visible' || ocupado || navigator.onLine === false) return
+      if (Date.now() - ultimaLeitura.current < RELER_DEPOIS_DE) return
+      ultimaLeitura.current = Date.now()
+      setFixo(f => f ?? { itens: planoDeAgora, linhas: new Map(atuais.map(l => [l.cliente_id, l])) })
+      iniciarReleitura(() => router.refresh())
+    }
+    document.addEventListener('visibilitychange', reler)
+    window.addEventListener('focus', reler)
+    window.addEventListener('online', reler)
+    return () => { document.removeEventListener('visibilitychange', reler); window.removeEventListener('focus', reler); window.removeEventListener('online', reler) }
+  }, [ocupado, planoDeAgora, atuais, router])
 
   // `outroHoje` = a pessoa já respondeu "Registrar outro" na janela do segundo contato do dia
   const registrar = async (l: LinhaParaChamar, outroHoje = false) => {
@@ -221,45 +349,72 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, perdidosNoMes, cor
     if (!outroHoje && temContatoHoje(l, hoje)) { setRepetindo(l); return }
     setRepetindo(null)
     const baseNoClique = compacto
-    setOrdemFixa({ filtro, ids: doFiltro.map(x => x.cliente_id) })
+    guardarOrdem()
     setSalvando(s => new Set(s).add(id))
-    // o mesmo registro do botão "Registrar contato" da ficha: a data de hoje, no nome de quem está logado
-    const r = await registrarContato({ tipo: 'cliente', id, corretora }, { nota: notas[id] ?? '' })
-    setSalvando(s => { const n = new Set(s); n.delete(id); return n })
-    if (!r.ok) { avisar({ titulo: 'Não consegui registrar o contato', detalhe: r.erro, tom: 'loss' }); return }
-    mexerAqui(baseNoClique, a => ({ ...a, contatos: new Map(a.contatos).set(id, (a.contatos.get(id) ?? 0) + 1) }))
-    setNotas(n => { const resto = { ...n }; delete resto[id]; return resto })
-    setNotaAberta(a => (a === id ? null : a))
-    avisar({ titulo: `Contato registrado · ${l.nome}`, detalhe: `${fmtNum(l.contatos + 1)}º contato desta rodada.`, tom: 'gain' })
+    try {
+      // o mesmo registro do botão "Registrar contato" da ficha: a data de hoje, no nome de quem está logado
+      const r = await registrarContato({ tipo: 'cliente', id, corretora }, { nota: notas[id] ?? '' })
+      if (!r.ok) { avisar({ titulo: 'Não consegui registrar o contato', detalhe: r.erro, tom: 'loss' }); return }
+      mexerAqui(baseNoClique, a => ({ ...a, contatos: new Map(a.contatos).set(id, (a.contatos.get(id) ?? 0) + 1) }))
+      setNotas(n => { const resto = { ...n }; delete resto[id]; return resto })
+      setNotaAberta(a => (a === id ? null : a))
+      avisar({
+        titulo: `Contato registrado · ${l.nome}`, tom: 'gain',
+        detalhe: [
+          `${fmtNum(l.contatos + 1)}º contato desta rodada.`, textoChamarDeNovo(aposContatoNaLista(l, hoje), hoje),
+          // a conta nova que aparece na lista de uma pessoa sem ser dela: sem alguém no campo, ela sai da lista em 14 dias e a ativação não conta para ninguém
+          ehPessoa(filtro) && !l.ativador ? 'Sem responsável pela ativação: atribua para a conta continuar na sua lista e o resultado contar.' : '',
+        ].filter(Boolean).join(' '),
+      })
+    } catch {
+      // a chamada não voltou (rede, servidor fora, versão nova no ar): o contato pode ou não ter entrado
+      avisar({ titulo: 'Não consegui registrar o contato', detalhe: SEM_RESPOSTA_DO_SERVIDOR, tom: 'loss' })
+    } finally {
+      setSalvando(s => { const n = new Set(s); n.delete(id); return n })
+    }
   }
 
   const abrirPerda = (l: LinhaParaChamar) => { setPerdendo(l); setMotivo(''); setErroPerda(null) }
   const perder = async () => {
     if (!perdendo) return
-    const l = perdendo, baseNoClique = compacto
+    const l = perdendo
+    guardarOrdem()
     setFechando(true); setErroPerda(null)
-    const r = await marcarPerdido(corretora, l.cliente_id, motivo.trim() || null)
-    setFechando(false)
-    if (!r.ok) { setErroPerda(r.erro); return }
-    mexerAqui(baseNoClique, a => ({ ...a, perdidos: new Set(a.perdidos).add(l.cliente_id) }))
-    avisar({ titulo: `Marcado como perdido · ${l.nome}`, detalhe: 'Saiu da lista. Dá para desfazer na aba Perdidos.', tom: 'neutral' })
-    setPerdendo(null); setMotivo('')
+    try {
+      const r = await marcarPerdido(corretora, l.cliente_id, motivo.trim() || null)
+      if (!r.ok) { setErroPerda(r.erro); return }
+      setTiradas(s => new Set(s).add(l.cliente_id))
+      avisar({ titulo: `Marcado como perdido · ${l.nome}`, detalhe: 'Saiu da lista. Dá para desfazer na aba Perdidos.', tom: 'neutral' })
+      setPerdendo(null); setMotivo('')
+    } catch {
+      setErroPerda(SEM_RESPOSTA_DO_SERVIDOR)
+    } finally {
+      setFechando(false)
+    }
   }
 
   const abrirTroca = (l: LinhaParaChamar) => { setTrocando(l); setNovoNome(l.ativador ?? ''); setErroTroca(null) }
   const trocar = async () => {
     if (!trocando || !novoNome) return
     const l = trocando, baseNoClique = compacto
+    guardarOrdem()
     setSalvandoTroca(true); setErroTroca(null)
-    const r = await trocarResponsavelAtivacao(corretora, l.cliente_id, novoNome)
-    setSalvandoTroca(false)
-    // a recusa da trava da comissão aparece como veio ("… já tem ativação deste cliente …; trocar agora pode apagar essa comissão")
-    if (!r.ok) { setErroTroca(r.erro); return }
-    mexerAqui(baseNoClique, a => ({ ...a, ativador: new Map(a.ativador).set(l.cliente_id, r.dados.ativador) }))
-    // nenhuma conta gravada = no banco já era essa pessoa (a tela estava atrasada): não dizer que trocou
-    if (r.dados.contas === 0) avisar({ titulo: `Já era ${r.dados.ativador} · ${l.nome}`, detalhe: 'Nada mudou no responsável pela ativação.', tom: 'neutral' })
-    else avisar({ titulo: `${l.ativador ? 'Responsável trocado' : 'Responsável atribuído'} · ${l.nome}`, detalhe: `Responsável pela ativação: ${r.dados.ativador}.`, tom: 'gain' })
-    setTrocando(null)
+    try {
+      const r = await trocarResponsavelAtivacao(corretora, l.cliente_id, novoNome)
+      // a recusa da trava da comissão aparece como veio ("… já tem ativação deste cliente …; trocar agora pode apagar essa comissão")
+      if (!r.ok) { setErroTroca(r.erro); return }
+      mexerAqui(baseNoClique, a => ({ ...a, ativador: new Map(a.ativador).set(l.cliente_id, r.dados.ativador) }))
+      // quem acabou de passar para outra pessoa sai da lista de quem está no filtro
+      if (!naListaDe({ ...l, ativador: r.dados.ativador }, filtro, hoje)) setTiradas(s => new Set(s).add(l.cliente_id))
+      // nenhuma conta gravada = no banco já era essa pessoa (a tela estava atrasada): não dizer que trocou
+      if (r.dados.contas === 0) avisar({ titulo: `Já era ${r.dados.ativador} · ${l.nome}`, detalhe: 'Nada mudou no responsável pela ativação.', tom: 'neutral' })
+      else avisar({ titulo: `${l.ativador ? 'Responsável trocado' : 'Responsável atribuído'} · ${l.nome}`, detalhe: `Responsável pela ativação: ${r.dados.ativador}.`, tom: 'gain' })
+      setTrocando(null)
+    } catch {
+      setErroTroca(SEM_RESPOSTA_DO_SERVIDOR)
+    } finally {
+      setSalvandoTroca(false)
+    }
   }
   // o seletor começa em quem está no campo hoje, mesmo que a pessoa já não esteja entre os atendentes
   const nomesDaTroca = trocando?.ativador && !atendentes.includes(trocando.ativador) ? [trocando.ativador, ...atendentes] : atendentes
@@ -267,26 +422,168 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, perdidosNoMes, cor
   // a etiqueta do filtro no celular usa o nome da coluna em Clientes ("Ativação"), que é este mesmo campo
   const rotuloFiltro = filtro === FILTRO_SEM ? 'Sem responsável pela ativação' : `Ativação: ${filtro}`
   const ligados = (filtro !== FILTRO_TODOS ? 1 : 0) + (situacao ? 1 : 0)
-  const tituloLista = filtradas.length === total ? `${clientes(total)} para chamar` : `${fmtNum(filtradas.length)} de ${fmtNum(total)} para chamar`
+  // o total é o da frase e dos cartões (a lista de agora); com filtro, quantas linhas estão desenhadas
+  const tituloLista = !grupo && !situacao && !busca ? `${clientes(total)} na lista` : `${fmtNum(filtradas.length)} de ${fmtNum(total)} na lista`
+  const mudou = [
+    entraram > 0 ? `${entraram === 1 ? '1 cliente entrou' : `${fmtNum(entraram)} clientes entraram`} (${entraram === 1 ? 'aparece' : 'aparecem'} ao atualizar)` : '',
+    sairam > 0 ? `${sairam === 1 ? '1 saiu' : `${fmtNum(sairam)} saíram`}` : '',
+  ].filter(Boolean).join(' e ')
+  const botaoAtualizar = (
+    <button type="button" className="link inline-flex items-center gap-1 disabled:opacity-60 max-md:min-h-11" onClick={atualizar} disabled={ocupado}>
+      <RefreshCw className={cn('h-3.5 w-3.5', (atualizando || relendo) && 'animate-spin')} aria-hidden />Atualizar a lista
+    </button>
+  )
+
+  // A linha que abre cada grupo dentro da lista: o nome, quantos são agora e o que o grupo quer dizer. Com a
+  // ordem guardada, diz também onde estão as linhas que o número conta e que não estão embaixo dela.
+  const aberturaDoGrupo = (g: GrupoDaLista) => {
+    const sobra = g === 'hoje'
+      ? (feitasEmHoje > 0 ? `${feitasEmHoje === 1 ? '1 já chamado continua aqui' : `${fmtNum(feitasEmHoje)} já chamados continuam aqui`} até a lista ser atualizada` : '')
+      : (movidas[g] > 0 ? `${movidas[g] === 1 ? '1 continua marcado' : `${fmtNum(movidas[g])} continuam marcados`} em Chamar hoje até a lista ser atualizada` : '')
+    return (
+      <tr key={`abertura:${g}`} data-abertura={g}>
+        <td colSpan={5} className="bg-surface-2 py-2 max-md:bg-transparent max-md:pb-0 max-md:pt-1">
+          <span className="text-dense font-semibold text-fg">{ROTULO_DO_GRUPO[g]} · {fmtNum(noGrupo[g])}</span>
+          <span className="text-label font-normal text-fg-muted max-md:block"><span className="max-md:hidden"> · </span>{APOIO_DO_GRUPO[g]}{sobra && `; ${sobra}`}</span>
+        </td>
+      </tr>
+    )
+  }
+
+  const linhaDoCliente = ({ linha: l, grupo: g, saiu }: LinhaNaTela) => {
+    const wa = linkTelefone(l.telefone)
+    const gravando = salvando.has(l.cliente_id)
+    // celular, lista de uma pessoa: "ativação Milena" em todas as linhas não diz nada; fica só em quem é de outro ou de ninguém
+    const responsavelDoFiltro = ehPessoa(filtro) && nomeNoFiltro(l.ativador, filtro)
+    const estado = estadoDaLinha(l, hoje, { grupoNaTela: g, whatsAbertoAs: whatsAbertos[l.cliente_id], saiu, porContaNova: ehPessoa(filtro) && !l.ativador })
+    // celular: o campo da nota só aparece na linha em que foi aberto ou em que já se escreveu (mesmo que a
+    // pessoa apague tudo: o campo não some debaixo do dedo; só sai quando o contato é registrado)
+    const notaAVista = notaAberta === l.cliente_id || l.cliente_id in notas
+    // Apagado = não é para chamar agora: quem já foi chamado hoje (ou saiu) e quem está na espera, em Já
+    // chamados. Só o nome, a situação e o responsável; os contatos e os botões continuam com a tinta inteira.
+    const apagada = estado.feita || estado.q.grupo === 'chamados' ? 'opacity-50' : undefined
+    return (
+      <tr key={l.cliente_id} data-linha={l.cliente_id} data-grupo={g} data-feita={estado.feita || undefined}>
+        {/* o nome abre a ficha; o WhatsApp é um alvo próprio (no celular, um botão ao lado do nome) */}
+        {/* em tablet em pé (768 a 1023 px) a coluna do nome fica mais curta, para as cinco caberem */}
+        <td className={cn('cel-titulo md:max-lg:max-w-[176px] lg:max-w-[240px]', apagada)}>
+          <div className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-3">
+            <Link href={`${base}/clientes/${l.cliente_id}`} className="link font-medium md:block md:truncate max-md:flex max-md:min-h-11 max-md:items-center">{l.nome}</Link>
+            <div className="flex items-center gap-1.5 md:mt-0.5">
+              {/* o número só de 1024 px em diante: em tablet em pé a coluna é curta e fica só o atalho */}
+              <span className="whitespace-nowrap text-micro tabular-nums text-fg-muted max-lg:hidden">{telefoneCurto(l.telefone) ?? 'sem telefone'}</span>
+              {/* quem saiu da lista fica sem o atalho: não há onde registrar a mensagem que sairia por ele */}
+              {wa && saiu ? null : wa
+                ? <a href={wa} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp de ${l.nome}`} onClick={() => marcarWhatsAberto(corretora, hoje, l.cliente_id)}
+                    className={buttonClasses('ghost', 'xs', 'md:h-6 md:gap-1 md:px-1.5 md:text-micro max-md:h-11 max-md:gap-1.5 max-md:border-line-strong max-md:px-3 max-md:text-dense! max-md:text-fg')}>
+                    <MessageCircle className="h-3.5 w-3.5 max-md:h-4 max-md:w-4" aria-hidden /><span>WhatsApp</span>
+                  </a>
+                : <span className="text-label font-normal text-fg-muted max-lg:whitespace-nowrap lg:hidden">sem telefone</span>}
+            </div>
+          </div>
+        </td>
+        <CelulaSituacao linha={l} hoje={hoje} className={apagada} />
+        {/* celular: "ativação Milena", o nome que este campo tem em Clientes ("resp." é o rótulo do
+            Responsável do cliente, que é outro campo: "Não confundir"). Computador abaixo de 1280 px: o
+            "trocar" desce para baixo do nome, para a coluna ficar da largura do nome */}
+        <td className={cn('cel-sub whitespace-nowrap', responsavelDoFiltro && 'vazio', apagada)} data-rotulo={l.ativador ? 'ativação' : undefined}>
+          <span className={l.ativador ? 'font-medium' : 'text-fg-muted'}>{textoResponsavel(l.ativador)}</span>
+          {!saiu && (
+            <button type="button" className="link ml-2 text-label after:absolute after:-inset-x-2 after:-inset-y-3 md:after:hidden md:max-xl:ml-0 md:max-xl:block" onClick={() => abrirTroca(l)}
+              aria-label={`${l.ativador ? 'Trocar' : 'Atribuir'} o responsável pela ativação de ${l.nome}`}>{l.ativador ? 'trocar' : 'atribuir'}</button>
+          )}
+        </td>
+        {/* A primeira linha é a de sempre ("3 · último 20/11"); embaixo, o aviso da linha: chamado hoje, quando
+            chamar de novo, WhatsApp aberto sem registro. De 1280 px em diante os avisos correm em texto, um
+            depois do outro; entre 768 e 1279 px, um embaixo do outro (ali quem dá a altura é a coluna das
+            ações). No celular o aviso tem uma linha só dele. Em Chamar hoje o lugar do aviso existe mesmo vazio
+            (uma linha no celular, duas de 1280 px em diante): a linha que recebe contato, ou um registro que
+            chega, não muda de altura nem empurra as de baixo (medido em 390, 770, 1024, 1281 e 1366 px). */}
+        <td className={cn('cel-sub whitespace-nowrap', !l.contatos && 'text-fg-muted')}>
+          <span className={cn('max-md:hidden', temContatoHoje(l, hoje) && 'font-medium')}>{textoContatos(l, hoje)}</span>
+          <span className="md:hidden">{contatosPorExtenso(l, hoje)}</span>
+          {/* só no celular: abre o campo da nota desta linha (no computador ele está sempre à vista) */}
+          {!notaAVista && !saiu && (
+            <button type="button" className="link ml-2 text-label after:absolute after:-inset-x-2 after:-inset-y-3 md:hidden" onClick={() => setNotaAberta(l.cliente_id)}
+              aria-label={`Escrever uma nota para o contato com ${l.nome}`}>+ nota</button>
+          )}
+          {(estado.avisos.length > 0 || g === 'hoje') && (
+            <span className={cn('block whitespace-normal text-micro md:mt-0.5 md:max-xl:max-w-[184px] xl:max-w-[320px] max-md:mt-0.5 max-md:text-label', g === 'hoje' && 'max-md:min-h-[1.5em] xl:min-h-[2.6em]', estado.avisos.length === 0 && 'md:max-xl:hidden')} data-aviso>
+              {estado.avisos.map((a, i) => (
+                <span key={a.texto} className={cn('md:max-xl:block', COR_DO_AVISO[a.tom])}>{i > 0 && <span className="text-fg-muted md:max-xl:hidden"> · </span>}{a.texto}</span>
+              ))}
+            </span>
+          )}
+        </td>
+        {/* cel-bloco: no celular a nota (quando aberta) e os dois botões ficam embaixo da linha, os botões com
+            meia largura cada. No computador, até 1279 px, a nota fica em cima e os dois botões
+            embaixo, sem os ícones: com tudo numa linha só a tabela passava da largura da janela e os botões
+            iam parar atrás da rolagem. De 1280 px em diante, a nota e os botões na mesma linha.
+            Nessa faixa do meio a largura sai dos botões, que não encolhem: a nota não pede largura própria e
+            ocupa a deles; em tablet em pé, onde os dois não cabem lado a lado, o "Perdido" desce para baixo
+            do "Registrar contato" em vez de ir para trás da rolagem. De 1280 px em diante a coluna tem só a
+            largura do conteúdo (xl:w-px). Os botões ficam num grupo só do computador (no celular o grupo
+            não existe: display contents).
+            Quem saiu da lista com a tela aberta fica sem os botões: não há mais o que registrar aqui. */}
+        <td className="cel-bloco xl:w-px">
+          {!saiu && (
+            <div className="grid grid-cols-2 gap-2 md:flex md:flex-col md:items-stretch md:gap-1.5 md:max-xl:ml-auto md:max-xl:w-fit xl:flex-row xl:items-center xl:justify-end">
+              <input ref={el => { if (el) camposDeNota.current.set(l.cliente_id, el); else camposDeNota.current.delete(l.cliente_id) }}
+                className={cn('field-sm col-span-2 w-full min-w-0 max-md:h-11 md:max-xl:w-0 md:max-xl:min-w-full xl:w-28 xl:shrink-0 2xl:w-40', !notaAVista && 'max-md:hidden')}
+                aria-label="Nota" placeholder="nota (opcional)" value={notas[l.cliente_id] ?? ''}
+                onChange={e => setNotas(n => ({ ...n, [l.cliente_id]: e.target.value }))}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); void registrar(l) } }} />
+              <div className="contents md:flex md:flex-wrap md:justify-end md:gap-1.5 xl:shrink-0 xl:flex-nowrap">
+                <Button variant="secondary" size="xs" className={cn('max-md:h-11 max-md:text-dense!', semPerdido && 'max-md:col-span-2')} loading={gravando} onClick={() => registrar(l)}>
+                  {!gravando && <PhoneCall className="h-3.5 w-3.5 md:max-xl:hidden" aria-hidden />}Registrar contato
+                </Button>
+                {!semPerdido && (
+                  <Button variant="ghost" size="xs" className="hover:text-loss max-md:h-11 max-md:border-line max-md:text-dense! max-md:text-fg" onClick={() => abrirPerda(l)}>
+                    <XCircle className="h-3.5 w-3.5 md:max-xl:hidden" aria-hidden />Perdido
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </td>
+      </tr>
+    )
+  }
+
+  // os grupos um embaixo do outro: cada um abre com a sua linha de título
+  const corpo: ReactNode[] = []
+  let grupoAnterior: GrupoDaLista | null = null
+  for (const x of visiveis) {
+    if (x.grupo !== grupoAnterior) { corpo.push(aberturaDoGrupo(x.grupo)); grupoAnterior = x.grupo }
+    corpo.push(linhaDoCliente(x))
+  }
 
   return (
     <>
       <Resumo frase={resumo.frase} apoio={resumo.apoio} />
 
-      <KpiRow cols={4}>
-        <KpiCard label="Na lista hoje" value={fmtNum(total)} sub={quem}
-          dica="Clientes com a conta migrada que nunca operaram ou pararam de operar (os cartões Nunca operaram e Inativos e a etiqueta Parou há X dias da tela Clientes), sem os marcados como perdidos." />
-        <KpiCard label="Sem nenhum contato" value={fmtNum(semContato)} tone={semContato > 0 ? 'warn' : 'neutral'} sub={`de ${fmtNum(total)} na lista`} dica={DICA_CONTATOS} />
-        {/* o Funil › Calendário tem um cartão com este mesmo nome e outra regra: o "i" avisa que os números não batem */}
-        <KpiCard label={`Ativados em ${mesCurto(mes)}`} value={ativadosNoMes}
+      {/* Três grupos e o número do mês. Os grupos são atalhos: um toque mostra só aquele, outro toque volta a
+          lista inteira. No celular a faixa vira uma fileira de etiquetas que rola de lado. */}
+      <KpiRow cols={4} etiquetas>
+        <CartaoDoGrupo rotulo={ROTULO_DO_GRUPO.hoje} n={numeros.hoje} nota={`de ${fmtNum(total)} na lista`} dica={DICA_DO_CARTAO.hoje} ativo={grupo === 'hoje'} onClick={() => escolherGrupo(grupo === 'hoje' ? '' : 'hoje')} />
+        {(['chamados', 'decidir'] as const).map(g => (
+          <CartaoDoGrupo key={g} rotulo={ROTULO_DO_GRUPO[g]} n={numeros[g]} nota={NOTA_DO_CARTAO[g]} dica={DICA_DO_CARTAO[g]} ativo={grupo === g} onClick={() => escolherGrupo(grupo === g ? '' : g)} />
+        ))}
+        {/* o Funil › Calendário tem um cartão com este mesmo nome e outra regra: o "i" avisa que os números não batem.
+            No celular o cartão vira uma etiqueta que leva à aba Ativados (a explicação fica na aba). */}
+        <KpiCard className="max-md:hidden!" label={`Ativados em ${mesCurto(mes)}`} value={ativadosNoMes}
           sub={<Link href={hrefAtivacao(base, { aba: 'ativados', ativacao: ativacaoNoEndereco })} className="link relative after:absolute after:-inset-3">ver na aba Ativados</Link>}
           dica={DICA_ATIVADOS_NO_MES} />
-        <KpiCard label={`Perdidos em ${mesCurto(mes)}`} value={fmtNum(perdidosDoMes)}
-          sub={<Link href={hrefAtivacao(base, { aba: 'perdidos', ativacao: ativacaoNoEndereco, mes })} className="link relative after:absolute after:-inset-3">ver na aba Perdidos</Link>}
-          dica="Clientes marcados como perdidos no mês e que continuam assim: ninguém precisa mais chamar. Se o cliente operar, a marca cai sozinha." />
+        <Link href={hrefAtivacao(base, { aba: 'ativados', ativacao: ativacaoNoEndereco })} className="kpi md:hidden">
+          <span className="label block">Ativados em {mesCurto(mes)}</span>
+          <span className="block tabular-nums text-fg">{ativadosNoMes}</span>
+        </Link>
       </KpiRow>
 
-      <Panel title={<span className="inline-flex items-center gap-1.5">{tituloLista}<Dica texto={DICA_LISTA} /></span>}>
+      <Panel title={<span className="inline-flex items-center gap-1.5">{tituloLista}<Dica texto={DICA_LISTA} /></span>}
+        action={grupo
+          ? <button type="button" className="chip" data-active="true" aria-label="Voltar a ver a lista inteira" onClick={() => escolherGrupo('')}>Só {ROTULO_DO_GRUPO[grupo]}<X className="h-3.5 w-3.5 shrink-0" aria-hidden /></button>
+          : numeros.antiga > 0 ? <button type="button" className="link text-label max-md:inline-flex max-md:min-h-11 max-md:items-center" onClick={() => escolherGrupo('antiga')}>ver só a base antiga ({fmtNum(numeros.antiga)})</button> : undefined}>
         {/* Uma barra só. No computador os campos ficam em linha; no celular, a busca e o botão "Filtros" numa
             linha e os outros campos, os mesmos, sobem na folha */}
         <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -322,6 +619,18 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, perdidosNoMes, cor
           {(situacao || busca) && <button type="button" className="link text-label max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:px-1" onClick={limpar}>limpar</button>}
         </div>
 
+        {/* Até onde a tela sabe: o que mudou desde que a ordem foi guardada, o que ficou sem registro, o último
+            registro da automação (em alerta quando está atrasado) e a hora em que a lista foi lida. O botão
+            relê o servidor e reorganiza a lista. */}
+        <p className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-label text-fg-muted" data-situacao-da-lista>
+          {mudou && <span className="font-medium text-warn">A lista mudou: {mudou}.</span>}
+          {semRegistro > 0 && <span className="font-medium text-warn">{semRegistro === 1 ? '1 com WhatsApp aberto hoje e sem registro.' : `${fmtNum(semRegistro)} com WhatsApp aberto hoje e sem registro.`}</span>}
+          {semApoio && <span className="font-medium text-warn">Não consegui ler agora os contatos feitos pelo lead nem os retornos combinados: a lista pode mandar chamar quem já foi chamado por lá.</span>}
+          {automacao && <span className={cn(automacao.alerta && 'font-medium text-warn')}>{automacao.texto}</span>}
+          <span>Lista lida às {lidaAs}.</span>
+          {botaoAtualizar}
+        </p>
+
         <div className="tbl-wrap max-h-[70vh]">
           <table className="tbl tbl-dense tbl-lista">
             <thead>
@@ -337,100 +646,33 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, perdidosNoMes, cor
             <tbody>
               {visiveis.length === 0 && (
                 <LinhaVazia colunas={5}>
-                  {total > 0
-                    ? <>Nenhum cliente com essa busca ou situação. <button type="button" className={LINK_NO_VAZIO} onClick={limpar}>Limpar</button> para ver os {fmtNum(total)} da lista.</>
-                    : filtro === FILTRO_TODOS
-                      ? 'Ninguém para chamar agora. Quem migrar sem operar ou parar de operar aparece aqui sozinho.'
-                      : <>{filtro === FILTRO_SEM ? `Nenhum cliente ${SEM_RESPONSAVEL_PELA_ATIVACAO} para chamar.` : `${filtro} não tem ninguém para chamar.`} <button type="button" className={LINK_NO_VAZIO} onClick={verTodos}>Ver a lista inteira</button>.</>}
+                  {casamAgora > 0
+                    // há quem case com o filtro, mas a linha não está desenhada aqui: entrou depois de a ordem ser
+                    // guardada, ou está marcada em Chamar hoje até a lista ser atualizada
+                    ? <>{casamAgora === 1 ? '1 cliente com esse filtro aparece' : `${fmtNum(casamAgora)} clientes com esse filtro aparecem`} aqui quando a lista for atualizada. {botaoAtualizar}</>
+                    : total > 0
+                      ? <>{grupo && !situacao && !busca ? `Ninguém em ${ROTULO_DO_GRUPO[grupo]} agora.` : 'Nenhum cliente com essa busca, situação ou grupo.'} <button type="button" className={LINK_NO_VAZIO} onClick={limparTudo}>Limpar</button> para ver os {fmtNum(total)} da lista.</>
+                      : filtro === FILTRO_TODOS
+                        ? 'Ninguém para chamar agora. Quem migrar sem operar ou parar de operar aparece aqui sozinho.'
+                        : <>{filtro === FILTRO_SEM ? `Nenhum cliente ${SEM_RESPONSAVEL_PELA_ATIVACAO} para chamar.` : `${filtro} não tem ninguém para chamar.`} <button type="button" className={LINK_NO_VAZIO} onClick={verTodos}>Ver a lista inteira</button>.</>}
                 </LinhaVazia>
               )}
-              {visiveis.map(l => {
-                const wa = linkTelefone(l.telefone)
-                const gravando = salvando.has(l.cliente_id)
-                // celular: o campo da nota só aparece na linha em que foi aberto ou em que já se escreveu (mesmo que a
-                // pessoa apague tudo: o campo não some debaixo do dedo; só sai quando o contato é registrado)
-                const notaAVista = notaAberta === l.cliente_id || l.cliente_id in notas
-                return (
-                  <tr key={l.cliente_id} data-linha={l.cliente_id}>
-                    {/* o nome abre a ficha; o WhatsApp é um alvo próprio (no celular, um botão ao lado do nome) */}
-                    {/* em tablet em pé (768 a 1023 px) a coluna do nome fica mais curta, para as cinco caberem */}
-                    <td className="cel-titulo md:max-lg:max-w-[176px] lg:max-w-[240px]">
-                      <div className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-3">
-                        <Link href={`${base}/clientes/${l.cliente_id}`} className="link font-medium md:block md:truncate max-md:flex max-md:min-h-11 max-md:items-center">{l.nome}</Link>
-                        <div className="flex items-center gap-1.5 md:mt-0.5">
-                          {/* o número só de 1024 px em diante: em tablet em pé a coluna é curta e fica só o atalho */}
-                          <span className="whitespace-nowrap text-micro tabular-nums text-fg-muted max-lg:hidden">{telefoneCurto(l.telefone) ?? 'sem telefone'}</span>
-                          {wa
-                            ? <a href={wa} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp de ${l.nome}`}
-                                className={buttonClasses('ghost', 'xs', 'md:h-6 md:gap-1 md:px-1.5 md:text-micro max-md:h-11 max-md:gap-1.5 max-md:border-line-strong max-md:px-3 max-md:text-dense! max-md:text-fg')}>
-                                <MessageCircle className="h-3.5 w-3.5 max-md:h-4 max-md:w-4" aria-hidden /><span>WhatsApp</span>
-                              </a>
-                            : <span className="text-label font-normal text-fg-muted max-lg:whitespace-nowrap lg:hidden">sem telefone</span>}
-                        </div>
-                      </div>
-                    </td>
-                    <CelulaSituacao linha={l} hoje={hoje} />
-                    {/* celular: "ativação Milena", o nome que este campo tem em Clientes ("resp." é o rótulo do
-                        Responsável do cliente, que é outro campo: "Não confundir"). Computador abaixo de 1280 px: o
-                        "trocar" desce para baixo do nome, para a coluna ficar da largura do nome */}
-                    <td className="cel-sub whitespace-nowrap" data-rotulo={l.ativador ? 'ativação' : undefined}>
-                      <span className={l.ativador ? 'font-medium' : 'text-fg-muted'}>{textoResponsavel(l.ativador)}</span>
-                      <button type="button" className="link ml-2 text-label after:absolute after:-inset-x-2 after:-inset-y-3 md:after:hidden md:max-xl:ml-0 md:max-xl:block" onClick={() => abrirTroca(l)}
-                        aria-label={`${l.ativador ? 'Trocar' : 'Atribuir'} o responsável pela ativação de ${l.nome}`}>{l.ativador ? 'trocar' : 'atribuir'}</button>
-                    </td>
-                    <td className={cn('cel-sub whitespace-nowrap', !l.contatos && 'text-fg-muted')}>
-                      <span className={cn('max-md:hidden', temContatoHoje(l, hoje) && 'font-medium')}>{textoContatos(l, hoje)}</span>
-                      <span className="md:hidden">{contatosPorExtenso(l, hoje)}</span>
-                      {/* só no celular: abre o campo da nota desta linha (no computador ele está sempre à vista) */}
-                      {!notaAVista && (
-                        <button type="button" className="link ml-2 text-label after:absolute after:-inset-x-2 after:-inset-y-3 md:hidden" onClick={() => setNotaAberta(l.cliente_id)}
-                          aria-label={`Escrever uma nota para o contato com ${l.nome}`}>+ nota</button>
-                      )}
-                    </td>
-                    {/* cel-bloco: no celular a nota (quando aberta) e os dois botões ficam embaixo da linha, os botões com
-                        meia largura cada. No computador, até 1279 px, a nota fica em cima e os dois botões
-                        embaixo, sem os ícones: com tudo numa linha só a tabela passava da largura da janela e os botões
-                        iam parar atrás da rolagem. De 1280 px em diante, a nota e os botões na mesma linha.
-                        Nessa faixa do meio a largura sai dos botões, que não encolhem: a nota não pede largura própria e
-                        ocupa a deles; em tablet em pé, onde os dois não cabem lado a lado, o "Perdido" desce para baixo
-                        do "Registrar contato" em vez de ir para trás da rolagem. De 1280 px em diante a coluna tem só a
-                        largura do conteúdo (xl:w-px). Os botões ficam num grupo só do computador (no celular o grupo
-                        não existe: display contents). */}
-                    <td className="cel-bloco xl:w-px">
-                      <div className="grid grid-cols-2 gap-2 md:flex md:flex-col md:items-stretch md:gap-1.5 md:max-xl:ml-auto md:max-xl:w-fit xl:flex-row xl:items-center xl:justify-end">
-                        <input ref={el => { if (el) camposDeNota.current.set(l.cliente_id, el); else camposDeNota.current.delete(l.cliente_id) }}
-                          className={cn('field-sm col-span-2 w-full min-w-0 max-md:h-11 md:max-xl:w-0 md:max-xl:min-w-full xl:w-28 xl:shrink-0 2xl:w-40', !notaAVista && 'max-md:hidden')}
-                          aria-label="Nota" placeholder="nota (opcional)" value={notas[l.cliente_id] ?? ''}
-                          onChange={e => setNotas(n => ({ ...n, [l.cliente_id]: e.target.value }))}
-                          onKeyDown={e => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); void registrar(l) } }} />
-                        <div className="contents md:flex md:flex-wrap md:justify-end md:gap-1.5 xl:shrink-0 xl:flex-nowrap">
-                          <Button variant="secondary" size="xs" className={cn('max-md:h-11 max-md:text-dense!', semPerdido && 'max-md:col-span-2')} loading={gravando} onClick={() => registrar(l)}>
-                            {!gravando && <PhoneCall className="h-3.5 w-3.5 md:max-xl:hidden" aria-hidden />}Registrar contato
-                          </Button>
-                          {!semPerdido && (
-                            <Button variant="ghost" size="xs" className="hover:text-loss max-md:h-11 max-md:border-line max-md:text-dense! max-md:text-fg" onClick={() => abrirPerda(l)}>
-                              <XCircle className="h-3.5 w-3.5 md:max-xl:hidden" aria-hidden />Perdido
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
+              {corpo}
             </tbody>
           </table>
         </div>
-        <BotaoMostrarMais restantes={filtradas.length - visiveis.length} onClick={() => setLimiteDe({ filtro, n: limite + PASSO })} />
+        <BotaoMostrarMais restantes={filtradas.length - visiveis.length} onClick={() => setLimite(limite + PASSO)} />
       </Panel>
 
       {/* "Já tem contato de hoje. Registrar outro?": a pergunta do segundo contato do dia, numa janela da casa
           (o diálogo do navegador travaria a rotina automática que usa o botão "Registrar contato"). A nota
-          escrita na linha vai junto. Só o botão da linha se chama "Registrar contato"; aqui é "Registrar outro". */}
+          escrita na linha vai junto. Só o botão da linha se chama "Registrar contato"; aqui é "Registrar outro".
+          O cursor entra em "Cancelar": com ele em "Registrar outro", um Enter repetido (ou o segundo toque de
+          um clique duplo) gravava o contato dobrado sem ninguém ter lido a pergunta. */}
       <Modal open={!!repetindo} onClose={() => setRepetindo(null)} title="Já tem contato de hoje" subtitle={repetindo?.nome} size="sm"
         footer={<>
-          <Button variant="secondary" onClick={() => setRepetindo(null)}>Cancelar</Button>
-          <Button autoFocus onClick={() => { if (repetindo) void registrar(repetindo, true) }}>Registrar outro</Button>
+          <Button variant="secondary" autoFocus onClick={() => setRepetindo(null)}>Cancelar</Button>
+          <Button onClick={() => { if (repetindo) void registrar(repetindo, true) }}>Registrar outro</Button>
         </>}>
         <p className="text-dense text-fg">Este cliente já tem contato registrado hoje. Registrar outro?</p>
         {repetindo && notas[repetindo.cliente_id]?.trim() && <p className="mt-2 text-label text-fg-muted">Nota: {notas[repetindo.cliente_id].trim()}</p>}

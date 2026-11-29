@@ -7,6 +7,7 @@
 import { revalidatePath } from 'next/cache'
 import { corretoraValida, equipe, equipeDoLead, falha, num } from './guard'
 import { funcaoAusente } from './consultas'
+import { DATA_MINIMA_DO_CONTATO } from './contatos'
 import { ehIso } from './meses'
 import { fmtDate, hojeBrasil } from '@/lib/periodo'
 import { CORRETORA_SLUG, isCorretora } from '@/lib/corretoras'
@@ -38,6 +39,8 @@ export async function registrarContato(alvo: AlvoFila, campos: ContatoCampos) {
     const hoje = fmtDate(hojeBrasil())
     const dia = campos.data && ehIso(campos.data) ? campos.data : hoje
     if (dia > hoje) throw new Error('A data do contato não pode ser futura')
+    // o campo de data aceita o ano digitado com dois dígitos ("0026-11-27"): é erro de digitação, não contato antigo
+    if (dia < DATA_MINIMA_DO_CONTATO) throw new Error('Confira o ano da data do contato')
     const proximo = campos.proximo && ehIso(campos.proximo) ? campos.proximo : null
     if (proximo && proximo <= dia) throw new Error('O próximo contato tem de ser depois deste')
     const nota = campos.nota?.trim() || null

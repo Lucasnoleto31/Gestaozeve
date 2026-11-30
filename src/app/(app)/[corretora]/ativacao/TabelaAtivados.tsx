@@ -62,7 +62,9 @@ export function TabelaAtivados({ linhas: compacto, base, vazio, dicaDias }: {
               <th>Cliente</th>
               <th>Giro</th>
               <th className="num">Lotes</th>
-              <th><span className="inline-flex items-center gap-1">Responsável na data<Dica texto={DICA_RESPONSAVEL} /></span></th>
+              {/* tablet em pé (768 a 1023 px): o cabeçalho e as células desta coluna e de Giro quebram a linha, e o
+                  nome fica mais curto, para as sete colunas caberem sem a tabela rolar de lado (medido em 770 e 834 px) */}
+              <th className="md:max-lg:whitespace-normal"><span className="inline-flex items-center gap-1">Responsável na data<Dica texto={DICA_RESPONSAVEL} /></span></th>
               {/* abaixo de 1280 px os nomes curtos, para as sete colunas caberem num notebook (o "i" diz o que contam) */}
               <th className="num"><span className="inline-flex items-center gap-1"><span className="xl:hidden">Dias</span><span className="max-xl:hidden">Dias até o giro</span><Dica texto={dicaDias} /></span></th>
               <th className="num"><span className="inline-flex items-center gap-1"><span className="xl:hidden">Contatos</span><span className="max-xl:hidden">Contatos até o giro</span><Dica texto={DICA_CONTATOS} /></span></th>
@@ -76,16 +78,16 @@ export function TabelaAtivados({ linhas: compacto, base, vazio, dicaDias }: {
               return (
                 // o mesmo cliente pode ter mais de um giro no mês (operou, parou e voltou): a chave leva o dia
                 <tr key={`${l.cliente_id}|${l.dia}`}>
-                  <td className="cel-titulo md:truncate md:max-xl:max-w-[180px] xl:max-w-[240px]">
+                  <td className="cel-titulo md:truncate md:max-lg:max-w-[140px] lg:max-xl:max-w-[180px] xl:max-w-[240px]">
                     <Link href={`${base}/clientes/${l.cliente_id}`} className="link font-medium">{l.nome}</Link>
                   </td>
                   {/* o que foi e, embaixo, o dia do giro; no celular os dois vão juntos ("Primeira operação em 18/11/26") */}
-                  <td className="cel-sub whitespace-nowrap">
+                  <td className="cel-sub max-md:whitespace-nowrap lg:whitespace-nowrap">
                     <span className="max-md:font-medium max-md:text-fg">{oQueFoi(l)}</span><span className="md:hidden"> em {dataCurta(l.dia)}</span>
                     <span className="block text-micro tabular-nums text-fg-muted max-md:hidden">{dataCurta(l.dia)}</span>
                   </td>
                   <td className="num cel-valor font-medium" data-rotulo={l.lotes === 1 ? 'lote' : 'lotes'}>{n0(l.lotes)}</td>
-                  <td className={cn('cel-sub whitespace-nowrap', !nome && 'muted')} data-rotulo={nome ? 'ativação' : undefined}>{textoResponsavelNaData(l.responsavel)}</td>
+                  <td className={cn('cel-sub max-md:whitespace-nowrap lg:whitespace-nowrap', !nome && 'muted')} data-rotulo={nome ? 'ativação' : undefined}>{textoResponsavelNaData(l.responsavel)}</td>
                   <CelulaDias d={l.diasAteGiro} />
                   <td className="num cel-sub">
                     <span className="max-md:hidden">{n0(l.contatos)}</span>

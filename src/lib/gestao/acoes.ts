@@ -167,8 +167,9 @@ export async function cancelarImportacaoLotes(corretoraIn: string, importacaoId:
   })
 }
 
-// Desfaz uma importação de lotes concluída (apaga os lotes dela) ou de posição (S68: apaga o saldo e o patrimônio
-// que ela gravou). Nos dois casos basta apagar a importação: o que ela gravou sai junto (ON DELETE CASCADE).
+// Desfaz uma importação de lotes concluída (apaga os lotes dela), de posição (S68: apaga o saldo e o patrimônio
+// que ela gravou) ou um dia de Bovespa (S65: apaga os negócios em ações daquele dia). Em todos basta apagar a
+// importação: o que ela gravou sai junto (ON DELETE CASCADE).
 export async function desfazerImportacao(corretoraIn: string, importacaoId: string) {
   return tentar(async () => {
     const corretora = await corretoraValida(corretoraIn)
@@ -177,7 +178,7 @@ export async function desfazerImportacao(corretoraIn: string, importacaoId: stri
     if (e1) falha(e1, 'importacoes')
     const imp = data as Row | null
     if (!imp || imp.corretora !== corretora) throw new Error('Importação não encontrada')
-    if (imp.tipo !== 'lotes' && imp.tipo !== 'carteira') throw new Error('Só importações de lotes e de posição podem ser desfeitas (clientes e leads são atualizações de cadastro)')
+    if (imp.tipo !== 'lotes' && imp.tipo !== 'carteira' && imp.tipo !== 'bovespa') throw new Error('Só importações de lotes, de posição e de Bovespa podem ser desfeitas (clientes e leads são atualizações de cadastro)')
     const { error } = await db.from('importacoes').delete().eq('id', importacaoId)
     if (error) falha(error, 'importacoes')
     revalidarCorretora(corretora)

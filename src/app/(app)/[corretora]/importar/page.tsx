@@ -11,6 +11,8 @@ import { fmtDataHoraPt, fmtNum } from '@/lib/format'
 import { fmtDate, hojeBrasil } from '@/lib/periodo'
 import { posicaoPorDia, posicaoSemCliente } from '@/lib/gestao/consultasCarteira'
 import { resumoDaBase, temPosicao, ultimoDiaDeBase } from '@/lib/gestao/carteira'
+import { temImportacaoBovespa } from '@/lib/gestao/bovespaArquivo'
+import { bovespaNaImportacao } from '@/lib/gestao/consultasBovespaImportar'
 import { PageBody, PageHeader } from '@/components/ui/PageHeader'
 import { KpiCard, KpiRow } from '@/components/ui/Kpi'
 import { RecolheNoCelular } from '@/components/ui/RecolheNoCelular'
@@ -23,6 +25,7 @@ import { BankingDelta } from './BankingDelta'
 import { HistoricoImportacoes } from './HistoricoImportacoes'
 import { NaoCadastrados } from './NaoCadastrados'
 import { PosicaoBtg } from './PosicaoBtg'
+import { ImportarBovespa } from './ImportarBovespa'
 
 export default async function ImportarPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   const ctx = await contexto(params, searchParams)
@@ -31,12 +34,15 @@ export default async function ImportarPage({ params, searchParams }: { params: P
   const { corretora, base } = ctx
   const fechamentoNaTela = temListaPropria(corretora)   // BTG: o fechamento mensal entra pela planilha do BTG
   const posicaoNaTela = temPosicao(corretora)           // BTG: a posição e o saldo em conta de cada dia (S68)
-  const [historico, naoCad, par, kpis, fechamentos, extras, diasPosicao, semClientePosicao] = await Promise.all([
-    importacoesLista(corretora), lotesNaoCadastrados(corretora), parametrosDaCorretora(corretora), painelKpis(corretora, null),
+  const bovespaNaTela = temImportacaoBovespa(corretora) // Genial: o arquivo BOVESPA (ações) de cada dia (S65)
+  const [historico, naoCad, par, kpis, fechamentos, extras, diasPosicao, semClientePosicao, bovespa] = await Promise.all([
+    // na Genial cada dia de Bovespa é uma importação: o Histórico guarda mais linhas para os lotes não sumirem dele
+    importacoesLista(corretora, undefined, bovespaNaTela ? 60 : undefined), lotesNaoCadastrados(corretora), parametrosDaCorretora(corretora), painelKpis(corretora, null),
     fechamentoNaTela ? fechamentosAplicados(corretora) : Promise.resolve([]),
     fechamentoNaTela ? extrasAplicados(corretora) : Promise.resolve([]),   // o que o BTG paga fora dos lotes: fora do giro e Banking
     posicaoNaTela ? posicaoPorDia(corretora) : Promise.resolve([]),
     posicaoNaTela ? posicaoSemCliente(corretora) : Promise.resolve([]),
+    bovespaNaTela ? bovespaNaImportacao(corretora) : Promise.resolve(null),
   ])
   const posicao = posicaoNaTela ? resumoDaBase(diasPosicao) : null
   const modoZeragem = par.parametros.find(p => p.chave === 'modo_zeragem')?.valor ?? 'ZERAGEM'
@@ -79,6 +85,11 @@ export default async function ImportarPage({ params, searchParams }: { params: P
         </KpiRow>
         </RecolheNoCelular>
         <Importador corretora={corretora} label={ctx.label} modoZeragem={modoZeragem} />
+        {/* Genial: o arquivo BOVESPA de cada dia (ações em R$, à parte dos lotes), logo depois dos lotes: também é de todo dia */}
+        {bovespa && (
+          <ImportarBovespa corretora={corretora} base={base} hoje={fmtDate(hojeBrasil())}
+            disponivel={bovespa.disponivel} dias={bovespa.dias} semCliente={bovespa.semCliente} erro={bovespa.erro} />
+        )}
         {/* BTG: o saldo em conta de cada dia e o patrimônio por classe (S68), logo depois dos lotes: também é de todo dia */}
         {posicao && (
           <PosicaoBtg corretora={corretora} base={base} hoje={fmtDate(hojeBrasil())}

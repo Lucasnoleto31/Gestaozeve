@@ -22,6 +22,9 @@
 --   3. importacoes.tipo passa a aceitar 'bovespa' e 'carteira'.
 --   4. bovespa_negocios: os negócios em ações (Bovespa) por dia, conta e ativo, em R$, ligados à importação
 --      (o Desfazer apaga junto). Nenhuma função de lotes, status, Ativação ou comissão lê esta tabela.
+--      Com o código do assessor (assessor_norm, normalizado como lotes.assessor_norm), o ID do assessor e o
+--      modo de cada negócio (30/11/2026, com os arquivos da Genial): a divisão com parceiros é pelo código do
+--      assessor, como nos lotes da BMF, e o modo diz a leitura do dia (DMA ou MESA/ZERAGEM).
 --   5. importar_bovespa, vincular_bovespa e bovespa_nao_cadastrados: gravar um bloco de linhas, ligar as
 --      linhas ao cliente pela conta, pela conta com dígito, sem os zeros à esquerda, pelo ID_CLIENTE ou pelo
 --      CPF (sem criar conta nova no cadastro), e a lista de contas sem cliente.
@@ -193,10 +196,17 @@ CREATE TABLE IF NOT EXISTS public.bovespa_negocios (
   lado text,                             -- 'C' compra · 'V' venda, quando o arquivo traz
   quantidade numeric(18,4),
   volume numeric(16,2) NOT NULL DEFAULT 0,  -- financeiro em R$
+  assessor_norm text,                    -- NOME_ASSESSOR_HISTORICO como lotes.assessor_norm (norm_texto): "ZEVE INVESTIMENTOS 5"
+  id_assessor text,                      -- ID_ASSESSOR_HISTORICO, como veio
+  modo text,                             -- MODO em maiúsculas, como nos lotes: DMA, MESA/ZERAGEM
   cliente_id uuid REFERENCES public.clientes (id) ON DELETE SET NULL,
   conta_id uuid REFERENCES public.contas (id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+-- as três colunas de 30/11/2026 também numa tabela criada antes delas (o script pode rodar de novo)
+ALTER TABLE public.bovespa_negocios ADD COLUMN IF NOT EXISTS assessor_norm text;
+ALTER TABLE public.bovespa_negocios ADD COLUMN IF NOT EXISTS id_assessor text;
+ALTER TABLE public.bovespa_negocios ADD COLUMN IF NOT EXISTS modo text;
 CREATE INDEX IF NOT EXISTS bovespa_negocios_dia_idx ON public.bovespa_negocios (corretora, data);
 CREATE INDEX IF NOT EXISTS bovespa_negocios_cliente_idx ON public.bovespa_negocios (corretora, cliente_id, data);
 CREATE INDEX IF NOT EXISTS bovespa_negocios_conta_idx ON public.bovespa_negocios (corretora, conta);
@@ -271,7 +281,8 @@ END;
 $$;
 
 -- Grava um bloco de linhas de uma importação de Bovespa já criada (o aplicativo manda em blocos) e liga ao
--- cliente. Linha sem dia ou sem ativo não entra.
+-- cliente. Linha sem dia ou sem ativo não entra. O assessor chega como veio no arquivo e é normalizado aqui,
+-- pela mesma norm_texto de lotes.assessor_norm (importar_lotes); o modo, em maiúsculas, como nos lotes.
 CREATE OR REPLACE FUNCTION public.importar_bovespa(p_corretora text, p_importacao_id uuid, p_linhas jsonb)
 RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER
@@ -284,13 +295,15 @@ BEGIN
     RAISE EXCEPTION 'importação de Bovespa não encontrada nesta corretora';
   END IF;
   INSERT INTO public.bovespa_negocios (corretora, importacao_id, data, conta, conta_digito, id_cliente, documento, nome_cliente,
-                                       ativo, classe_anbima, lado, quantidade, volume)
+                                       ativo, classe_anbima, lado, quantidade, volume, assessor_norm, id_assessor, modo)
   SELECT p_corretora, p_importacao_id, x.data,
          NULLIF(trim(x.conta), ''), NULLIF(trim(x.conta_digito), ''), NULLIF(trim(x.id_cliente), ''),
          NULLIF(regexp_replace(COALESCE(x.documento, ''), '\D', '', 'g'), ''), NULLIF(trim(x.nome_cliente), ''),
-         upper(trim(x.ativo)), NULLIF(trim(x.classe_anbima), ''), NULLIF(upper(trim(x.lado)), ''), x.quantidade, COALESCE(x.volume, 0)
+         upper(trim(x.ativo)), NULLIF(trim(x.classe_anbima), ''), NULLIF(upper(trim(x.lado)), ''), x.quantidade, COALESCE(x.volume, 0),
+         public.norm_texto(x.assessor), NULLIF(trim(x.id_assessor), ''), NULLIF(upper(trim(x.modo)), '')
   FROM jsonb_to_recordset(p_linhas) AS x(data date, conta text, conta_digito text, id_cliente text, documento text, nome_cliente text,
-                                          ativo text, classe_anbima text, lado text, quantidade numeric, volume numeric)
+                                          ativo text, classe_anbima text, lado text, quantidade numeric, volume numeric,
+                                          assessor text, id_assessor text, modo text)
   WHERE x.data IS NOT NULL AND COALESCE(trim(x.ativo), '') <> '';
   GET DIAGNOSTICS n = ROW_COUNT;
   PERFORM public.vincular_bovespa(p_corretora, p_importacao_id);
@@ -455,7 +468,8 @@ NOTIFY pgrst, 'reload schema';
 
 -- Conferência (uma linha só, que é o que o SQL Editor mostra). Tem de vir:
 --   viram_acoes = 0 e viram_lote = 0 (nenhum lote do BTG muda com a regra de futuro nova; na Genial a regra
---   não separa ações), tabelas = 3, tipos_ok = true e, na primeira vez, negocios = consorcios = seguros = 0
+--   não separa ações), tabelas = 3, tipos_ok = true, colunas_assessor_modo = 3 (assessor_norm, id_assessor e
+--   modo em bovespa_negocios) e, na primeira vez, negocios = consorcios = seguros = 0
 SELECT
   (SELECT COUNT(*) FROM public.lotes l
     WHERE upper(COALESCE(public.param(l.corretora, 'lotes_apenas_futuros'), 'NAO')) = 'SIM'
@@ -466,6 +480,8 @@ SELECT
   (SELECT COUNT(*) FROM information_schema.tables
     WHERE table_schema = 'public' AND table_name IN ('bovespa_negocios', 'cliente_consorcios', 'cliente_seguros')) AS tabelas,
   (SELECT pg_get_constraintdef(oid) ILIKE '%bovespa%' FROM pg_constraint WHERE conname = 'importacoes_tipo_check') AS tipos_ok,
+  (SELECT COUNT(*) FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'bovespa_negocios' AND column_name IN ('assessor_norm', 'id_assessor', 'modo')) AS colunas_assessor_modo,
   (SELECT COUNT(*) FROM public.bovespa_negocios) AS negocios,
   (SELECT COUNT(*) FROM public.cliente_consorcios) AS consorcios,
   (SELECT COUNT(*) FROM public.cliente_seguros) AS seguros;

@@ -11,6 +11,7 @@ import { RecolheNoCelular } from '@/components/ui/RecolheNoCelular'
 import { useToast } from '@/components/ui/Toast'
 import { lerArquivo } from '@/lib/gestao/lerArquivo'
 import { lerClientes, lerLotes, resumoLotes, type ClienteImport, type LoteImport } from '@/lib/gestao/planilhas'
+import { ehArquivoBovespa, temImportacaoBovespa } from '@/lib/gestao/bovespaArquivo'
 import { cancelarImportacaoLotes, concluirImportacaoLotes, enviarLotes, importarClientes, iniciarImportacaoLotes, prepararLotes } from '@/lib/gestao/acoes'
 import { resumoGiroDoDia } from '@/lib/gestao/acoesGiro'
 import { ResumoWhatsApp } from '@/components/gestao/ResumoWhatsApp'
@@ -43,6 +44,13 @@ export function Importador({ corretora, label, modoZeragem }: { corretora: Corre
     setEstado({ fase: 'lendo' })
     try {
       const { dados } = await lerArquivo(file)
+      // o arquivo BOVESPA (ações) não é lote nem cadastro: tem o bloco próprio, só na Genial
+      if (ehArquivoBovespa(dados)) {
+        setEstado({ fase: 'erro', erro: temImportacaoBovespa(corretora)
+          ? 'Este é um arquivo de Bovespa (ações), não de lotes nem de cadastro. Ele entra pelo bloco "Bovespa (ações)", logo abaixo nesta tela.'
+          : 'Este é um arquivo de Bovespa (ações) da Genial. Ele entra pela tela Importar da Genial, no bloco "Bovespa (ações)".' })
+        return
+      }
       if (tipo === 'clientes') {
         const r = lerClientes(dados)
         if (!r.ok) { setEstado({ fase: 'erro', erro: r.erro }); return }

@@ -18,6 +18,8 @@
 // Ritmo (Lucas, 29/11/2026): o gráfico "Lotes por dia com giro" dos 90 dias, no padrão do Giro diário › Período (só
 // os dias com giro, barras e média móvel de 7), entre o Mês a mês e o Dia a dia. Os lotes por dia útil em 30 e 90
 // dias ficam no "Agora", no alto da ficha; no celular, em cima deste gráfico. Sem a leitura, o bloco não aparece.
+// Previsão (Lucas, 30/11/2026): a receita e os lotes do mês seguinte no ritmo de cada janela ficam ao lado do ritmo, no
+// "Agora"; no celular, embaixo das células do ritmo, na largura toda (RitmoCliente.tsx).
 // Prévia ou fechado (Lucas, 29/11/2026): no Mês a mês, a linha "Prévia ou fechado" diz se a receita de cada mês já
 // passou pelo Fechamento do BTG aplicado em Importar (no celular, a palavra ao lado do mês). No mês fechado em que
 // o fechamento guardou o estimado, entram "Estimado antes" (a receita que o sistema mostrava antes de aplicar) e
@@ -32,6 +34,7 @@ import { CORRETORA_LABEL, temListaPropria } from '@/lib/corretoras'
 import { diasOperadosNoMes, fatias, type Fatia, type GiroPorDia } from '@/lib/gestao/fichaCliente'
 import { ROTULO_DIA_SEM_LOTE, diasSemCorretagem, diasSemLote, porFamilia, ritmoDoCliente } from '@/lib/gestao/fichaGiro'
 import { assessoresDeZeragemFixa, giroDaFicha } from '@/lib/gestao/consultasFichaGiro'
+import { bovespaDaPrevisao } from '@/lib/gestao/consultasAcoesDaFicha'
 import { fechamentoDoCliente } from '@/lib/gestao/consultasFechamento'
 import { MEDIA_MOVEL, serieDoPeriodo } from '@/lib/gestao/giro'
 import type { BovespaDaFicha } from '@/lib/gestao/receitaBovespa'
@@ -46,7 +49,7 @@ import { BarraCelula, CelulaCalor, LinhaVazia, TRACO, dataCurta, n0, n2, r0, rCu
 import { GraficoSeries } from '@/components/gestao/Graficos'
 import { MostrarMais } from '@/components/ui/MostrarMais'
 import { ALEM_NO_CELULAR, SEM_BARRA_NO_CELULAR, diaDaSemana, type Ficha } from './comum'
-import { CelulasDoRitmo } from './RitmoCliente'
+import { CelulaDaPrevisao, CelulasDoRitmo, previsaoDaFicha } from './RitmoCliente'
 
 // Celular: quantos meses ficam à vista na lista de meses; os mais antigos abrem no toque
 const MESES_A_VISTA = 4
@@ -75,11 +78,13 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
   const id = ficha.cadastro?.id ?? null
   // Leituras próprias da aba, todas tolerantes (null = não deu para ler: a parte que depende dela não aparece):
   // os lançamentos do cliente direto da tabela de lotes, os assessores com zeragem fixa (só com lançamento há
-  // dia para marcar) e os meses fechados com o estimado do cliente
-  const [recente, zeragemFixa, fechamento] = await Promise.all([
+  // dia para marcar), os meses fechados com o estimado do cliente e o Bovespa da previsão do mês seguinte (o mesmo
+  // pedido do "Agora": o banco responde uma vez só)
+  const [recente, zeragemFixa, fechamento, bovPrevisao] = await Promise.all([
     id ? giroDaFicha(ctx.corretora, id, mesRef, extrato) : null,
     extrato.length > 0 ? assessoresDeZeragemFixa(ctx.corretora) : null,
     id ? fechamentoDoCliente(ctx.corretora, id) : null,
+    id && extrato.length > 0 ? bovespaDaPrevisao(ctx.corretora, id) : null,
   ])
   const meses = janelaMeses(mesRef, 12)
   const mensalPorMes = new Map(mensal.map(m => [m.mes_ref, m]))
@@ -187,6 +192,8 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
   const ritmo = recente ? ritmoDoCliente(recente.lotes, recente.ultimoDia, ficha.resumo?.data_migracao ?? null) : null
   const janelaDoGrafico = ritmo?.janelas[ritmo.janelas.length - 1] ?? null
   const serieDoRitmo = serieDoPeriodo((ritmo?.serie ?? []).map(d => ({ dia: d.dia, lotes: d.lotes, zerados: 0, clientes: 1, operacoes: 0, receita: 0 })))
+  // a previsão do mês seguinte no ritmo de cada janela (só informação; no computador ela está no "Agora")
+  const previsao = recente && ritmo ? previsaoDaFicha(recente, ritmo, bovPrevisao) : null
 
   const tabelaDias = (
     <div className="tbl-wrap max-h-[520px]">
@@ -331,7 +338,10 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
         <div id="ritmo" className="scroll-mt-24">
           <Panel title={`Lotes por dia com giro · ${janelaDoGrafico.desdeMigracao ? 'desde a migração' : `${janelaDoGrafico.dias} dias`}`}
             subtitle={<span className="max-md:hidden">{`De ${dataCurta(janelaDoGrafico.inicio)} a ${dataCurta(janelaDoGrafico.fim)} · barras = lotes do dia · linha = média móvel de ${MEDIA_MOVEL} dias.`}</span>}>
-            <dl className="mb-4 grid grid-cols-2 gap-x-3 text-dense md:hidden"><CelulasDoRitmo ritmo={ritmo} /></dl>
+            <dl className="mb-4 grid grid-cols-2 gap-x-3 text-dense md:hidden">
+              <CelulasDoRitmo ritmo={ritmo} />
+              {previsao && <CelulaDaPrevisao previsao={previsao} mesRef={mesRef} className="col-span-2 mt-4" />}
+            </dl>
             <GraficoSeries
               dados={serieDoRitmo.map(d => ({ label: `${d.dia.slice(8, 10)}/${d.dia.slice(5, 7)}`, lotes: d.lotes, mm: Math.round(d.mm) }))}
               series={[{ key: 'lotes', nome: 'Lotes operados', tipo: 'bar' }, { key: 'mm', nome: `Média móvel (${MEDIA_MOVEL})`, tipo: 'line' }]}

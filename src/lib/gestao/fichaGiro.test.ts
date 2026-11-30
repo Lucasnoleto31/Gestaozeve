@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { diasSemCorretagem, diasSemLote, lotesOperados, porFamilia, primeiroDia, ritmoDoCliente, type LoteDaFicha } from './fichaGiro'
+import {
+  diasSemCorretagem, diasSemLote, lotesOperados, porFamilia, previsaoDoMes, primeiroDia, receitaDoLancamento, ritmoDoCliente,
+  type BovespaDaPrevisao, type LoteDaFicha,
+} from './fichaGiro'
 
 const lote = (data: string, produto: string, qtd: number, p: Partial<LoteDaFicha> = {}): LoteDaFicha => ({
   id: `${data}-${produto}-${qtd}`, data, produto, qtd, zeragem: false, posicao: false, acoes: false,
@@ -68,6 +71,79 @@ describe('ritmoDoCliente', () => {
     expect(ritmoDoCliente(lotes, null, null)).toEqual(vazio)
     expect(ritmoDoCliente([lote('2026-05-04', 'WIN', 80)], '2026-11-27', null)).toEqual(vazio)
     expect(ritmoDoCliente(lotes, '2026-11-27', '2026-12-01')).toEqual(vazio)
+  })
+})
+
+describe('previsaoDoMes', () => {
+  // Último dia lançado: sexta 27/11/2026. 30 dias = 29/10 a 27/11 (22 dias úteis); 90 dias = 30/08 a 27/11 (65).
+  // Dezembro de 2026 tem 23 dias úteis (segunda a sexta). Receita: lote = qtd × 0,25; zeragem = qtd × 16; ação = a
+  // corretagem fixa da linha. Nos 30 dias: 100 + 32 + 80 (zeragem) + 8 (ação) = 220, com 528 lotes; nos 90, mais
+  // 30,50 + 9,50 = 260, com 650 lotes. O lote de 30/11 veio depois do último dia lançado e não entra.
+  const lotes = [
+    lote('2026-09-15', 'WIN', 122), lote('2026-09-16', 'BBA', 10, { acoes: true, tarifa: 9.5 }),
+    lote('2026-11-03', 'WIN', 400), lote('2026-11-10', 'WIN', 5, { zeragem: true }),
+    lote('2026-11-12', 'PET', 100, { acoes: true, tarifa: 8 }), lote('2026-11-27', 'WIN', 128),
+    lote('2026-11-30', 'WIN', 500),
+  ]
+  const ritmo = ritmoDoCliente(lotes, '2026-11-27', '2026-01-05')
+  // regra de 0,5 % desde nov/26 e arquivo lançado de 15/10 a 25/11: o Bovespa conta de 01/11 a 25/11 (18 dias úteis);
+  // o negócio de outubro é de antes da regra. 36.000 negociados = R$ 180, R$ 10 por dia útil com arquivo.
+  const bovespa: BovespaDaPrevisao = {
+    regra: { pct: 0.5, desde: '2026-11-01' },
+    negocios: [{ data: '2026-10-20', volume: 50000 }, { data: '2026-11-05', volume: 20000 }, { data: '2026-11-19', volume: 16000 }],
+    arquivo: { primeiro: '2026-10-15', ultimo: '2026-11-25' },
+  }
+
+  it('receita média por dia útil de cada janela × os dias úteis do mês seguinte; lotes por dia útil × os mesmos dias', () => {
+    const p = previsaoDoMes(ritmo, lotes, '2026-12-01', null)
+    expect(p).toMatchObject({ mes: '2026-12-01', diasUteis: 23, regraBovespa: null, arquivoDesde: null })
+    expect(p!.janelas.map(j => [j.dias, j.receitaLotes, j.porDiaUtil, j.receita, j.lotes, j.bovespa])).toEqual([
+      [30, 220, 10, 230, 552, null],
+      [90, 260, 4, 92, 230, null],
+    ])
+  })
+
+  it('Genial: o Bovespa pela regra, com a média só nos dias úteis com arquivo, soma por cima dos lotes', () => {
+    const p = previsaoDoMes(ritmo, lotes, '2026-12-01', bovespa)!
+    expect(p.regraBovespa).toEqual(bovespa.regra)
+    expect(p.arquivoDesde).toBe('2026-10-15')
+    expect(p.janelas.map(j => [j.dias, j.porDiaUtil, j.receita, j.lotes])).toEqual([[30, 20, 460, 552], [90, 14, 322, 230]])
+    expect(p.janelas[0].bovespa).toEqual({ receita: 180, inicio: '2026-11-01', fim: '2026-11-25', diasUteis: 18 })
+    expect(p.janelas.every(j => !j.bovespaDeFora)).toBe(true)
+  })
+
+  it('janela sem giro fica de fora, a não ser que o cliente tenha negociado ações nela', () => {
+    const soSetembro = [lote('2026-09-15', 'WIN', 130)]
+    const r = ritmoDoCliente(soSetembro, '2026-11-27', '2026-01-05')
+    expect(previsaoDoMes(r, soSetembro, '2026-12-01', null)!.janelas.map(j => [j.dias, j.receita, j.lotes])).toEqual([[90, 11.5, 46]])
+    // com Bovespa nos 30 dias, a janela volta, só com ele: R$ 10 por dia útil, nenhum lote
+    expect(previsaoDoMes(r, soSetembro, '2026-12-01', bovespa)!.janelas.map(j => [j.dias, j.receita, j.lotes])).toEqual([[30, 230, 0], [90, 241.5, 46]])
+    // mas não com o Bovespa que fica de fora (arquivo de menos de 5 dias úteis)
+    const curto: BovespaDaPrevisao = { ...bovespa, negocios: [{ data: '2026-11-24', volume: 10000 }], arquivo: { primeiro: '2026-11-24', ultimo: '2026-11-26' } }
+    expect(previsaoDoMes(r, soSetembro, '2026-12-01', curto)!.janelas.map(j => [j.dias, j.bovespaDeFora])).toEqual([[90, true]])
+  })
+
+  it('menos de 5 dias úteis: traço; o Bovespa com menos de 5 dias úteis de arquivo fica de fora; sem janela, nada', () => {
+    // migrou na quarta 25/11: uma janela só, de 3 dias úteis
+    const novo = previsaoDoMes(ritmoDoCliente(lotes, '2026-11-27', '2026-11-25'), lotes, '2026-12-01', null)!
+    expect(novo.janelas).toHaveLength(1)
+    expect(novo.janelas[0]).toMatchObject({ dias: 90, desdeMigracao: true, porDiaUtil: null, receita: null, lotes: null })
+    // arquivo só de 24/11 a 26/11: 3 dias úteis
+    const curto: BovespaDaPrevisao = { ...bovespa, negocios: [{ data: '2026-11-24', volume: 10000 }], arquivo: { primeiro: '2026-11-24', ultimo: '2026-11-26' } }
+    const p = previsaoDoMes(ritmo, lotes, '2026-12-01', curto)!
+    expect(p.janelas.map(j => [j.receita, j.bovespa, j.bovespaDeFora])).toEqual([[230, null, true], [92, null, true]])
+    // nenhum arquivo lançado ainda: só os lotes
+    expect(previsaoDoMes(ritmo, lotes, '2026-12-01', { ...bovespa, arquivo: null })!.janelas.map(j => j.receita)).toEqual([230, 92])
+    expect(previsaoDoMes({ janelas: [], serie: [] }, lotes, '2026-12-01', bovespa)).toBeNull()
+  })
+})
+
+describe('receitaDoLancamento', () => {
+  it('lote = quantidade × tarifa; zeragem = quantidade × R$ da zeragem; ação e posição = a corretagem da linha', () => {
+    expect(receitaDoLancamento(lote('2026-11-03', 'WIN', 10))).toBe(2.5)
+    expect(receitaDoLancamento(lote('2026-11-03', 'WIN', 3, { zeragem: true }))).toBe(48)
+    expect(receitaDoLancamento(lote('2026-11-03', 'PET', 100, { acoes: true, tarifa: 9 }))).toBe(9)
+    expect(receitaDoLancamento(lote('2026-11-03', 'WIN', 7, { posicao: true, tarifa: 0 }))).toBe(0)
   })
 })
 

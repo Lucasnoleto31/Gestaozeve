@@ -1,10 +1,12 @@
 // Ficha do cliente › Carteira (pedido do Lucas, 27/11/2026: "o que ele tem e quanto % em cada classe").
 // Em cima, a posição: no BTG, o saldo em conta de cada dia e o patrimônio por classe (S68, Importar › Posição e
-// saldo do BTG); na Genial, quando o arquivo dela (DIVERSIFICADOR) chegar. Embaixo, o cadastro de consórcio e
-// seguro (S65): são do cliente, aparecem nas fichas das duas corretoras, e a comissão de cada um sai da regra de
-// quem vendeu (consorcioSeguro.ts), calculada aqui no servidor.
+// saldo do BTG); na Genial, quando o arquivo dela (DIVERSIFICADOR) chegar. No meio, as ações que o cliente negociou no
+// mês da ficha (Lucas, 30/11/2026: "na aba carteira não carregou o bovespa dele"; AcoesNegociadas.tsx). Embaixo, o
+// cadastro de consórcio e seguro (S65): são do cliente, aparecem nas fichas das duas corretoras, e a comissão de cada
+// um sai da regra de quem vendeu (consorcioSeguro.ts), calculada aqui no servidor.
 import type { Contexto } from '@/lib/gestao/pagina'
 import { parceiroDoCliente, posicaoDoClienteNaCorretora, posicaoPorDia, protecoesDoCliente, regrasDeProtecao, type RegrasDaCorretora } from '@/lib/gestao/consultasCarteira'
+import { acoesDaFicha } from '@/lib/gestao/consultasAcoesDaFicha'
 import { temPosicao, ultimoDiaDeBase } from '@/lib/gestao/carteira'
 import { Dica } from '@/components/ui/Dica'
 import {
@@ -17,6 +19,7 @@ import { r0 } from '@/components/gestao/Celulas'
 import { Panel } from '@/components/ui/Panel'
 import { ConsorciosSeguros, type ItemProtecao } from './ConsorciosSeguros'
 import { PosicaoCliente } from './PosicaoCliente'
+import { AcoesNegociadas } from './AcoesNegociadas'
 
 const pct = (n: number) => `${n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} %`
 const AJUDA_POSICAO = 'O saldo em conta de cada dia (Saldo em CC D0) e o patrimônio por classe da última Base BTG.'
@@ -44,10 +47,12 @@ function dicaDaComissao(regraTexto: string | null, ps: ParcelaDividida[], r: Reg
 
 export async function AbaCarteira({ ctx, id, admin }: { ctx: Contexto; id: string; admin: boolean }) {
   const comPosicao = temPosicao(ctx.corretora)
-  // a posição do cliente e os dias da corretora (o último dia de Base dá a composição por classe)
-  const [protecoes, regras, posicao, diasPosicao] = await Promise.all([
+  // a posição do cliente e os dias da corretora (o último dia de Base dá a composição por classe) e as ações que ele
+  // negociou (leitura tolerante: null = o bloco não aparece)
+  const [protecoes, regras, posicao, diasPosicao, acoes] = await Promise.all([
     protecoesDoCliente(id), regrasDeProtecao(), comPosicao ? posicaoDoClienteNaCorretora(ctx.corretora, id) : Promise.resolve(null),
     comPosicao ? posicaoPorDia(ctx.corretora) : Promise.resolve([]),
+    acoesDaFicha(ctx.corretora, id),
   ])
   // o parceiro com participação do cliente em cada corretora que vendeu (só o BTG tem a divisão)
   const vendedoras = [...new Set([...protecoes.consorcios, ...protecoes.seguros].map(x => x.vendido_por))]
@@ -87,6 +92,7 @@ export async function AbaCarteira({ ctx, id, admin }: { ctx: Contexto; id: strin
           </p>
         )}
       </Panel>
+      {acoes && <AcoesNegociadas acoes={acoes} ctx={ctx} id={id} />}
       <ConsorciosSeguros clienteId={id} corretora={ctx.corretora} itens={itens} admin={admin} disponivel={protecoes.disponivel} />
     </div>
   )

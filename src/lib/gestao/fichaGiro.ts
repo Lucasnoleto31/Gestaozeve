@@ -1,11 +1,13 @@
 // Ficha do cliente › Giro: as contas sobre os lançamentos do cliente lidos direto da tabela de lotes
 // (consultasFichaGiro.ts). Pedido do Lucas de 29/11/2026: o giro por família do ativo (WIN, WDO, Outros), o ritmo
 // de 30 e 90 dias (lotes por dia útil e dias com giro), com o gráfico dos 90 dias, e o dia com lote e sem corretagem.
+// Em 30/11/2026, a previsão do mês seguinte no ritmo de cada janela.
 // É só informação ao lado do que a ficha já mostra: lotes, zerados, receita, pontos, risco e nível continuam
 // com a conta de sempre. Só funções puras (testes em fichaGiro.test.ts).
 import { FAMILIAS, familiaDoAtivo, produtoDoAtivo, type Familia } from './ativos'
 import { diasUteis } from './btg'
-import { somarDias } from './meses'
+import { somarDias, somarMeses } from './meses'
+import { receitaDoVolume, type RegraBovespa } from './receitaBovespa'
 import type { PorAtivoRow } from './tipos'
 
 // Um lançamento do cliente como está na tabela de lotes (só os que contam para a receita)
@@ -129,6 +131,91 @@ export function ritmoDoCliente(lotes: LoteDaFicha[], ultimoDia: string | null, m
     janelas: curta && curta.inicio !== longa.inicio ? [curta, longa] : [longa],
     serie: [...porDia.entries()].filter(([dia, n]) => dia >= longa.inicio && n > 0).map(([dia, n]) => ({ dia, lotes: n })).sort((a, b) => a.dia.localeCompare(b.dia)),
   }
+}
+
+// ── Previsão do mês seguinte ────────────────────────────────────────────────
+// Lucas, 30/11/2026: "na aba giro, não tem a previsão que ele pode gerar em dezembro de acordo com a média dele".
+// Em cada janela do ritmo (30 e 90 dias, ou desde a migração), a receita média por dia útil × os dias úteis do mês
+// seguinte (segunda a sexta, feriado conta: a régua do sistema inteiro), e os lotes por dia útil × os mesmos dias.
+// A receita é a do Mês a mês: a dos lançamentos que contam para a receita (corretagem e zeragem; no BTG também a das
+// ações, que já está nos lotes) e, onde o Bovespa soma por cima dos lotes (a Genial), o Bovespa pela regra de
+// Parâmetros (receitaDoVolume), com a média só nos dias úteis em que há arquivo BOVESPA lançado: antes do primeiro
+// arquivo não há negócio para contar. O incentivo da corretora não entra. Só informação: risco, nível, status e os
+// números do mês não saem daqui.
+
+// A receita de um lançamento como o banco a soma na receita do mês (v_lotes e lotes_mes, S32): zeragem = quantidade ×
+// R$ da zeragem; ação e posição = a corretagem fixa da linha; lote = quantidade × tarifa
+export const receitaDoLancamento = (l: Pick<LoteDaFicha, 'qtd' | 'zeragem' | 'posicao' | 'acoes' | 'tarifa' | 'zeragem_rs'>) =>
+  l.zeragem ? l.qtd * l.zeragem_rs : l.acoes || l.posicao ? l.tarifa : l.qtd * l.tarifa
+
+// O Bovespa que soma na previsão (só onde há regra: a Genial). negocios = os negócios do cliente no arquivo BOVESPA (o
+// dia e o volume em R$); arquivo = o primeiro e o último dia com arquivo lançado na corretora (null = nenhum ainda)
+export type BovespaDaPrevisao = {
+  regra: RegraBovespa
+  negocios: { data: string; volume: number }[]
+  arquivo: { primeiro: string; ultimo: string } | null
+}
+
+export type PrevisaoDaJanela = {
+  dias: number                   // a janela do ritmo: 30 ou 90
+  desdeMigracao: boolean
+  inicio: string
+  fim: string                    // o último dia lançado
+  diasUteis: number
+  receitaLotes: number           // a receita dos lançamentos da janela
+  // o Bovespa da janela: a receita e os dias úteis com arquivo dentro dela. null = não soma, não há arquivo na janela
+  // ou ficou de fora (bovespaDeFora)
+  bovespa: { receita: number; inicio: string; fim: string; diasUteis: number } | null
+  bovespaDeFora: boolean         // houve receita de Bovespa, mas o arquivo cobre menos de MINIMO_DE_DIAS_UTEIS dias úteis da janela
+  porDiaUtil: number | null      // a receita média por dia útil; null = janela com menos de MINIMO_DE_DIAS_UTEIS: traço
+  receita: number | null         // a previsão do mês
+  lotes: number | null           // os lotes previstos
+}
+export type PrevisaoDoMes = {
+  mes: string                    // 'AAAA-MM-01'
+  diasUteis: number              // do mês inteiro
+  regraBovespa: RegraBovespa | null    // com regra, o Bovespa soma por cima dos lotes
+  arquivoDesde: string | null    // o primeiro dia com arquivo BOVESPA lançado
+  janelas: PrevisaoDaJanela[]    // só as janelas com giro, na ordem do ritmo
+}
+
+const maisTarde = (...dias: string[]) => dias.reduce((m, d) => (d > m ? d : m))
+const maisCedo = (...dias: string[]) => dias.reduce((m, d) => (d < m ? d : m))
+
+// `ritmo` e `lotes` = o que o bloco do ritmo já usa (ritmoDoCliente sobre os lançamentos de giroDaFicha); `mes` = o mês
+// da previsão ('AAAA-MM-01'). Janela sem giro (nenhum lançamento e nenhum negócio em ações que entre na conta) fica de
+// fora; sem nenhuma janela, null.
+export function previsaoDoMes(ritmo: RitmoDoCliente, lotes: LoteDaFicha[], mes: string, bovespa: BovespaDaPrevisao | null): PrevisaoDoMes | null {
+  const uteisDoMes = diasUteis(mes, somarDias(somarMeses(mes, 1), -1))
+  const janelas: PrevisaoDaJanela[] = []
+  for (const j of ritmo.janelas) {
+    let receitaLotes = 0
+    for (const l of lotes) if (l.data >= j.inicio && l.data <= j.fim) receitaLotes += receitaDoLancamento(l)
+    // o Bovespa: só os dias da janela com arquivo lançado, a partir do início da regra
+    let bov: PrevisaoDaJanela['bovespa'] = null, bovespaDeFora = false, negociou = false
+    if (bovespa?.arquivo) {
+      const inicio = maisTarde(j.inicio, bovespa.arquivo.primeiro, bovespa.regra.desde)
+      const fim = maisCedo(j.fim, bovespa.arquivo.ultimo)
+      if (inicio <= fim) {
+        const doPeriodo = bovespa.negocios.filter(n => n.data >= inicio && n.data <= fim)
+        negociou = doPeriodo.length > 0
+        // a regra sobre o volume somado (em centavos, como o arquivo), uma conta só, como na receita do mês
+        const receita = receitaDoVolume(doPeriodo.reduce((s, n) => s + Math.round(n.volume * 100), 0) / 100, inicio, bovespa.regra)
+        const uteis = diasUteis(inicio, fim)
+        if (uteis >= MINIMO_DE_DIAS_UTEIS) bov = { receita, inicio, fim, diasUteis: uteis }
+        else bovespaDeFora = receita > 0
+      }
+    }
+    // sem lançamento e sem negócio em ações que entre na conta: a janela não tem giro para prever
+    if (j.diasComGiro === 0 && !(negociou && bov)) continue
+    const porDiaUtil = j.porDiaUtil == null ? null : receitaLotes / j.diasUteis + (bov ? bov.receita / bov.diasUteis : 0)
+    janelas.push({
+      dias: j.dias, desdeMigracao: j.desdeMigracao, inicio: j.inicio, fim: j.fim, diasUteis: j.diasUteis, receitaLotes, bovespa: bov, bovespaDeFora,
+      porDiaUtil, receita: porDiaUtil == null ? null : porDiaUtil * uteisDoMes, lotes: j.porDiaUtil == null ? null : j.porDiaUtil * uteisDoMes,
+    })
+  }
+  if (!janelas.length) return null
+  return { mes, diasUteis: uteisDoMes, regraBovespa: bovespa?.regra ?? null, arquivoDesde: bovespa?.arquivo?.primeiro ?? null, janelas }
 }
 
 // ── Dia sem lote ────────────────────────────────────────────────────────────

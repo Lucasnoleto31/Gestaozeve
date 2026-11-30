@@ -19,7 +19,9 @@
 // os dias com giro, barras e média móvel de 7), entre o Mês a mês e o Dia a dia. Os lotes por dia útil em 30 e 90
 // dias ficam no "Agora", no alto da ficha; no celular, em cima deste gráfico. Sem a leitura, o bloco não aparece.
 // Previsão (Lucas, 30/11/2026): a receita e os lotes do mês seguinte no ritmo de cada janela ficam ao lado do ritmo, no
-// "Agora"; no celular, embaixo das células do ritmo, na largura toda (RitmoCliente.tsx).
+// "Agora"; no celular, embaixo das células do ritmo, na largura toda (RitmoCliente.tsx). No BTG, com o mês ainda em
+// prévia, a receita prevista usa o R$ por lote do último mês fechado: os mesmos meses fechados da linha "Prévia ou
+// fechado" e o mesmo Mês a mês desta aba.
 // Prévia ou fechado (Lucas, 29/11/2026): no Mês a mês, a linha "Prévia ou fechado" diz se a receita de cada mês já
 // passou pelo Fechamento do BTG aplicado em Importar (no celular, a palavra ao lado do mês). No mês fechado em que
 // o fechamento guardou o estimado, entram "Estimado antes" (a receita que o sistema mostrava antes de aplicar) e
@@ -32,7 +34,7 @@ import Link from 'next/link'
 import type { Contexto } from '@/lib/gestao/pagina'
 import { CORRETORA_LABEL, temListaPropria } from '@/lib/corretoras'
 import { diasOperadosNoMes, fatias, type Fatia, type GiroPorDia } from '@/lib/gestao/fichaCliente'
-import { ROTULO_DIA_SEM_LOTE, diasSemCorretagem, diasSemLote, porFamilia, ritmoDoCliente } from '@/lib/gestao/fichaGiro'
+import { ROTULO_DIA_SEM_LOTE, diasSemCorretagem, diasSemLote, fechamentoDaPrevisao, porFamilia, ritmoDoCliente } from '@/lib/gestao/fichaGiro'
 import { assessoresDeZeragemFixa, giroDaFicha } from '@/lib/gestao/consultasFichaGiro'
 import { bovespaDaPrevisao } from '@/lib/gestao/consultasAcoesDaFicha'
 import { fechamentoDoCliente } from '@/lib/gestao/consultasFechamento'
@@ -78,8 +80,8 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
   const id = ficha.cadastro?.id ?? null
   // Leituras próprias da aba, todas tolerantes (null = não deu para ler: a parte que depende dela não aparece):
   // os lançamentos do cliente direto da tabela de lotes, os assessores com zeragem fixa (só com lançamento há
-  // dia para marcar), os meses fechados com o estimado do cliente e o Bovespa da previsão do mês seguinte (o mesmo
-  // pedido do "Agora": o banco responde uma vez só)
+  // dia para marcar), os meses fechados com o estimado do cliente e o Bovespa da previsão do mês seguinte (estes dois
+  // também são pedidos do "Agora", para a previsão: com o cache, o banco responde uma vez só)
   const [recente, zeragemFixa, fechamento, bovPrevisao] = await Promise.all([
     id ? giroDaFicha(ctx.corretora, id, mesRef, extrato) : null,
     extrato.length > 0 ? assessoresDeZeragemFixa(ctx.corretora) : null,
@@ -192,8 +194,9 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
   const ritmo = recente ? ritmoDoCliente(recente.lotes, recente.ultimoDia, ficha.resumo?.data_migracao ?? null) : null
   const janelaDoGrafico = ritmo?.janelas[ritmo.janelas.length - 1] ?? null
   const serieDoRitmo = serieDoPeriodo((ritmo?.serie ?? []).map(d => ({ dia: d.dia, lotes: d.lotes, zerados: 0, clientes: 1, operacoes: 0, receita: 0 })))
-  // a previsão do mês seguinte no ritmo de cada janela (só informação; no computador ela está no "Agora")
-  const previsao = recente && ritmo ? previsaoDaFicha(recente, ritmo, bovPrevisao) : null
+  // a previsão do mês seguinte no ritmo de cada janela (só informação; no computador ela está no "Agora"). No BTG, com
+  // o mês ainda em prévia, pelo R$ por lote do último mês fechado
+  const previsao = recente && ritmo ? previsaoDaFicha(recente, ritmo, bovPrevisao, fechamentoDaPrevisao(ctx.corretora, fechamento, mensal)) : null
 
   const tabelaDias = (
     <div className="tbl-wrap max-h-[520px]">

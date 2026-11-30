@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  diasSemCorretagem, diasSemLote, lotesOperados, porFamilia, previsaoDoMes, primeiroDia, receitaDoLancamento, ritmoDoCliente,
+  diasSemCorretagem, diasSemLote, fechamentoDaPrevisao, lotesOperados, porFamilia, previsaoDoMes, primeiroDia, receitaDoLancamento, ritmoDoCliente,
   type BovespaDaPrevisao, type LoteDaFicha,
 } from './fichaGiro'
 
@@ -135,6 +135,80 @@ describe('previsaoDoMes', () => {
     // nenhum arquivo lançado ainda: só os lotes
     expect(previsaoDoMes(ritmo, lotes, '2026-12-01', { ...bovespa, arquivo: null })!.janelas.map(j => j.receita)).toEqual([230, 92])
     expect(previsaoDoMes({ janelas: [], serie: [] }, lotes, '2026-12-01', bovespa)).toBeNull()
+  })
+})
+
+describe('previsaoDoMes no BTG, com o mês ainda em prévia', () => {
+  // Último dia lançado: sexta 27/11/2026; 30 dias = 29/10 a 27/11 (22 dias úteis), 90 dias = 30/08 a 27/11 (65);
+  // dezembro tem 23. Outubro fechado: 210 lotes pagos a R$ 0,25 (R$ 52,50). Novembro em prévia: 440 lotes a R$ 0,05.
+  // Lotes previstos: 440 ÷ 22 × 23 = 460 nos 30 dias e 650 ÷ 65 × 23 = 230 nos 90.
+  const lotes = [
+    lote('2026-10-15', 'WIN', 210, { tarifa: 0.25, tarifa_manual: 0.25 }),
+    lote('2026-11-04', 'WIN', 330, { tarifa: 0.05 }), lote('2026-11-25', 'WIN', 110, { tarifa: 0.05 }),
+  ]
+  const ritmo = ritmoDoCliente(lotes, '2026-11-27', '2026-01-05')
+  // o Mês a mês do cliente (nada em setembro) e os meses fechados da corretora
+  const mensal = [
+    { mes_ref: '2026-09-01', lotes: 0, zerados: 0, receita: 0 },
+    { mes_ref: '2026-10-01', lotes: 210, zerados: 0, receita: 52.5 },
+    { mes_ref: '2026-11-01', lotes: 440, zerados: 0, receita: 22 },
+  ]
+  const fechados = ['2026-09-01', '2026-10-01']
+  const naMedia = previsaoDoMes(ritmo, lotes, '2026-12-01', null)!
+
+  it('receita prevista = os lotes previstos de cada janela × o R$ por lote do último mês fechado do cliente', () => {
+    const p = previsaoDoMes(ritmo, lotes, '2026-12-01', null, { fechados, mensal })!
+    expect(p.previa).toEqual({ mes: '2026-11-01', fechado: { mes: '2026-10-01', receita: 52.5, lotes: 210, porLote: 0.25 } })
+    expect(p.janelas.map(j => [j.dias, j.lotes, j.receita])).toEqual([[30, 460, 115], [90, 230, 57.5]])
+    // os lotes previstos e a média da janela não mudam
+    expect(p.janelas.map(j => [j.lotes, j.porDiaUtil, j.receitaLotes])).toEqual(naMedia.janelas.map(j => [j.lotes, j.porDiaUtil, j.receitaLotes]))
+    // sem nada dele em outubro, vale setembro: o último mês em que a ficha dele mostra "fechado"
+    const comSetembro = [lote('2026-09-15', 'WIN', 210, { tarifa: 0.5, tarifa_manual: 0.5 }), ...lotes.slice(1)]
+    const q = previsaoDoMes(ritmoDoCliente(comSetembro, '2026-11-27', '2026-01-05'), comSetembro, '2026-12-01', null, {
+      fechados, mensal: [{ mes_ref: '2026-09-01', lotes: 210, zerados: 0, receita: 105 }, { mes_ref: '2026-10-01', lotes: 0, zerados: 0, receita: 0 }, mensal[2]],
+    })!
+    expect(q.previa?.fechado).toEqual({ mes: '2026-09-01', receita: 105, lotes: 210, porLote: 0.5 })
+    expect(q.janelas.map(j => [j.dias, j.lotes, j.receita])).toEqual([[30, 460, 230], [90, 230, 115]])
+  })
+
+  it('mês do último dia lançado do cliente já fechado: a conta de sempre, a média de cada janela', () => {
+    const p = previsaoDoMes(ritmo, lotes, '2026-12-01', null, { fechados: [...fechados, '2026-11-01'], mensal })!
+    expect(p.previa).toBeNull()
+    expect(p.janelas).toEqual(naMedia.janelas)
+    // parou em outubro (fechado): não há receita prévia nas janelas
+    const soOutubro = lotes.slice(0, 1), r = ritmoDoCliente(soOutubro, '2026-11-27', '2026-01-05')
+    const q = previsaoDoMes(r, soOutubro, '2026-12-01', null, { fechados, mensal: mensal.slice(0, 2) })!
+    expect(q.previa).toBeNull()
+    expect(q.janelas).toEqual(previsaoDoMes(r, soOutubro, '2026-12-01', null)!.janelas)
+  })
+
+  it('sem mês fechado com lote para usar: fica a média de cada janela, e a prévia vai sem o mês fechado', () => {
+    const semFechado = { mes: '2026-11-01', fechado: null }
+    // nenhum mês fechado ainda
+    const p = previsaoDoMes(ritmo, lotes, '2026-12-01', null, { fechados: [], mensal })!
+    expect(p.previa).toEqual(semFechado)
+    expect(p.janelas).toEqual(naMedia.janelas)
+    // migrou no mês aberto (03/11): nada dele nos meses fechados
+    const novo = lotes.slice(1), r = ritmoDoCliente(novo, '2026-11-27', '2026-11-03')
+    const q = previsaoDoMes(r, novo, '2026-12-01', null, { fechados, mensal: mensal.slice(2) })!
+    expect(q.previa).toEqual(semFechado)
+    expect(q.janelas).toEqual(previsaoDoMes(r, novo, '2026-12-01', null)!.janelas)
+    // o último mês fechado dele só teve ação: receita sem lote, não há R$ por lote
+    const acao = [lote('2026-10-15', 'PET', 100, { acoes: true, tarifa: 9 }), ...novo], ra = ritmoDoCliente(acao, '2026-11-27', '2026-01-05')
+    const s = previsaoDoMes(ra, acao, '2026-12-01', null, { fechados, mensal: [{ mes_ref: '2026-10-01', lotes: 0, zerados: 0, receita: 9 }, mensal[2]] })!
+    expect(s.previa).toEqual(semFechado)
+    expect(s.janelas).toEqual(previsaoDoMes(ra, acao, '2026-12-01', null)!.janelas)
+  })
+
+  it('Genial não muda: só o BTG, que fecha o mês na tela, passa o fechamento para a previsão', () => {
+    const bovespa: BovespaDaPrevisao = { regra: { pct: 0.5, desde: '2026-11-01' }, negocios: [{ data: '2026-11-05', volume: 20000 }], arquivo: { primeiro: '2026-11-02', ultimo: '2026-11-25' } }
+    const genial = fechamentoDaPrevisao('GENIAL', { fechados }, mensal)
+    expect(genial).toBeNull()
+    expect(previsaoDoMes(ritmo, lotes, '2026-12-01', bovespa, genial)).toEqual(previsaoDoMes(ritmo, lotes, '2026-12-01', bovespa))
+    expect(fechamentoDaPrevisao('BTG', { fechados }, mensal)).toEqual({ fechados, mensal })
+    // sem a leitura dos fechamentos, a previsão do BTG não aparece (undefined); a da Genial não depende dela
+    expect(fechamentoDaPrevisao('BTG', null, mensal)).toBeUndefined()
+    expect(fechamentoDaPrevisao('GENIAL', null, mensal)).toBeNull()
   })
 })
 

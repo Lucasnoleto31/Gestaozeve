@@ -1,6 +1,7 @@
 // Leituras do fechamento mensal do BTG (só servidor): os fechamentos já aplicados pela tela, que são
 // importações protegidas com o retrato do que mudou (para desfazer), e, para a ficha do cliente, quais meses
 // estão fechados e o estimado dele guardado em cada fechamento.
+import { cache } from 'react'
 import { temListaPropria, type Corretora } from '@/lib/corretoras'
 import { equipe, falha, num, str } from './guard'
 import { CHAVE_ESTIMADO, chaveDoEstimado, resumirFechamentos, type FechamentoDoCliente } from './fechamento'
@@ -42,9 +43,10 @@ const numeroOuNulo = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ?
 
 // Os meses fechados da corretora e, de cada fechamento que guardou o estimado, o valor deste cliente (o banco
 // devolve só o campo dele, não o de todos). Só o BTG fecha o mês na tela: nas outras corretoras não há o que ler.
-// Leitura tolerante: null = não deu para ler (a ficha fica sem a linha "Prévia ou fechado" e o erro vai para o log
-// do servidor).
-export async function fechamentoDoCliente(corretora: Corretora, clienteId: string): Promise<FechamentoDoCliente | null> {
+// Leitura tolerante: null = não deu para ler (a ficha fica sem a linha "Prévia ou fechado" e sem a previsão do mês
+// seguinte, e o erro vai para o log do servidor). Uma leitura por requisição (cache do React): a aba Giro e a previsão
+// do "Agora", que aparece em todas as abas, pedem a mesma coisa e o banco responde uma vez só.
+export const fechamentoDoCliente = cache(async (corretora: Corretora, clienteId: string): Promise<FechamentoDoCliente | null> => {
   if (!temListaPropria(corretora)) return { fechados: [], estimados: {} }
   try {
     const { db } = await equipe()
@@ -70,4 +72,4 @@ export async function fechamentoDoCliente(corretora: Corretora, clienteId: strin
     console.error('Ficha do cliente: não foi possível ler os fechamentos do mês', e)
     return null
   }
-}
+})

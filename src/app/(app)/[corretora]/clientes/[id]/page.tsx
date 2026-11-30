@@ -269,7 +269,7 @@ export default async function ConsultaClientePage({ params, searchParams }: { pa
                     </p>
                   </div>
                   {/* só no computador: lotes por dia útil em 30 e 90 dias (no celular ficam na aba Giro, com o gráfico) */}
-                  <RitmoNoAgora corretora={corretora} clienteId={id} mesRef={mesRef} extrato={extrato} migracao={resumo?.data_migracao ?? null} hrefGrafico={`${hrefAba('giro')}#ritmo`} />
+                  <RitmoNoAgora corretora={corretora} clienteId={id} mesRef={mesRef} extrato={extrato} mensal={ficha.mensal} migracao={resumo?.data_migracao ?? null} hrefGrafico={`${hrefAba('giro')}#ritmo`} />
                 </dl>
               </div>
               {/* celular: uma linha por corretora, inteira como link para a ficha de lá (os lotes e o último giro estão nela) */}

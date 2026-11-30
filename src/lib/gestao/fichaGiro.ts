@@ -1,14 +1,17 @@
 // Ficha do cliente › Giro: as contas sobre os lançamentos do cliente lidos direto da tabela de lotes
 // (consultasFichaGiro.ts). Pedido do Lucas de 29/11/2026: o giro por família do ativo (WIN, WDO, Outros), o ritmo
 // de 30 e 90 dias (lotes por dia útil e dias com giro), com o gráfico dos 90 dias, e o dia com lote e sem corretagem.
-// Em 30/11/2026, a previsão do mês seguinte no ritmo de cada janela.
+// Em 30/11/2026, a previsão do mês seguinte no ritmo de cada janela (no BTG, com o mês ainda em prévia, pelo R$ por
+// lote do último mês fechado).
 // É só informação ao lado do que a ficha já mostra: lotes, zerados, receita, pontos, risco e nível continuam
 // com a conta de sempre. Só funções puras (testes em fichaGiro.test.ts).
+import { temListaPropria, type Corretora } from '@/lib/corretoras'
 import { FAMILIAS, familiaDoAtivo, produtoDoAtivo, type Familia } from './ativos'
 import { diasUteis } from './btg'
+import type { FechamentoDoCliente } from './fechamento'
 import { somarDias, somarMeses } from './meses'
 import { receitaDoVolume, type RegraBovespa } from './receitaBovespa'
-import type { PorAtivoRow } from './tipos'
+import type { ClienteMensalRow, PorAtivoRow } from './tipos'
 
 // Um lançamento do cliente como está na tabela de lotes (só os que contam para a receita)
 export type LoteDaFicha = {
@@ -142,6 +145,13 @@ export function ritmoDoCliente(lotes: LoteDaFicha[], ultimoDia: string | null, m
 // Parâmetros (receitaDoVolume), com a média só nos dias úteis em que há arquivo BOVESPA lançado: antes do primeiro
 // arquivo não há negócio para contar. O incentivo da corretora não entra. Só informação: risco, nível, status e os
 // números do mês não saem daqui.
+// No BTG, com o mês ainda em prévia (Lucas, 30/11/2026: "Sim, usa o fechado"): lá a receita do mês aberto é prévia (a
+// corretagem de verdade só entra com o Fechamento do mês, em Importar) e sai bem menor que a do mês fechado. Enquanto
+// o mês do último dia lançado do cliente for prévia, a receita prevista de cada janela = os lotes previstos dela × o R$
+// por lote do último mês fechado do cliente (a receita ÷ os lotes daquele mês: as linhas Receita e Lotes do Mês a
+// mês). Os lotes previstos não mudam. Sem mês fechado com lote para usar, fica a média da janela (a Dica diz isso);
+// com o mês já fechado, a conta de sempre. Fechado = a régua da linha "Prévia ou fechado" (fechamentoDoCliente). A
+// Genial não fecha o mês na tela: lá a receita já é a de verdade e nada muda.
 
 // A receita de um lançamento como o banco a soma na receita do mês (v_lotes e lotes_mes, S32): zeragem = quantidade ×
 // R$ da zeragem; ação e posição = a corretagem fixa da linha; lote = quantidade × tarifa
@@ -167,25 +177,71 @@ export type PrevisaoDaJanela = {
   // ou ficou de fora (bovespaDeFora)
   bovespa: { receita: number; inicio: string; fim: string; diasUteis: number } | null
   bovespaDeFora: boolean         // houve receita de Bovespa, mas o arquivo cobre menos de MINIMO_DE_DIAS_UTEIS dias úteis da janela
-  porDiaUtil: number | null      // a receita média por dia útil; null = janela com menos de MINIMO_DE_DIAS_UTEIS: traço
-  receita: number | null         // a previsão do mês
+  porDiaUtil: number | null      // a receita média por dia útil da janela; null = janela com menos de MINIMO_DE_DIAS_UTEIS: traço
+  // a previsão do mês: a média × os dias úteis do mês ou, no BTG com o mês ainda em prévia, os lotes previstos × o R$
+  // por lote do último mês fechado (previa.fechado)
+  receita: number | null
   lotes: number | null           // os lotes previstos
+}
+// O que a previsão do BTG lê do fechamento: os meses fechados (fechamentoDoCliente) e o Mês a mês do cliente
+export type FechamentoDaPrevisao = {
+  fechados: string[]             // 'AAAA-MM-01'
+  mensal: Pick<ClienteMensalRow, 'mes_ref' | 'lotes' | 'zerados' | 'receita'>[]
+}
+// O mês do último dia lançado do cliente, ainda em prévia, e o último mês fechado do cliente, com a receita e os lotes
+// dele no Mês a mês. fechado null = não há mês fechado com lote para usar: a receita prevista fica a média da janela
+export type PreviaDaPrevisao = {
+  mes: string                    // 'AAAA-MM-01'
+  fechado: { mes: string; receita: number; lotes: number; porLote: number } | null
 }
 export type PrevisaoDoMes = {
   mes: string                    // 'AAAA-MM-01'
   diasUteis: number              // do mês inteiro
   regraBovespa: RegraBovespa | null    // com regra, o Bovespa soma por cima dos lotes
   arquivoDesde: string | null    // o primeiro dia com arquivo BOVESPA lançado
+  previa: PreviaDaPrevisao | null      // só no BTG, com o mês do último dia lançado do cliente em prévia; null = a conta de sempre
   janelas: PrevisaoDaJanela[]    // só as janelas com giro, na ordem do ritmo
+}
+
+// Só a corretora que fecha o mês na tela (o BTG, a mesma régua da linha "Prévia ou fechado") passa o fechamento para a
+// previsão; nas outras, null, e a conta não muda. `fechamento` = fechamentoDoCliente: null = não deu para ler, e sai
+// undefined (a previsão não aparece: sem saber se o mês é prévia, ela pode sair bem menor que a do mês fechado).
+// `mensal` = o Mês a mês da ficha.
+export function fechamentoDaPrevisao(corretora: Corretora, fechamento: Pick<FechamentoDoCliente, 'fechados'> | null, mensal: FechamentoDaPrevisao['mensal']): FechamentoDaPrevisao | null | undefined {
+  if (!temListaPropria(corretora)) return null
+  return fechamento ? { fechados: fechamento.fechados, mensal } : undefined
+}
+
+const mesDoDia = (dia: string) => `${dia.slice(0, 7)}-01`
+
+// O mês do último dia lançado do cliente até o fim das janelas e, se ele ainda é prévia, o último mês fechado do
+// cliente: o mais novo antes dele em que o cliente tem lotes, zerados ou receita no Mês a mês (os meses em que a ficha
+// mostra "fechado"). null = a regra não vale: sem o fechamento (outra corretora) ou com o mês já fechado.
+function previaDaPrevisao(lotes: LoteDaFicha[], fim: string, f: FechamentoDaPrevisao | null): PreviaDaPrevisao | null {
+  if (!f) return null
+  let ultimoDia: string | null = null
+  for (const l of lotes) if (l.data <= fim && (ultimoDia == null || l.data > ultimoDia)) ultimoDia = l.data
+  if (!ultimoDia) return null
+  const mes = mesDoDia(ultimoDia), fechados = new Set(f.fechados)
+  if (fechados.has(mes)) return null
+  let ultimo: { mes: string; receita: number; lotes: number } | null = null
+  for (const m of f.mensal) {
+    const doMes = mesDoDia(m.mes_ref)
+    if (!fechados.has(doMes) || doMes >= mes || !(m.lotes > 0 || m.zerados > 0 || m.receita !== 0)) continue
+    if (!ultimo || doMes > ultimo.mes) ultimo = { mes: doMes, receita: m.receita, lotes: m.lotes }
+  }
+  // sem mês fechado do cliente, ou o último sem lote: não há R$ por lote para usar
+  return { mes, fechado: ultimo && ultimo.lotes > 0 ? { ...ultimo, porLote: ultimo.receita / ultimo.lotes } : null }
 }
 
 const maisTarde = (...dias: string[]) => dias.reduce((m, d) => (d > m ? d : m))
 const maisCedo = (...dias: string[]) => dias.reduce((m, d) => (d < m ? d : m))
 
 // `ritmo` e `lotes` = o que o bloco do ritmo já usa (ritmoDoCliente sobre os lançamentos de giroDaFicha); `mes` = o mês
-// da previsão ('AAAA-MM-01'). Janela sem giro (nenhum lançamento e nenhum negócio em ações que entre na conta) fica de
-// fora; sem nenhuma janela, null.
-export function previsaoDoMes(ritmo: RitmoDoCliente, lotes: LoteDaFicha[], mes: string, bovespa: BovespaDaPrevisao | null): PrevisaoDoMes | null {
+// da previsão ('AAAA-MM-01'); `fechamento` = fechamentoDaPrevisao (só no BTG; null nas outras corretoras: a conta não
+// muda). Janela sem giro (nenhum lançamento e nenhum negócio em ações que entre na conta) fica de fora; sem nenhuma
+// janela, null.
+export function previsaoDoMes(ritmo: RitmoDoCliente, lotes: LoteDaFicha[], mes: string, bovespa: BovespaDaPrevisao | null, fechamento: FechamentoDaPrevisao | null = null): PrevisaoDoMes | null {
   const uteisDoMes = diasUteis(mes, somarDias(somarMeses(mes, 1), -1))
   const janelas: PrevisaoDaJanela[] = []
   for (const j of ritmo.janelas) {
@@ -215,7 +271,13 @@ export function previsaoDoMes(ritmo: RitmoDoCliente, lotes: LoteDaFicha[], mes: 
     })
   }
   if (!janelas.length) return null
-  return { mes, diasUteis: uteisDoMes, regraBovespa: bovespa?.regra ?? null, arquivoDesde: bovespa?.arquivo?.primeiro ?? null, janelas }
+  const previa = previaDaPrevisao(lotes, janelas[0].fim, fechamento)
+  const porLote = previa?.fechado?.porLote ?? null
+  return {
+    mes, diasUteis: uteisDoMes, regraBovespa: bovespa?.regra ?? null, arquivoDesde: bovespa?.arquivo?.primeiro ?? null, previa,
+    // no BTG, com o mês ainda em prévia: os lotes previstos de cada janela × o R$ por lote do último mês fechado
+    janelas: porLote == null ? janelas : janelas.map(j => ({ ...j, receita: j.lotes == null ? null : j.lotes * porLote })),
+  }
 }
 
 // ── Dia sem lote ────────────────────────────────────────────────────────────

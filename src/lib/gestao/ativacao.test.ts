@@ -35,7 +35,8 @@ const perdido =(p: Partial<LinhaPerdido> = {}): LinhaPerdido => ({
   motivo: null, marcado_em: '2026-11-20', marcado_por_nome: 'Lucas', ...p,
 })
 const ativado = (p: Partial<LinhaAtivado> = {}): LinhaAtivado => ({
-  cliente_id: 'a', nome: 'Cliente A', telefone: null, dia: '2026-11-10', lotes: 5, tipo: 'primeira', giroAnterior: null, diasParado: null, responsavel: null, contatos: 0, comissao: [], ...p,
+  cliente_id: 'a', nome: 'Cliente A', telefone: null, dia: '2026-11-10', lotes: 5, tipo: 'primeira', giroAnterior: null, diasParado: null, responsavel: null, contatos: 0, comissao: [],
+  diasAteGiro: null, ...p,
 })
 const vezes = <T>(n: number, f: (i: number) => T): T[] => Array.from({ length: n }, (_, i) => f(i))
 
@@ -514,6 +515,7 @@ describe('a aba Ativados (montarAtivados)', () => {
       { cliente_id: 'b', data: '2026-10-19' }, { cliente_id: 'b', data: '2026-11-13' },
     ]),
     comissoes: [{ pessoa: 'Milena', cliente_id: 'a', tipo: 'ativacao', data: '2026-11-10' }],
+    inicioDosLotes: '2026-01-02',
   }
   const linhas = montarAtivados(dados)
 
@@ -523,10 +525,11 @@ describe('a aba Ativados (montarAtivados)', () => {
   it('cada linha leva os lotes do dia, quem era o responsável, os contatos até o giro e a comissão', () => {
     expect(linhas[1]).toEqual({
       cliente_id: 'a', nome: 'Cliente A', telefone: '(62) 99999-0000', dia: '2026-11-10', lotes: 10, tipo: 'primeira', giroAnterior: null, diasParado: null,
-      responsavel: { nome: 'Milena' }, contatos: 2, comissao: [{ tipo: 'ativacao', pessoa: 'Milena' }],
+      responsavel: { nome: 'Milena' }, contatos: 2, comissao: [{ tipo: 'ativacao', pessoa: 'Milena' }], diasAteGiro: { dias: 7, migracao: '2026-11-03' },
     })
-    // Aikon entrou em 18/11, depois do giro de 16/11: não registrado; o contato de antes do giro anterior não conta; sem evento
-    expect(linhas[0]).toMatchObject({ lotes: 20, giroAnterior: '2026-10-20', diasParado: 27, responsavel: { naoRegistrado: true }, contatos: 1, comissao: [] })
+    // Aikon entrou em 18/11, depois do giro de 16/11: não registrado; o contato de antes do giro anterior não conta; sem
+    // evento; a volta não tem dias até o giro
+    expect(linhas[0]).toMatchObject({ lotes: 20, giroAnterior: '2026-10-20', diasParado: 27, responsavel: { naoRegistrado: true }, contatos: 1, comissao: [], diasAteGiro: null })
     expect(Object.keys(linhas[0]).sort()).toEqual([...CAMPOS_ATIVADO].sort())
   })
   it('com o histórico da S64, o responsável é o do período; o cartão do mês não precisa da comissão nem dos contatos', () => {
@@ -556,16 +559,28 @@ describe('resultado por pessoa (R10)', () => {
       ativado({ responsavel: null, contatos: 0 }),
       ativado({ responsavel: { naoRegistrado: true }, contatos: 5, comissao: [{ tipo: 'reativacao', pessoa: 'Karen' }] }),
     ])
+    const semDias = { medianaDias: null, comDias: 0 }
     expect(r.pessoas).toEqual([
-      { grupo: 'Milena', tipo: 'nome', ativados: 3, mediaContatos: 1.3, comEvento: 2 },
-      { grupo: 'Aikon', tipo: 'nome', ativados: 1, mediaContatos: 2, comEvento: 0 },
-      { grupo: 'sem responsável', tipo: 'sem', ativados: 4, mediaContatos: 0.3, comEvento: 0 },
-      { grupo: 'não registrado', tipo: 'nao_registrado', ativados: 1, mediaContatos: 5, comEvento: 1 },
+      { grupo: 'Milena', tipo: 'nome', ativados: 3, mediaContatos: 1.3, comEvento: 2, ...semDias },
+      { grupo: 'Aikon', tipo: 'nome', ativados: 1, mediaContatos: 2, comEvento: 0, ...semDias },
+      { grupo: 'sem responsável', tipo: 'sem', ativados: 4, mediaContatos: 0.3, comEvento: 0, ...semDias },
+      { grupo: 'não registrado', tipo: 'nao_registrado', ativados: 1, mediaContatos: 5, comEvento: 1, ...semDias },
     ])
-    expect(r.total).toEqual({ ativados: 9, mediaContatos: 1.3, comEvento: 3 })
+    expect(r.total).toEqual({ ativados: 9, mediaContatos: 1.3, comEvento: 3, ...semDias })
+  })
+  it('a mediana de dias até o giro conta só as primeiras operações na conta, com 5 ou mais', () => {
+    const dias = (n: number, nome = 'Milena') => ativado({ responsavel: { nome }, diasAteGiro: { dias: n, migracao: '2026-11-03' } })
+    const r = resumoPorPessoa([
+      dias(2), dias(9), dias(4), dias(1), dias(30),
+      ativado({ responsavel: { nome: 'Milena' }, diasAteGiro: { motivo: 'operava_antes', migracao: '2026-11-03', data: '2026-10-20' } }),
+      ativado({ responsavel: { nome: 'Milena' }, tipo: 'volta', diasAteGiro: null }),
+      dias(3, 'Aikon'),
+    ])
+    expect(r.pessoas.map(p => [p.grupo, p.medianaDias, p.comDias])).toEqual([['Milena', 4, 5], ['Aikon', null, 1]])
+    expect(r.total).toMatchObject({ medianaDias: 4, comDias: 6 })
   })
   it('sem ativados não há grupo nem divisão por zero', () => {
-    expect(resumoPorPessoa([])).toEqual({ pessoas: [], total: { ativados: 0, mediaContatos: 0, comEvento: 0 } })
+    expect(resumoPorPessoa([])).toEqual({ pessoas: [], total: { ativados: 0, mediaContatos: 0, comEvento: 0, medianaDias: null, comDias: 0 } })
   })
 })
 

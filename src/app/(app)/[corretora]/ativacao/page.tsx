@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation'
 import { getProfile } from '@/lib/auth/getProfile'
 import { contexto, mesReferencia, type Params, type SearchParams } from '@/lib/gestao/pagina'
 import { ativadosDoMesDeReferencia, dadosAtivados, dadosParaChamar } from '@/lib/gestao/consultasAtivacao'
+import { s71NoBanco } from '@/lib/gestao/consultasPrimeirosGiros'
 import {
   ABAS_ATIVACAO, ABA_PADRAO, CAMPOS_PARA_CHAMAR, FILTRO_SEM, FILTRO_TODOS, ROTULO_DA_ABA,
   abaAtivacao, ativacaoPadrao, ativadosNoMes, filtrarPerdidos, filtroAtivacao, grupoAtivacao, hrefAtivacao, opcoesDeAtivacao, situacaoAtivacao,
@@ -57,7 +58,7 @@ async function AtivadosNoMes({ eventos, filtro, mes }: { eventos: Promise<LinhaA
 //  - Para chamar (padrão): quem nunca operou e quem parou de operar, em grupos (chamar hoje, já chamados,
 //    para decidir), com os contatos da rodada e os botões "Registrar contato" e "Perdido";
 //  - Ativados (?aba=ativados&mes=): quem saiu da lista porque operou, com o responsável na data, os
-//    contatos até o giro e a comissão que o motor já tem;
+//    dias e os contatos até o giro e a comissão que o motor já tem;
 //  - Perdidos (?aba=perdidos): quem foi marcado como "ninguém precisa mais chamar", com o "Desfazer".
 // O endereço manda: ?ativacao= é o responsável pela ativação (nome, "sem" ou "todos"; sem ele, quem está
 // logado, se tiver cliente na lista); ?situacao=, ?busca=, ?grupo= e ?etapa= (S70) só existem em Para chamar;
@@ -78,12 +79,16 @@ export default async function AtivacaoPage({ params, searchParams }: { params: P
   const eventosDoMes = aba === 'chamar' ? ativadosDoMesDeReferencia(corretora, mesPadrao) : null
   eventosDoMes?.catch(() => {})
   // a lista de hoje serve às três abas: dela saem os Perdidos, as opções do filtro e quem é o padrão do filtro
-  const [lista, ativados, profile] = await Promise.all([
+  const perfil = getProfile()
+  const [lista, ativados, profile, temS71] = await Promise.all([
     dadosParaChamar(corretora, mesPadrao),
     aba === 'ativados' ? dadosAtivados(corretora, ctx.mesRef, mesPadrao) : null,
-    getProfile(),
+    perfil,
+    // a S71 só é lida na aba Ativados; nas outras, só o administrador pergunta se ela está no banco (para o aviso)
+    aba === 'ativados' ? null : perfil.then(p => (p?.role === 'admin' ? s71NoBanco() : null)),
   ])
   const admin = profile?.role === 'admin'
+  const semS71 = ativados ? ativados.ateOGiro.semS71 : temS71 === false
 
   // "abre já filtrado em quem está logado, com opção de ver todos": o padrão é decidido aqui e aparece no
   // seletor; o que veio no endereço é casado com a grafia da opção (?ativacao=milena acha "Milena")
@@ -150,13 +155,13 @@ export default async function AtivacaoPage({ params, searchParams }: { params: P
             etapas={lista.etapas} etapaInicial={etapaDoFiltro(q.etapa, lista.etapas)}
           />
         )}
-        {aba === 'ativados' && ativados && <Ativados linhas={ativados.linhas} filtro={filtro} corretora={corretora} base={base} mes={ctx.mesRef} hoje={ativados.hoje} />}
+        {aba === 'ativados' && ativados && <Ativados linhas={ativados.linhas} filtro={filtro} corretora={corretora} base={base} mes={ctx.mesRef} hoje={ativados.hoje} ateOGiro={ativados.ateOGiro} />}
         {/* antes da S63 o administrador vê só o aviso acima; os outros, a aba vazia */}
         {aba === 'perdidos' && !(lista.semS63 && admin) && (
           <Perdidos linhas={lista.perdidos} filtro={filtro} mes={ctx.mesEscolhido ? ctx.mesRef : null} corretora={corretora} base={base} hoje={lista.hoje} semMarcar={lista.semS63} />
         )}
         {/* um aviso só, no fim, para os scripts novos que ainda não rodaram: sem eles a parte nova fica desligada */}
-        {admin && <ScriptsPendentes faltam={[...(lista.semS69 ? [SCRIPTS_DA_ATIVACAO.s69] : []), ...(lista.semS70 ? [SCRIPTS_DA_ATIVACAO.s70] : [])]} />}
+        {admin && <ScriptsPendentes faltam={[...(lista.semS69 ? [SCRIPTS_DA_ATIVACAO.s69] : []), ...(lista.semS70 ? [SCRIPTS_DA_ATIVACAO.s70] : []), ...(semS71 ? [SCRIPTS_DA_ATIVACAO.s71] : [])]} />}
       </PageBody>
     </>
   )

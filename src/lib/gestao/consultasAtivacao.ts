@@ -15,12 +15,14 @@ import { equipe, falha, num, str, type Admin } from './guard'
 import { diasDeAcoes } from './consultasGiroAcoes'
 import { somarDias, somarMeses, type MesRef } from './meses'
 import {
-  ONDE_LEAD, datasPorCliente, diasParadoDe, girosPorCliente, montarAtivados, montarParaChamar, relacaoAusente,
+  ONDE_LEAD, datasPorCliente, diasParadoDe, girosPorCliente, historicoPorCliente, montarAtivados, montarParaChamar, relacaoAusente, responsavelNaData,
   type ContatoComResultado, type ContatoDeFora, type EventoDeComissao, type LinhaAtivado, type LinhaParaChamar, type LinhaPerdido,
   type MarcaPerdido, type PeriodoAtivador, type VinculoAtivador,
 } from './ativacao'
 import type { RegistroDeContato } from './chamarHoje'
-import { etapasDaLista } from './consultasEtapas'
+import { etapasDaLista, inicioDosLotes } from './consultasEtapas'
+import { primeirosGiros } from './consultasPrimeirosGiros'
+import { primeirasDoMes, type DiasDosAtivados } from './diasAteOGiro'
 import type { EtapaDeEntrada } from './etapas'
 import { resultadoValido, type ResultadoDoContato } from './origens'
 import type { ClienteRow } from './tipos'
@@ -341,34 +343,50 @@ export async function entradaDoResponsavel(corretora: Corretora, clienteId: stri
   return str((data as Row | null)?.ativador_desde)?.slice(0, 10) ?? null
 }
 
-// Os ativados de um mês. `completo` = com os contatos até o giro e a comissão de cada linha (aba Ativados);
-// sem ele, só os eventos e quem era o responsável (o cartão "ativados no mês" da aba padrão não lê comissão).
-async function ativadosDoMes(db: Admin, corretora: Corretora, mes: MesRef, mesPadrao: MesRef, completo: boolean): Promise<{ linhas: LinhaAtivado[]; semS64: boolean; pessoas: string[] }> {
+// Os ativados de um mês. `completo` = com os contatos até o giro, a comissão e os dias até o giro de cada linha (aba
+// Ativados); sem ele, só os eventos e quem era o responsável (o cartão "ativados no mês" da aba padrão não lê comissão).
+// Os dias até o giro (diasAteOGiro.ts) leem o primeiro dia de lotes guardados e, com a S71, os primeiros giros de cada
+// cliente: as duas leituras são tolerantes (sem elas a coluna mostra o motivo e a frase fica sem a comparação).
+async function ativadosDoMes(db: Admin, corretora: Corretora, mes: MesRef, mesPadrao: MesRef, completo: boolean): Promise<{ linhas: LinhaAtivado[]; semS64: boolean; pessoas: string[]; ateOGiro: DiasDosAtivados }> {
   const fim = somarMeses(mes, 1)
   const comissoesDoMes = async (): Promise<{ pessoas: string[]; eventos: EventoDeComissao[] }> => {
     const pessoas = await lerPessoasDaComissao(db)
     const porPessoa = await Promise.all(pessoas.map(p => lerEventosDeComissao(db, p, corretora)))
     return { pessoas, eventos: porPessoa.flat().filter(e => (e.tipo === 'ativacao' || e.tipo === 'reativacao') && e.data >= mes && e.data < fim) }
   }
-  const [clientes, giroAntes, lotes, acoes, dias, diasParado, vinculos, historico, contatos, comissoes] = await Promise.all([
+  const [clientes, giroAntes, lotes, acoes, dias, diasParado, vinculos, historico, contatos, comissoes, inicio, primeiros] = await Promise.all([
     listaAtual(corretora, mesPadrao), giroAntesDoMes(db, corretora, mes), lotesDoMes(db, corretora, mes),
     // S66: o dia com negócio em ações também é giro ("em tudo"); antes da S66, nenhum
     diasDeAcoes(db, corretora, mes, somarDias(fim, -1)), diasLancados(db, corretora, mes),
     diasParadoDaCorretora(db, corretora), vinculosDeHoje(db, corretora), historicoDoResponsavel(db, corretora),
     completo ? datasDeContato(corretora) : undefined,
     completo ? comissoesDoMes() : undefined,
+    completo ? inicioDosLotes(corretora) : undefined,
+    completo ? primeirosGiros(corretora) : undefined,
   ])
+  const s71 = primeiros?.estado === 'ok' ? primeiros.dados : null
   const linhas = montarAtivados({
     clientes, giros: girosPorCliente([...lotes, ...acoes.map(a => ({ ...a, qtd: 0, bolsa: true }))]), giroAntes, diasLancados: dias, diasParado, vinculos,
     historico: historico ?? [], contatos, comissoes: comissoes?.eventos,
+    inicioDosLotes: inicio, primeirosGiros: s71 ? new Map(s71.map(g => [g.cliente_id, g])) : undefined,
   })
-  return { linhas, semS64: historico == null, pessoas: comissoes?.pessoas ?? [] }
+  // S71: as primeiras operações do mês anterior, com quem era o responsável no dia (para a comparação da frase seguir
+  // o filtro de responsável, como o resto da aba)
+  const periodos = s71 ? historicoPorCliente(historico ?? []) : null
+  const anteriores = s71 && periodos
+    ? primeirasDoMes(s71, somarMeses(mes, -1), inicio ?? null).map(p => ({ responsavel: responsavelNaData(p.dia, vinculos.get(p.cliente_id), periodos.get(p.cliente_id)), dias: p.dias }))
+    : null
+  return {
+    linhas, semS64: historico == null, pessoas: comissoes?.pessoas ?? [],
+    ateOGiro: { inicioDosLotes: inicio ?? null, comS71: s71 != null, anteriores, semS71: primeiros?.estado === 'sem_s71' },
+  }
 }
 
 export type DadosAtivados = {
   linhas: LinhaAtivado[]     // um evento por linha, do giro mais novo para o mais antigo (todos os responsáveis)
   semS64: boolean            // sem o histórico: o responsável na data sai só de quem está no campo hoje
   pessoasLidas: string[]     // de quem os eventos de comissão foram lidos (comissionados e quem está no modelo)
+  ateOGiro: DiasDosAtivados  // os dias até o giro: o primeiro dia de lotes guardados e, com a S71, o mês anterior
   hoje: string
 }
 
@@ -378,7 +396,7 @@ export type DadosAtivados = {
 export async function dadosAtivados(corretora: Corretora, mes: MesRef, mesPadrao: MesRef): Promise<DadosAtivados> {
   const { db } = await equipe()
   const r = await ativadosDoMes(db, corretora, mes, mesPadrao, true)
-  return { linhas: r.linhas, semS64: r.semS64, pessoasLidas: r.pessoas, hoje: hojeIso() }
+  return { linhas: r.linhas, semS64: r.semS64, pessoasLidas: r.pessoas, ateOGiro: r.ateOGiro, hoje: hojeIso() }
 }
 
 // ── O cartão "Ativados em <mês>" de Para chamar ─────────────────────────────

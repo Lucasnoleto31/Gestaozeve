@@ -12,7 +12,8 @@ import { mesmaPessoa, normTexto } from '@/lib/texto'
 import { numeroParam } from './btg'
 import { diasEntre, somarDias, type MesRef } from './meses'
 import { momentoDoCliente, type ClienteDoMomento } from './momentoCliente'
-import type { MarcaDeEtapa } from './etapas'
+import { diasAteOGiro, type DiasAteOGiro, type PrimeiroGiroDoCliente } from './diasAteOGiro'
+import { mediana, type MarcaDeEtapa } from './etapas'
 import type { ResultadoDoContato } from './origens'
 import type { ClienteRow } from './tipos'
 
@@ -469,13 +470,17 @@ export type LinhaAtivado = EventoAtivado & {
   responsavel: ResponsavelNaData
   contatos: number                 // até o giro
   comissao: ComissaoDaLinha[]      // vazio = sem evento
+  // Da migração ao giro, só na primeira operação: os dias ou o motivo de ficar fora da conta (diasAteOGiro.ts). null
+  // na volta e quando a conta não foi pedida (o cartão do mês de Para chamar). Informação ao lado: nada aqui decide
+  // quem é Ativado.
+  diasAteGiro: DiasAteOGiro | null
 }
 export const CAMPOS_ATIVADO = [
-  'cliente_id', 'nome', 'telefone', 'dia', 'lotes', 'tipo', 'giroAnterior', 'diasParado', 'responsavel', 'contatos', 'comissao',
+  'cliente_id', 'nome', 'telefone', 'dia', 'lotes', 'tipo', 'giroAnterior', 'diasParado', 'responsavel', 'contatos', 'comissao', 'diasAteGiro',
 ] as const satisfies readonly (keyof LinhaAtivado)[]
 
 export type DadosDosAtivados = {
-  clientes: readonly Pick<ClienteDaAtivacao, 'cliente_id' | 'nome' | 'telefone' | 'status'>[]   // a lista de hoje
+  clientes: readonly Pick<ClienteDaAtivacao, 'cliente_id' | 'nome' | 'telefone' | 'status' | 'data_migracao'>[]   // a lista de hoje
   giros: ReadonlyMap<string, readonly GiroDoDia[]>            // girosPorCliente dos lotes do mês
   giroAntes: ReadonlyMap<string, string | null>               // último giro de cada cliente até o mês anterior
   diasLancados: readonly string[]                             // dias com lote na corretora, desde antes do mês
@@ -484,6 +489,9 @@ export type DadosDosAtivados = {
   historico?: readonly PeriodoAtivador[]                      // S64; vazio enquanto ela não existir
   contatos?: ReadonlyMap<string, readonly string[]>           // datasPorCliente
   comissoes?: readonly EventoDeComissao[]                     // só a aba Ativados lê (o cartão do mês não precisa)
+  // Os dias até o giro, também só da aba Ativados: sem `inicioDosLotes` (undefined) o campo fica vazio em todas as linhas
+  inicioDosLotes?: string | null                              // o primeiro dia com lote guardado na corretora (null = não deu para ler)
+  primeirosGiros?: ReadonlyMap<string, PrimeiroGiroDoCliente> // S71, por cliente; sem ela, não vem
 }
 
 // Os ativados do mês, do giro mais novo para o mais antigo. Só cliente com a conta migrada hoje: a lista é
@@ -504,6 +512,8 @@ export function montarAtivados(d: DadosDosAtivados): LinhaAtivado[] {
         responsavel: responsavelNaData(e.dia, d.vinculos.get(c.cliente_id), historico.get(c.cliente_id)),
         contatos: contatosAteOGiro(e, datas),
         comissao: comissoes.get(chaveDoGiro(c.cliente_id, e.dia)) ?? [],
+        diasAteGiro: d.inicioDosLotes === undefined ? null
+          : diasAteOGiro(e, c.data_migracao, { inicioDosLotes: d.inicioDosLotes, primeiro: d.primeirosGiros?.get(c.cliente_id) }),
       })
     }
   }
@@ -731,8 +741,10 @@ export const textoComissao = (lista: readonly ComissaoDaLinha[]): string =>
 // "O resultado por pessoa (quantos ativou, contatos em média) é pelo responsável pela ativação do cliente,
 // não por quem estava logado ao registrar o contato." O grupo é quem era o responsável na data; quem está no
 // campo sem data de entrada conta no nome dela. A média é de todas as linhas do grupo, inclusive as sem contato.
+// A mediana de dias até o giro (diasAteOGiro.ts) é só das primeiras operações que entram na conta: `comDias` diz
+// quantas são e a mediana só existe com 5 ou mais (null abaixo disso).
 export type TipoDeGrupo = 'nome' | 'sem' | 'nao_registrado'
-export type NumerosDoResumo = { ativados: number; mediaContatos: number; comEvento: number }
+export type NumerosDoResumo = { ativados: number; mediaContatos: number; comEvento: number; medianaDias: number | null; comDias: number }
 export type ResumoDaPessoa = NumerosDoResumo & { grupo: string; tipo: TipoDeGrupo }
 
 export function grupoDoResponsavel(r: ResponsavelNaData): { grupo: string; tipo: TipoDeGrupo } {
@@ -741,18 +753,21 @@ export function grupoDoResponsavel(r: ResponsavelNaData): { grupo: string; tipo:
 }
 
 // As pessoas primeiro (quem mais ativou em cima), depois "sem responsável" e "não registrado"; e o total
-export function resumoPorPessoa(linhas: readonly Pick<LinhaAtivado, 'responsavel' | 'contatos' | 'comissao'>[]): { pessoas: ResumoDaPessoa[]; total: NumerosDoResumo } {
-  type Soma = { grupo: string; tipo: TipoDeGrupo; ativados: number; contatos: number; comEvento: number }
-  const fechar = (s: Pick<Soma, 'ativados' | 'contatos' | 'comEvento'>): NumerosDoResumo =>
-    ({ ativados: s.ativados, mediaContatos: s.ativados ? Math.round((s.contatos / s.ativados) * 10) / 10 : 0, comEvento: s.comEvento })
+export function resumoPorPessoa(linhas: readonly Pick<LinhaAtivado, 'responsavel' | 'contatos' | 'comissao' | 'diasAteGiro'>[]): { pessoas: ResumoDaPessoa[]; total: NumerosDoResumo } {
+  type Soma = { grupo: string; tipo: TipoDeGrupo; ativados: number; contatos: number; comEvento: number; dias: number[] }
+  const fechar = (s: Pick<Soma, 'ativados' | 'contatos' | 'comEvento' | 'dias'>): NumerosDoResumo => ({
+    ativados: s.ativados, mediaContatos: s.ativados ? Math.round((s.contatos / s.ativados) * 10) / 10 : 0, comEvento: s.comEvento,
+    medianaDias: mediana(s.dias), comDias: s.dias.length,
+  })
   const grupos = new Map<string, Soma>()
-  const total = { ativados: 0, contatos: 0, comEvento: 0 }
+  const total = { ativados: 0, contatos: 0, comEvento: 0, dias: [] as number[] }
   for (const l of linhas) {
     const g = grupoDoResponsavel(l.responsavel)
     const chave = g.tipo === 'nome' ? `nome:${normTexto(g.grupo)}` : g.tipo
     let s = grupos.get(chave)
-    if (!s) { s = { ...g, ativados: 0, contatos: 0, comEvento: 0 }; grupos.set(chave, s) }
-    for (const x of [s, total]) { x.ativados++; x.contatos += l.contatos; if (l.comissao.length) x.comEvento++ }
+    if (!s) { s = { ...g, ativados: 0, contatos: 0, comEvento: 0, dias: [] }; grupos.set(chave, s) }
+    const dias = l.diasAteGiro && 'dias' in l.diasAteGiro ? l.diasAteGiro.dias : null
+    for (const x of [s, total]) { x.ativados++; x.contatos += l.contatos; if (l.comissao.length) x.comEvento++; if (dias != null) x.dias.push(dias) }
   }
   const ordem: Record<TipoDeGrupo, number> = { nome: 0, sem: 1, nao_registrado: 2 }
   const pessoas = [...grupos.values()]

@@ -18,7 +18,8 @@ import type { Corretora } from '@/lib/corretoras'
 import { fmtNum } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-const TITULO = 'Contatos do mês: resposta do cliente'
+// o recorte no título, como nos outros blocos da aba ("últimos 12 meses", "hoje"): aqui, o mês escolhido
+const titulo = (mes: MesRef) => `Contatos de ${mesCurto(mes)}: resposta do cliente`
 const DICA = 'Todos os contatos com cliente desta corretora feitos no mês, um por registro (o mesmo cliente pode contar mais de uma vez). A linha é o resultado informado no contato; “Não informado” é o contato sem resultado, como o que entra com um clique. A coluna é quem era o responsável pela ativação do cliente no dia do contato, não quem registrou.'
 const contatos = (n: number) => (n === 1 ? 'contato' : 'contatos')
 
@@ -44,8 +45,8 @@ async function Quadro({ corretora, mes }: { corretora: Corretora; mes: MesRef })
     ? `Nenhum contato com cliente em ${mesCurto(mes)}.`
     : `${fmtNum(quadro.informados)} de ${fmtNum(quadro.total)} ${contatos(quadro.total)} de ${mesCurto(mes)} com resultado informado.`
   return (
-    <RecolheNoCelular titulo={TITULO} resumo={frase} dica={DICA}>
-      <Panel title={<span className="inline-flex items-center gap-1.5 max-md:hidden">{TITULO}<Dica texto={DICA} /></span>} subtitle={<span className="max-md:hidden">{frase}</span>}>
+    <RecolheNoCelular titulo={titulo(mes)} resumo={frase} dica={DICA}>
+      <Panel title={<span className="inline-flex items-center gap-1.5 max-md:hidden">{titulo(mes)}<Dica texto={DICA} /></span>} subtitle={<span className="max-md:hidden">{frase}</span>}>
         <div className="tbl-wrap">
           {/* celular: cada resultado é um item, com o total à direita e, embaixo, quantos são de cada responsável */}
           <table className="tbl tbl-dense tbl-lista">

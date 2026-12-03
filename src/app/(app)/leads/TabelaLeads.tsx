@@ -15,7 +15,7 @@
 import Link from 'next/link'
 import { useMemo, useState, useSyncExternalStore } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { ChevronRight, PhoneCall, Search, SlidersHorizontal, Trophy, X, XCircle } from 'lucide-react'
+import { ChevronRight, MessageCircle, PhoneCall, Search, SlidersHorizontal, Trophy, X, XCircle } from 'lucide-react'
 import { Panel } from '@/components/ui/Panel'
 import { Button, IconButton } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
@@ -28,6 +28,7 @@ import { Resumo } from '@/components/gestao/Resumo'
 import { MotivoPerda } from '@/components/gestao/MotivoPerda'
 import { StatusLeadBadge, TRACO, dataCurta, n0 } from '@/components/gestao/Celulas'
 import { marcarLeadPerdido, registrarContatoLead } from '@/lib/gestao/acoes'
+import { linkTelefone } from '@/lib/gestao/fila'
 import { COOKIE_VISAO_LEADS, VISAO_LEADS_ROTULO, VISOES_LEADS, abasDeStatus, fraseDosLeads, resumoDosLeads, ultimoContatoTexto, visaoLeads, type VisaoLeads } from '@/lib/gestao/leadsTela'
 import { variacaoMensal } from '@/lib/gestao/projecao'
 import { mesCurto, somarMeses } from '@/lib/gestao/meses'
@@ -119,8 +120,8 @@ const etapaConta = (ativa: boolean, alerta: boolean) => cn('ml-1.5 text-micro fo
 
 // Largura que a linha da lista reserva, no celular, para os botões da direita (44 px cada, 4 px entre eles
 // e 8 px de respiro): lead fechado tem um botão ou nenhum e o nome ganha o espaço
-const LARGURA_ACOES = ['max-md:[--lista-direita:0rem]', 'max-md:[--lista-direita:3.25rem]', 'max-md:[--lista-direita:6.25rem]', 'max-md:[--lista-direita:9.25rem]']
-const DICA_ICONES = 'Ícones da linha: o telefone registra um contato hoje (Novo vira Em contato); o troféu abre a ficha de ganho, que cadastra o cliente e fecha o lead como Ganho; o X marca Perdido.'
+const LARGURA_ACOES = ['max-md:[--lista-direita:0rem]', 'max-md:[--lista-direita:3.25rem]', 'max-md:[--lista-direita:6.25rem]', 'max-md:[--lista-direita:9.25rem]', 'max-md:[--lista-direita:12.25rem]']
+const DICA_ICONES = 'Ícones da linha: o balão abre a conversa no WhatsApp do lead (não registra contato); o telefone registra um contato hoje (Novo vira Em contato); o troféu abre a ficha de ganho, que cadastra o cliente e fecha o lead como Ganho; o X marca Perdido.'
 
 export function TabelaLeads({ leads: compacto, responsaveis, responsaveisClientes, status, admin, filtrosSalvos, corretoras, assessores, hoje, usuario, diasAlerta, opcoesOrigem, restrito = false, visaoInicial = 'atendimento' }: {
   leads: Compacto<LeadRow>
@@ -362,6 +363,7 @@ export function TabelaLeads({ leads: compacto, responsaveis, responsaveisCliente
 
         {/* celular: os botões da linha são só ícone e no toque não existe a dica do mouse: a legenda fica à vista */}
         <p className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-fg-muted md:hidden">
+          <span className="inline-flex items-center gap-1"><MessageCircle className="h-3.5 w-3.5" aria-hidden />WhatsApp</span>
           <span className="inline-flex items-center gap-1"><PhoneCall className="h-3.5 w-3.5" aria-hidden />registrar contato hoje</span>
           <span className="inline-flex items-center gap-1"><Trophy className="h-3.5 w-3.5" aria-hidden />ganho</span>
           <span className="inline-flex items-center gap-1"><XCircle className="h-3.5 w-3.5" aria-hidden />perdido</span>
@@ -391,7 +393,10 @@ export function TabelaLeads({ leads: compacto, responsaveis, responsaveisCliente
                 // celular: quem atende, nas mesmas palavras da ficha do lead; em aberto e sem ninguém, "livre"
                 const quem = l.responsavel ? `${ehMeu(l.responsavel) ? 'você' : l.responsavel} ${aberto ? 'atende' : 'atendeu'}` : aberto ? 'livre' : null
                 const ganhoSemCliente = l.status === 'Ganho' && !l.cliente_id
-                const nAcoes = (aberto ? 2 : 0) + (l.status !== 'Ganho' || !l.cliente_id ? 1 : 0)
+                // o WhatsApp do lead (Lucas, 03/12/2026: "ao lado dos botões de perdido, ganho e registrar contato, coloque o
+                // botão whatsapp que já leva para o whatsapp naquele número"); sem número válido, não aparece
+                const wa = linkTelefone(l.whatsapp)
+                const nAcoes = (wa ? 1 : 0) + (aberto ? 2 : 0) + (l.status !== 'Ganho' || !l.cliente_id ? 1 : 0)
                 return (
                   <tr key={l.id} data-linha={l.id} className={cn('cursor-pointer', LARGURA_ACOES[nAcoes])} onClick={() => setEditando(l)}>
                     <td className="cel-titulo max-w-[240px] md:max-w-[200px] xl:max-w-[280px]">
@@ -453,6 +458,14 @@ export function TabelaLeads({ leads: compacto, responsaveis, responsaveisCliente
                         fica do tamanho deles, então tocar em qualquer outro ponto da linha abre a edição */}
                     <td className="cel-acoes" onClick={e => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-0.5 max-md:gap-1">
+                        {/* o WhatsApp vem antes dos três botões de sempre, que continuam no mesmo lugar à direita. Abre a
+                            conversa em outra aba e não registra contato: o registro continua sendo o telefone ao lado */}
+                        {wa && (
+                          <a href={wa} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp de ${l.nome}`} title="Abrir a conversa no WhatsApp"
+                            className="icon-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-fg-subtle hover:bg-gain-soft hover:text-gain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/50 max-md:bg-surface">
+                            <MessageCircle className="h-4 w-4" aria-hidden />
+                          </a>
+                        )}
                         {aberto && (
                           <IconButton tone="success" className="max-md:bg-surface" aria-label={`Registrar contato hoje · ${l.nome}`} title="Registrar contato hoje" disabled={registrando === l.id} onClick={() => contato(l)}><PhoneCall className="h-4 w-4" aria-hidden /></IconButton>
                         )}

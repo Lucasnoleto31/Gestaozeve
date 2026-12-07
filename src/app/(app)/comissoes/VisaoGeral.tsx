@@ -9,7 +9,9 @@ import { comissaoItens, comissaoMensal, comissaoPagamentos } from '@/lib/gestao/
 import { participacaoReceita, regrasDoParceiroPorCorretora, repasseBtgDeTodos, type RegrasCorretora } from '@/lib/gestao/consultasParticipacao'
 import { contasDe, geradoAteHoje, pessoaNoModelo, remuneracaoDaEquipe } from '@/lib/gestao/consultasRemuneracao'
 import { valorNaCorretora } from '@/lib/gestao/remuneracao'
-import { inicioDasRegras, nomesComRegra, resumirReceita } from '@/lib/gestao/participacao'
+import { inicioDasRegras, nomesComRegra, resumirReceita, type LivroReceita, type RegraReceita } from '@/lib/gestao/participacao'
+import { custosDosParceiros } from '@/lib/gestao/consultasCustosParceiros'
+import { contasDoParceiro, geradoDasContas, notaDoMes } from '@/lib/gestao/custosParceiros'
 import { resumirComissao } from '@/lib/gestao/comissao'
 import { mesAtual, mesCurto, mesLongo, parseMes } from '@/lib/gestao/meses'
 import { CORRETORA_LABEL, type Corretora } from '@/lib/corretoras'
@@ -36,9 +38,13 @@ type LinhaComissionado = {
 }
 
 // Parceiro com participação na comissão do BTG: a parte dele no mês e a posição até hoje
-type Btg = { nome: string; receita: number; comissao: number; mes: number; previa: boolean; gerado: number; pago: number; pagoMes: number; saldo: number }
-// Parceiro com participação em corretagem, zeragem e incentivo: as partes dele no mês e a posição até hoje
-type Receita = { nome: string; corretoras: Corretora[]; corretagem: number; zeragem: number; incentivo: number; mes: number; gerado: number; pago: number; pagoMes: number; saldo: number }
+type Btg = { nome: string; receita: number; comissao: number; mes: number; previa: boolean; gerado: number; pago: number; pagoMes: number; saldo: number; meses: { mes: string; parte: number }[] }
+// Parceiro com participação em corretagem, zeragem e incentivo: as partes dele no mês e a posição até hoje.
+// livros e regrasGenial servem para a conta com custos e meses fechados (S72), feita junto com o BTG.
+type Receita = {
+  nome: string; corretoras: Corretora[]; corretagem: number; zeragem: number; incentivo: number; mes: number; gerado: number; pago: number; pagoMes: number; saldo: number
+  livros: LivroReceita[]; regrasGenial: RegraReceita[]
+}
 
 // Um por parceiro com regra em parceiros_receita (já dentro do filtro de corretora). Aqui uma falha não
 // esconde o bloco: é dinheiro a pagar, melhor a tela avisar do erro do que somar a menos.
@@ -52,6 +58,7 @@ async function participacoesReceita(regras: RegrasCorretora[], corretora: Corret
     return {
       nome, corretoras: dele.map(r => r.corretora), corretagem: res.mes.parteCorretagem, zeragem: res.mes.parteZeragem, incentivo: res.mes.parteIncentivo,
       mes: res.mes.total, gerado: res.gerado, pago, pagoMes: visiveis.filter(x => parseMes(x.mes_ref) === mesRef).reduce((s, x) => s + x.valor, 0), saldo: round2(res.gerado - pago),
+      livros, regrasGenial: livros.find(l => l.corretora === 'GENIAL')?.regras ?? [],
     }
   }))
 }
@@ -70,6 +77,7 @@ async function participacoesBtg(corretora: Corretora | null, mesRef: string, des
     return {
       nome: l.regra.nome, receita: doMes?.receita ?? 0, comissao: doMes?.comissao ?? 0, mes: doMes?.parte ?? 0, previa: !!doMes && !doMes.fechado,
       gerado, pago, pagoMes: visiveis.filter(x => parseMes(x.mes_ref) === mesRef).reduce((s, x) => s + x.valor, 0), saldo: round2(gerado - pago),
+      meses: l.meses.map(m => ({ mes: m.mes, parte: m.parte })),
     }
   }))
 }
@@ -83,7 +91,7 @@ export async function VisaoGeral({ parceiros, corretora, mesRef, verBtg, regras 
   const inicioDaReceita = (nome: string) => inicioDasRegras(regrasDoParceiroPorCorretora(regrasTodas, nome).flatMap(r => r.regras))
   const rem = comissionados.length ? await remuneracaoDaEquipe() : null
   const doFiltro = (c: string) => !corretora || c === corretora
-  const [porConta, btg, receitas] = await Promise.all([
+  const [porConta, btg, receitas, custos] = await Promise.all([
     Promise.all(comissionados.map(async (p): Promise<LinhaComissionado> => {
       const pessoa = rem ? pessoaNoModelo(rem, p.nome) : null
       if (rem && pessoa) {
@@ -110,6 +118,7 @@ export async function VisaoGeral({ parceiros, corretora, mesRef, verBtg, regras 
     })),
     verBtg && (!corretora || corretora === 'BTG') ? participacoesBtg(corretora, mesRef, inicioDaReceita) : Promise.resolve([] as Btg[]),
     participacoesReceita(regras, corretora, mesRef),
+    custosDosParceiros(),
   ])
   // Cada parceiro tem uma conta só, na primeira linha em que aparece (comissionado, depois participação na
   // receita, depois BTG): os pagamentos dele abatem nela, então o que gerou nos outros blocos entra no gerado
@@ -122,17 +131,27 @@ export async function VisaoGeral({ parceiros, corretora, mesRef, verBtg, regras 
     const extra = round2((receitaDe(l.nome)?.gerado ?? 0) + (btgDe(l.nome)?.gerado ?? 0))
     return extra ? { ...l, geradoTotal: round2(l.geradoTotal + extra), saldo: round2(l.saldo + extra) } : l
   })
+  // Participação na receita: a conta de cada mês com o BTG junto, os custos do escritório e os meses fechados
+  // no valor pago (S72). Sem custo e sem fechamento, é a soma de sempre (receita + BTG).
   const linhasReceita = receitas.map(r => {
     const junto = comissionado(r.nome)
-    const doBtg = junto ? 0 : btgDe(r.nome)?.gerado ?? 0
-    return { ...r, junto, doBtg, gerado: round2(r.gerado + doBtg), saldo: round2(r.saldo + doBtg) }
+    const b = junto ? null : btgDe(r.nome) ?? null
+    const contasR = contasDoParceiro({ parceiro: r.nome, livros: r.livros, regrasGenial: r.regrasGenial, btg: b?.meses ?? [], custos, meses: [mesRef] })
+    const contaMes = contasR.get(mesRef)
+    const gerado = geradoDasContas(contasR)
+    return {
+      ...r, junto, doBtg: b?.gerado ?? 0, doBtgMes: b?.mes ?? 0, mes: contaMes?.total ?? round2(r.mes + (b?.mes ?? 0)),
+      notaMes: contaMes ? notaDoMes(contaMes, r0) : null, fechado: !!contaMes?.fechado, gerado, saldo: round2(gerado - r.pago),
+    }
   })
   const linhasBtg = btg.map(b => ({ ...b, junto: comissionado(b.nome) ? 'Comissionados' : receitaDe(b.nome) ? 'Participação na receita' : null }))
   // as linhas que carregam o pago e o saldo de cada parceiro, uma por parceiro
   const contas = [...linhas, ...linhasReceita.filter(r => !r.junto), ...linhasBtg.filter(b => !b.junto)]
   const soma = (f: (l: (typeof linhas)[number]) => number) => linhas.reduce((s, l) => s + f(l), 0)
   const comissaoMes = soma(l => l.comissaoMes)
-  const receitaMes = round2(receitas.reduce((s, r) => s + r.mes, 0) + btg.reduce((s, b) => s + b.mes, 0))
+  // o BTG de quem tem participação na receita já está no "A receber" da linha dele
+  const btgNaReceita = (nome: string) => linhasReceita.some(r => !r.junto && mesmo(r.nome, nome))
+  const receitaMes = round2(linhasReceita.reduce((s, r) => s + r.mes, 0) + btg.filter(b => !btgNaReceita(b.nome)).reduce((s, b) => s + b.mes, 0))
   const pagoMes = contas.reduce((s, c) => s + c.pagoMes, 0)
   // quem tem a receber não é compensado por quem recebeu a mais: são pessoas diferentes
   const aPagar = contas.reduce((s, c) => s + Math.max(0, c.saldo), 0)
@@ -175,7 +194,8 @@ export async function VisaoGeral({ parceiros, corretora, mesRef, verBtg, regras 
     }),
     ...linhasReceita.filter(r => !r.junto).map(r => {
       const doBtg = doMesNoBtg(r.nome)
-      return { nome: r.nome, grupo: 'parceiro', tipo: 'Participação na receita', mes: round2(r.mes + doBtg), nota: doBtg ? `inclui ${r0(doBtg)} do BTG${previaDe(r.nome) ? ' (prévia)' : ''}` : '', saldo: r.saldo }
+      const nota = r.notaMes ?? (doBtg ? `inclui ${r0(doBtg)} do BTG${previaDe(r.nome) ? ' (prévia)' : ''}` : '')
+      return { nome: r.nome, grupo: 'parceiro', tipo: 'Participação na receita', mes: r.mes, nota, saldo: r.saldo }
     }),
     ...linhasBtg.filter(b => !b.junto).map(b => ({ nome: b.nome, grupo: 'parceiro', tipo: 'Participação na comissão do BTG', mes: b.mes, nota: previaDe(b.nome) ? 'prévia' : '', saldo: b.saldo })),
   ]
@@ -362,7 +382,10 @@ export async function VisaoGeral({ parceiros, corretora, mesRef, verBtg, regras 
                       <td className={cn('num col-p2', !r.corretagem && 'subtle')}>{r0(r.corretagem)}</td>
                       <td className={cn('num col-p2', !r.zeragem && 'subtle')}>{r0(r.zeragem)}</td>
                       <td className={cn('num col-p2', !r.incentivo && 'subtle')}>{r0(r.incentivo)}</td>
-                      <td className={cn('num font-semibold', !r.mes && 'subtle')}>{r0(r.mes)}</td>
+                      <td className={cn('num font-semibold', !r.mes && 'subtle')}>
+                        {r0(r.mes)}
+                        {r.notaMes && <span className="block text-label font-normal text-fg-subtle">{r.fechado ? 'fechado no valor pago' : r.notaMes}</span>}
+                      </td>
                       <td className="num col-p3" title={r.doBtg ? `Inclui ${r0(r.doBtg)} da participação dele na comissão do BTG` : undefined}>{r0(r.gerado)}</td>
                       <td className={cn('num col-p3', junto && 'subtle')} title={junto ? 'Os pagamentos dele estão na linha de Comissionados' : undefined}>{junto ? TRACO : r0(r.pago)}</td>
                       <td className={cn('num font-semibold', junto || !r.saldo ? 'subtle' : r.saldo < 0 && 'text-warn')} title={junto ? 'Somado ao saldo dele em Comissionados' : undefined}>{junto ? TRACO : r0(r.saldo)}</td>

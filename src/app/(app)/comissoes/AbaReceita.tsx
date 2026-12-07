@@ -5,6 +5,8 @@ import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { comissaoPagamentos } from '@/lib/gestao/consultas'
 import { participacaoReceita, repasseBtgMensal, type RegrasCorretora } from '@/lib/gestao/consultasParticipacao'
+import { custosDosParceiros } from '@/lib/gestao/consultasCustosParceiros'
+import { contasDoParceiro, geradoDasContas, notaDoMes } from '@/lib/gestao/custosParceiros'
 import { inicioDasRegras, pctComum, planilhaReceita, resumirReceita, textoDaRegraCom, TOTAIS_VAZIOS } from '@/lib/gestao/participacao'
 import { nomeArquivoExtrato, rotuloCorretora } from '@/lib/gestao/extrato'
 import { mesAtual, mesCurto, mesLongo, parseMes, somarMeses } from '@/lib/gestao/meses'
@@ -21,6 +23,7 @@ import { TabelaReceitaParceiro } from '@/components/gestao/TabelaReceitaParceiro
 import { ExtratoAcoes } from './ExtratoAcoes'
 import { alemDoLimite, fonteKpi, hrefComissoes, listaDireita, pagamentosDoFiltro, round2, type FiltroAba } from './comum'
 import { MostrarMais } from './MostrarMais'
+import { CustosDoMes } from './CustosDoMes'
 import { RecolheNoCelular } from '@/components/ui/RecolheNoCelular'
 
 const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
@@ -46,8 +49,14 @@ export async function AbaReceita({ parceiro, corretora, mesRef, regras, admin, b
   const btgPorMes = new Map((repasse?.meses ?? []).map(m => [m.mes, m.parte]))
   const btgMes = btgPorMes.get(mesRef) ?? 0
   const geradoBtg = round2((repasse?.meses ?? []).reduce((s, m) => s + m.parte, 0))
-  const gerado = round2(res.gerado + geradoBtg)
-  const totalMes = round2(t.total + btgMes)
+  // custos do escritório e meses fechados no valor pago (S72): a conta de cada mês, com o BTG junto
+  const custos = await custosDosParceiros()
+  const contas = contasDoParceiro({ parceiro, livros, regrasGenial: livros.find(l => l.corretora === 'GENIAL')?.regras ?? [], btg: (repasse?.meses ?? []).map(m => ({ mes: m.mes, parte: m.parte })), custos, meses: [mesRef] })
+  const contaMes = contas.get(mesRef)
+  const gerado = geradoDasContas(contas)
+  const totalMes = contaMes?.total ?? round2(t.total + btgMes)
+  const notaMes = contaMes ? notaDoMes(contaMes, fmtBRL2) : null
+  const comAjuste = [...contas.values()].some(c => c.fechado || c.comCustos)
   const saldo = round2(gerado - pago)
   const antesDoInicio = mesRef < inicio
   // mês corrente: os lotes vão até o último dia importado
@@ -116,7 +125,9 @@ export async function AbaReceita({ parceiro, corretora, mesRef, regras, admin, b
           classe) e a divisão por corretagem, zeragem e incentivo desce para um recolhido logo abaixo */}
       <KpiRow cols={6}>
         <KpiCard destaque label={`A receber de ${mes}`} value={fmtBRL2(totalMes)} valueClassName={fonteKpi(fmtBRL2(totalMes))}
-          sub={`${corrente ? (ultima ? `parcial · lotes até ${ddmm(ultima)}` : 'parcial · sem lotes no mês ainda') : 'corretagem, zeragem e incentivo'}${btgMes > 0 ? ` · inclui ${fmtBRL2(btgMes)} do BTG` : ''}`} />
+          sub={notaMes
+            ? `${notaMes}${!contaMes?.fechado && btgMes > 0 ? ` · inclui ${fmtBRL2(btgMes)} do BTG` : ''}`
+            : `${corrente ? (ultima ? `parcial · lotes até ${ddmm(ultima)}` : 'parcial · sem lotes no mês ainda') : 'corretagem, zeragem e incentivo'}${btgMes > 0 ? ` · inclui ${fmtBRL2(btgMes)} do BTG` : ''}`} />
         <KpiCard className="md:order-4" label="Saldo a pagar" value={fmtBRL2(saldo)} valueClassName={fonteKpi(fmtBRL2(saldo))} tone={saldo < 0 ? 'warn' : 'neutral'}
           sub={saldo < 0 ? 'pago acima do gerado até hoje' : `gerado ${fmtBRL2(gerado)} menos pago ${fmtBRL2(pago)}`} />
         {divisao.map((d, i) => <KpiCard key={d.label} className={cn('max-md:hidden!', i < 3 ? 'md:order-1' : 'md:order-5')} label={d.label} value={d.valor} valueClassName={d.dinheiro ? fonteKpi(d.valor) : undefined} sub={d.sub} />)}
@@ -131,6 +142,8 @@ export async function AbaReceita({ parceiro, corretora, mesRef, regras, admin, b
           ))}
         </dl>
       </Recolhido>
+
+      {contaMes && <CustosDoMes conta={contaMes} parceiro={parceiro} />}
 
       <Panel title={`De onde vem o valor de ${mesLongo(mesRef)}`}
         subtitle={<>O que cada cliente de {parceiro} gerou no mês e quanto disso vai para ele.<span className="max-md:hidden"> Corretagem e zeragem são as do sistema, antes do repasse da corretora e de impostos; o incentivo é o da tela Incentivo{corrente ? ' e pode subir até o fim do mês, conforme os pontos' : ''}.</span></>}
@@ -160,7 +173,7 @@ export async function AbaReceita({ parceiro, corretora, mesRef, regras, admin, b
             <thead>
               <tr>
                 <th>Mês</th><th className="num col-p3">Giraram</th><th className="num col-p2">Lotes</th><th className="num col-p2">Corretagem</th><th className="num col-p2">Zeragem</th>
-                <th className="num col-p2">Incentivo</th>{geradoBtg > 0 && <th className="num col-p2">BTG</th>}<th className="num">A receber</th><th className="num">Pago</th><th className="num">Falta pagar</th>
+                <th className="num col-p2">Incentivo</th>{geradoBtg > 0 && <th className="num col-p2">BTG</th>}{comAjuste && <th className="num col-p2">Custos</th>}<th className="num">A receber</th><th className="num">Pago</th><th className="num">Falta pagar</th>
               </tr>
             </thead>
             <tbody>
@@ -168,7 +181,10 @@ export async function AbaReceita({ parceiro, corretora, mesRef, regras, admin, b
                 const x = porMes.get(m) ?? TOTAIS_VAZIOS
                 const pg = pagoPorMes.get(m) ?? 0
                 const doBtg = btgPorMes.get(m) ?? 0
-                const total = round2(x.total + doBtg)
+                const conta = contas.get(m)
+                const total = conta?.total ?? round2(x.total + doBtg)
+                // o que os custos ou o fechamento tiraram da conta pela regra (negativo)
+                const ajuste = conta ? round2(conta.total - conta.bruto) : 0
                 const falta = round2(total - pg)
                 return (
                   <tr key={m} className={cn(m === mesRef && 'md:bg-accent-soft')}>
@@ -179,6 +195,12 @@ export async function AbaReceita({ parceiro, corretora, mesRef, regras, admin, b
                     <td className={cn('num col-p2', !x.parteZeragem && 'subtle')}>{r0(x.parteZeragem)}</td>
                     <td className={cn('num col-p2', !x.parteIncentivo && 'subtle')}>{r0(x.parteIncentivo)}</td>
                     {geradoBtg > 0 && <td className={cn('num col-p2 cel-sub', !doBtg && 'subtle vazio')} data-rotulo="inclui">{r0(doBtg)}<span className="md:hidden"> do BTG</span></td>}
+                    {comAjuste && (
+                      <td className={cn('num col-p2 cel-sub', !ajuste && 'subtle vazio')} data-rotulo={conta?.fechado ? 'fechado' : 'custos'}
+                        title={conta?.fechado ? 'mês fechado no valor pago' : conta?.comCustos ? 'custos do escritório' : undefined}>
+                        {r0(ajuste)}{conta?.fechado && <span className="ml-1 text-label text-fg-subtle max-md:hidden">fechado</span>}
+                      </td>
+                    )}
                     <td className={cn('num cel-valor font-medium', !total && 'subtle')}><span className={cn(!total && 'max-md:text-fg-subtle')}>{r0(total)}</span></td>
                     <td className={cn('num cel-sub', !pg && 'subtle vazio')} data-rotulo="pago">{r0(pg)}</td>
                     <td className={cn('num cel-sub font-medium max-md:font-normal', falta < 0 ? 'text-warn' : !falta && 'subtle vazio')} data-rotulo={falta < 0 ? 'pago\u00a0a\u00a0mais' : 'falta\u00a0pagar'} title={falta < 0 ? 'pago acima do valor do mês' : undefined}>
@@ -197,6 +219,7 @@ export async function AbaReceita({ parceiro, corretora, mesRef, regras, admin, b
                   <td className="num col-p2 cel-sub" data-rotulo="zeragem">{r0(round2(res.porMes.reduce((s, x) => s + x.t.parteZeragem, 0)))}</td>
                   <td className="num col-p2 cel-sub" data-rotulo="incentivo">{r0(round2(res.porMes.reduce((s, x) => s + x.t.parteIncentivo, 0)))}</td>
                   {geradoBtg > 0 && <td className="num col-p2 cel-sub" data-rotulo="BTG">{r0(geradoBtg)}</td>}
+                  {comAjuste && <td className="num col-p2 cel-sub" data-rotulo="custos">{r0(round2([...contas.values()].reduce((s, c) => s + c.total - c.bruto, 0)))}</td>}
                   <td className="num cel-valor">{r0(gerado)}</td>
                   <td className={cn('num cel-sub', !pagoNaJanela && 'vazio')} data-rotulo="pago">{r0(pagoNaJanela)}</td>
                   <td className={cn('num cel-sub', gerado - pagoNaJanela < 0 && 'text-warn', !round2(gerado - pagoNaJanela) && 'vazio')} data-rotulo={'falta\u00a0pagar'}>{r0(round2(gerado - pagoNaJanela))}</td>
@@ -220,6 +243,9 @@ export async function AbaReceita({ parceiro, corretora, mesRef, regras, admin, b
           {temFicha && <li>Cliente com lista de parceiros na ficha: {parceiro} leva o percentual dele na lista, sobre a corretagem e a zeragem do cliente em qualquer código nosso (e sobre o incentivo, quando a regra dele tem incentivo). Esse cliente deixa de contar pelo código do assessor.</li>}
           <li>Entra o que foi operado enquanto a conta estava no código do parceiro. Corretagem = lotes × tarifa; zeragem = contratos zerados × o valor da zeragem.</li>
           <li>Incentivo = o que a corretora paga pelo cliente no mês, pela faixa de pontos. Enquanto o mês não fecha, o valor é parcial.</li>
+          {custos.pcts.some(p => p.corretora === 'GENIAL') && livros.some(l => l.corretora === 'GENIAL') && (
+            <li>Na Genial, desde {mesLongo(custos.pcts.filter(p => p.corretora === 'GENIAL').map(p => p.vigencia).sort()[0])}, a parte na corretagem e na zeragem paga os custos do escritório (percentuais e a plataforma do mês, lançada em Pagamentos e regras) antes do repasse; o incentivo entra por inteiro. Mês fechado no valor pago vale o valor fechado.</li>
+          )}
           <li>Os percentuais ficam em Parâmetros (Parceiros com participação na receita) e o código do parceiro, em Parâmetros › Assessores. A lista de parceiros de um cliente fica na ficha dele (Editar › Parceiros do cliente). Pagamentos são lançados na aba Pagamentos e regras.</li>
         </ul>
       </Panel>

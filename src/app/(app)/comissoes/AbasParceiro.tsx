@@ -26,6 +26,9 @@ import { TabelaExtrato } from '@/components/gestao/TabelaExtrato'
 import { ExtratoAcoes } from './ExtratoAcoes'
 import { PagamentosComissao } from './PagamentosComissao'
 import { RegrasComissao } from './RegrasComissao'
+import { CustosDoParceiro } from './CustosDoParceiro'
+import { custosDosParceiros } from '@/lib/gestao/consultasCustosParceiros'
+import { pctsDoMes } from '@/lib/gestao/custosParceiros'
 import { MostrarMais } from './MostrarMais'
 import { RecolheNoCelular } from '@/components/ui/RecolheNoCelular'
 import { SeloLista } from './SeloLista'
@@ -98,7 +101,13 @@ export async function AbaExtrato({ parceiro, corretora, mesRef }: FiltroAba) {
 // corretora. Quem só recebe assim não tem regra por conta: o bloco de regras de abertura e ativação some.
 // btg = a regra do mesmo parceiro na divisão da comissão do BTG (repasse_parceiros), quando ele tem.
 export async function AbaPagamentos({ parceiro, admin, comissionado = true, receita = [], btg = null }: { parceiro: string; admin: boolean; comissionado?: boolean; receita?: RegrasCorretora[]; btg?: ParceiroRepasse | null }) {
-  const [pagamentos, regras] = await Promise.all([comissaoPagamentos(parceiro), comissaoRegras(parceiro)])
+  const naGenial = receita.some(r => r.corretora === 'GENIAL')
+  const [pagamentos, regras, custos] = await Promise.all([comissaoPagamentos(parceiro), comissaoRegras(parceiro), naGenial ? custosDosParceiros() : Promise.resolve(null)])
+  const mes = mesAtual()
+  // os percentuais em vigor neste mês; antes da primeira vigência, os que vão começar
+  const primeira = custos?.pcts.filter(p => p.corretora === 'GENIAL').map(p => p.vigencia).sort()[0] ?? mes
+  const pcts = custos ? pctsDoMes(custos.pcts, 'GENIAL', mes < primeira ? primeira : mes) : []
+  const doParceiro = (n: string) => normTexto(n) === normTexto(parceiro)
   const prazo = regras[0]?.prazo_ativacao_dias ?? 60
   const mesesReativacao = regras[0]?.reativacao_meses ?? 4
   // regras por conta: para o comissionado, para quem já tem alguma e para quem não recebe de outro jeito
@@ -110,6 +119,11 @@ export async function AbaPagamentos({ parceiro, admin, comissionado = true, rece
         <PagamentosComissao parceiro={parceiro} pagamentos={pagamentos} admin={admin} />
         {porConta && <RegrasComissao parceiro={parceiro} regras={regras} admin={admin} />}
       </div>
+      {custos && (
+        <CustosDoParceiro parceiro={parceiro} pcts={pcts} vigencia={pcts[0]?.vigencia ?? null} admin={admin} instalado={custos.instalado} mesAtual={mes}
+          doMes={custos.doMes.filter(c => doParceiro(c.parceiro) && c.corretora === 'GENIAL').sort((a, b) => b.mes.localeCompare(a.mes))}
+          fechados={custos.fechamentos.filter(f => doParceiro(f.parceiro)).sort((a, b) => b.mes.localeCompare(a.mes))} />
+      )}
       {(receita.length > 0 || btg) && (
         <RecolheNoCelular titulo="Regra de participação">
         <Panel title={<span className="max-md:hidden">Regra de participação</span>} subtitle={`O que ${parceiro} recebe sobre o que os clientes dele geram. O valor de cada mês e o saldo estão na aba Resumo.`}>

@@ -146,7 +146,7 @@ export async function AbaReceita({ parceiro, corretora, mesRef, regras, admin, b
       {contaMes && <CustosDoMes conta={contaMes} parceiro={parceiro} />}
 
       <Panel title={`De onde vem o valor de ${mesLongo(mesRef)}`}
-        subtitle={<>O que cada cliente de {parceiro} gerou no mês e quanto disso vai para ele.<span className="max-md:hidden"> Corretagem e zeragem são as do sistema, antes do repasse da corretora e de impostos; o incentivo é o da tela Incentivo{corrente ? ' e pode subir até o fim do mês, conforme os pontos' : ''}.</span></>}
+        subtitle={<>O que cada cliente de {parceiro} gerou no mês e quanto disso vai para ele{contaMes?.fechado ? ' pela regra; o mês foi fechado no valor pago (acima)' : contaMes?.comCustos ? ' antes dos custos do escritório (a conta do líquido está acima)' : ''}.<span className="max-md:hidden"> Corretagem e zeragem são as do sistema, antes do repasse da corretora e de impostos; o incentivo é o da tela Incentivo{corrente ? ' e pode subir até o fim do mês, conforme os pontos' : ''}.</span></>}
         action={<ExtratoAcoes matriz={planilhaReceita(res.linhas.map(c => ({ ...c, corretora: rotuloCorretora(c.corretora) })), variasCorretoras)}
           nomeArquivo={nomeArquivoExtrato(parceiro, mesRef, corretora).replace(/^extrato-/, 'participacao-')} aba="Participação" hrefImpressao={hrefImpressao} />}>
         <MostrarMais total={res.linhas.length}>

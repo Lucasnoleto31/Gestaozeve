@@ -12,7 +12,7 @@
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
 import { Alert } from '@/components/ui/Alert'
-import { RESULTADOS_DO_CONTATO, type ResultadoDoContato } from '@/lib/gestao/origens'
+import { resultadosParaEscolher, type ResultadoDoContato } from '@/lib/gestao/origens'
 import { atalhosDeRetorno } from '@/lib/gestao/chamarHoje'
 import { diaComSemana } from '@/lib/gestao/contatos'
 
@@ -22,16 +22,17 @@ export const TIRANDO_RETORNO = 'tirar-retorno'
 
 const LINK = 'link mt-3 text-label disabled:opacity-60 max-md:inline-flex max-md:min-h-11 max-md:items-center'
 
-export function OpcoesDeResultado({ vazio }: { vazio: string }) {
+// `comRespondeu`: o código "Respondeu" (S73) já está no banco
+export function OpcoesDeResultado({ vazio, comRespondeu = false }: { vazio: string; comRespondeu?: boolean }) {
   return (
     <>
       <option value="">{vazio}</option>
-      {RESULTADOS_DO_CONTATO.map(r => <option key={r.codigo} value={r.codigo}>{r.rotulo}</option>)}
+      {resultadosParaEscolher(comRespondeu).map(r => <option key={r.codigo} value={r.codigo}>{r.rotulo}</option>)}
     </>
   )
 }
 
-export function JanelaDoResultado({ aberta, nome, contato, atual, gravando, erro, onEscolher, onFechar, retorno }: {
+export function JanelaDoResultado({ aberta, nome, contato, atual, gravando, erro, onEscolher, onFechar, retorno, comRespondeu = false }: {
   aberta: boolean
   nome?: string                        // o cliente (subtítulo)
   contato?: string | null              // o dia do contato que recebe o resultado
@@ -42,6 +43,7 @@ export function JanelaDoResultado({ aberta, nome, contato, atual, gravando, erro
   onFechar: () => void
   // "Chamar de novo": só na lista da Ativação. `atual` = o retorno combinado que está valendo
   retorno?: { atual: string | null; hoje: string; onEscolher: (dia: string | null) => void }
+  comRespondeu?: boolean               // o código "Respondeu" (S73) já está no banco
 }) {
   const ocupada = gravando != null
   return (
@@ -50,7 +52,7 @@ export function JanelaDoResultado({ aberta, nome, contato, atual, gravando, erro
       {erro && <Alert tone="danger" className="mb-3">{erro}</Alert>}
       {contato && <p className="mb-3 text-label text-fg-muted">Contato de {diaComSemana(contato)}. Um toque grava.</p>}
       <div className="flex flex-col gap-2">
-        {RESULTADOS_DO_CONTATO.map(r => {
+        {resultadosParaEscolher(comRespondeu, atual).map(r => {
           const escolhido = atual === r.codigo
           return (
             // o resultado que o contato já tem fica na tinta; tocar nele só fecha a janela

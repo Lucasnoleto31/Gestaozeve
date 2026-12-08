@@ -151,7 +151,7 @@ export default async function AtivacaoPage({ params, searchParams }: { params: P
             )}
             filtro={filtro} opcoes={opcoes} ativacaoNoEndereco={noEndereco} atendentes={lista.atendentes}
             situacaoInicial={situacaoAtivacao(q.situacao)} buscaInicial={q.busca ?? ''} grupoInicial={grupoAtivacao(q.grupo)} semPerdido={lista.semS63}
-            automacaoAte={automacaoAte} lidaAs={horaBrasil(new Date())} semApoio={lista.semApoio} comResultado={!lista.semS69}
+            automacaoAte={automacaoAte} lidaAs={horaBrasil(new Date())} semApoio={lista.semApoio} comResultado={!lista.semS69} comRespondeu={!lista.semS73}
             etapas={lista.etapas} etapaInicial={etapaDoFiltro(q.etapa, lista.etapas)}
           />
         )}

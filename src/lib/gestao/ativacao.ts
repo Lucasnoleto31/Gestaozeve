@@ -14,6 +14,7 @@ import { diasEntre, somarDias, somarMeses, type MesRef } from './meses'
 import { momentoDoCliente, type ClienteDoMomento } from './momentoCliente'
 import { diasAteOGiro, type DiasAteOGiro, type PrimeiroGiroDoCliente } from './diasAteOGiro'
 import { mediana, type MarcaDeEtapa } from './etapas'
+import { SEM_CADENCIA, cadenciaDaRodada, type Tentativa } from './cadencia'
 import type { ResultadoDoContato } from './origens'
 import type { ClienteRow } from './tipos'
 
@@ -77,10 +78,15 @@ export type LinhaParaChamar = {
   // As etapas de entrada (S70): as marcas do cliente nas etapas manuais, só de quem nunca operou (vazio sem a S70
   // e para quem parou). Informação ao lado: nenhuma regra da lista lê isto. A etapa sai de etapas.ts.
   etapasMarcadas: MarcaDeEtapa[]
+  // A cadência de não resposta (S73, cadencia.ts): quantas tentativas sem resposta seguidas há no fim da rodada e
+  // a última tentativa (contato com resultado). Sem a S73, 0 e null: a lista fica como era.
+  semResposta: number
+  ultimaTentativa: Tentativa | null
 }
 export const CAMPOS_PARA_CHAMAR = [
   'cliente_id', 'nome', 'telefone', 'tipo', 'data_migracao', 'ultimo_giro', 'dias_sem_giro', 'ativador', 'contatos', 'ultimoContato',
   'primeiroContato', 'proximo', 'foraUltimo', 'foraOnde', 'foraContatos', 'resultado', 'resultadoEm', 'ultimoId', 'ultimoResultado', 'etapasMarcadas',
+  'semResposta', 'ultimaTentativa',
 ] as const satisfies readonly (keyof LinhaParaChamar)[]
 
 // ── Contatos da rodada ──────────────────────────────────────────────────────
@@ -139,7 +145,8 @@ export function primeiroContatoDaRodada(tipo: TipoNaLista, ultimoGiro: string | 
 // que foi informado por último e, no mesmo dia, o do contato mais novo. Um contato posterior sem resultado
 // não apaga o resultado. O que a regra faz com ele está em chamarHoje.ts (quandoChamar).
 // `contatos` = os contatos do cliente na corretora, na ordem em que foram gravados.
-export type ContatoComResultado = { id: string; data: string; resultado: ResultadoDoContato | null; resultadoEm: string | null }
+// `criadoEm` (created_at): o instante da gravação, para a cadência dizer a hora da última tentativa (S73)
+export type ContatoComResultado = { id: string; data: string; resultado: ResultadoDoContato | null; resultadoEm: string | null; criadoEm?: string | null }
 export type ResultadoDaRodada = Pick<LinhaParaChamar, 'resultado' | 'resultadoEm' | 'ultimoId' | 'ultimoResultado'>
 
 export function resultadoDaRodada(tipo: TipoNaLista, ultimoGiro: string | null, contatos: readonly ContatoComResultado[], mes?: string | null): ResultadoDaRodada {
@@ -273,9 +280,11 @@ export type ExtrasDaLista = {
   deFora?: ReadonlyMap<string, readonly ContatoDeFora[]>      // cliente_id → contatos na outra corretora e pelo lead
   resultados?: ReadonlyMap<string, readonly ContatoComResultado[]>   // cliente_id → os contatos daqui com o resultado (S69); sem ela, não vem
   etapas?: ReadonlyMap<string, readonly MarcaDeEtapa[]>       // cliente_id → as marcas nas etapas de entrada (S70); sem ela, não vem
-  // S73: quem está em queda entra na lista, com a rodada no mês de referência (`mes`, o dia 1º). Sem a S73, fica de fora.
+  // S73: quem está em queda entra na lista, com a rodada no mês de referência (`mes`, o dia 1º), e cada linha
+  // leva a cadência de não resposta (`cadencia`). Sem a S73, nem um nem outro.
   comQueda?: boolean
   mes?: string | null
+  cadencia?: boolean
 }
 
 // A lista inteira de uma corretora: "Para chamar" = quem está na lista menos as marcas que valem (na ordem
@@ -305,11 +314,13 @@ export function montarParaChamar(
       const retorno = extras.retornos?.get(c.cliente_id)?.slice(0, 10) ?? null
       const corte = corteDaRodada(tipo, c.ultimo_giro, mes)
       const deOutraRodada = retorno != null && corte != null && retorno <= corte
+      const comResultado = extras.resultados?.get(c.cliente_id) ?? []
       paraChamar.push({
         ...comum, ativador: limpo(c.ativador), primeiroContato: primeiroContatoDaRodada(tipo, c.ultimo_giro, datas, mes),
         proximo: deOutraRodada ? null : retorno, foraUltimo: fora?.data ?? null, foraOnde: fora?.onde ?? null, foraContatos: fora?.contatos ?? 0,
-        ...resultadoDaRodada(tipo, c.ultimo_giro, extras.resultados?.get(c.cliente_id) ?? [], mes),
+        ...resultadoDaRodada(tipo, c.ultimo_giro, comResultado, mes),
         etapasMarcadas: tipo === 'nunca' ? [...(extras.etapas?.get(c.cliente_id) ?? [])] : [],
+        ...(extras.cadencia ? cadenciaDaRodada(comResultado, corte) : SEM_CADENCIA),
       })
     }
   }

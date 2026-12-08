@@ -194,14 +194,14 @@ const base = cache(async (corretora: Corretora, mesPadrao: string) => {
     resultados = new Map()
     for (const c of daqui) {
       if (!c.id) continue
-      const x = resultados.get(c.cliente_id), contato = { id: c.id, data: c.data, resultado: c.resultado, resultadoEm: c.resultadoEm }
+      const x = resultados.get(c.cliente_id), contato = { id: c.id, data: c.data, resultado: c.resultado, resultadoEm: c.resultadoEm, criadoEm: c.created_at }
       if (x) x.push(contato); else resultados.set(c.cliente_id, [contato])
     }
   }
   const comEtapas = etapas.estado === 'ok' ? etapas.dados : null
   return {
     ...montarParaChamar(clientes, datasPorCliente(daqui), marcas.marcas, {
-      retornos: retornos.dados, deFora, resultados, etapas: comEtapas?.marcas, comQueda: s73, mes: mesPadrao,
+      retornos: retornos.dados, deFora, resultados, etapas: comEtapas?.marcas, comQueda: s73, mes: mesPadrao, cadencia: s73,
     }), semS63: marcas.semS63, responsaveis, hoje: hojeIso(),
     semApoio: retornos.falhou || peloLead.falhou, semS69: lidos.semS69, semS73: !s73,
     registros: daqui.map<RegistroDeContato>(c => ({ nota: c.nota, criado_por_nome: c.criado_por_nome, created_at: c.created_at })),

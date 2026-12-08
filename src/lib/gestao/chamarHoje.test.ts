@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { LinhaParaChamar } from './ativacao'
 import {
-  APOIO_DO_GRUPO, CONTATOS_PARA_DECIDIR, DIAS_BASE_ANTIGA, DIAS_CONTA_NOVA, DIAS_PARA_DECIDIR, ROTULO_DO_GRUPO,
+  APOIO_DO_GRUPO, CONTATOS_PARA_DECIDIR, DIAS_BASE_ANTIGA, DIAS_CONTA_NOVA, DIAS_PARA_DECIDIR, ESPERA_DO_RESULTADO, ROTULO_DO_GRUPO,
   apoioDoGrupo, aposContatoNaLista, aposResultadoNaLista, atalhosDeRetorno, atendidoPorOutro, avisoDaAutomacao, contaNovaSemResponsavel, diasSemOperar, ehPessoa, esperaDepoisDe, estadoDaLinha, fraseDaLista, linhasNaTela,
   listaDe, naListaDe, numerosDaLista, ondeFoi, planoDaLista, quandoChamar, somarDiasUteis, textoChamarDeNovo, ultimoRegistroEmLote,
 } from './chamarHoje'
@@ -13,7 +13,7 @@ const HOJE = '2026-11-30'   // segunda-feira
 const linha = (p: Partial<LinhaParaChamar> = {}): LinhaParaChamar => ({
   cliente_id: 'a', nome: 'Cliente A', telefone: null, tipo: 'nunca', data_migracao: '2026-11-25', ultimo_giro: null, dias_sem_giro: null, ativador: null,
   contatos: 0, ultimoContato: null, primeiroContato: null, proximo: null, foraUltimo: null, foraOnde: null, foraContatos: 0,
-  resultado: null, resultadoEm: null, ultimoId: null, ultimoResultado: null, etapasMarcadas: [], ...p,
+  resultado: null, resultadoEm: null, ultimoId: null, ultimoResultado: null, etapasMarcadas: [], semResposta: 0, ultimaTentativa: null, ...p,
 })
 // com N contatos, o último em `ultimo`
 const chamado = (n: number, ultimo: string, p: Partial<LinhaParaChamar> = {}) => linha({ contatos: n, ultimoContato: ultimo, primeiroContato: somarDias(ultimo, -(n - 1)), ...p })
@@ -506,5 +506,80 @@ describe('em queda (S73) na lista de hoje', () => {
   it('os dias sem operar contam do último giro, e quem está em queda nunca é base antiga', () => {
     expect(diasSemOperar(queda(), HOJE)).toBe(3)
     expect(quandoChamar(queda(), HOJE).grupo).toBe('hoje')
+  })
+})
+
+describe('a cadência de não resposta (S73)', () => {
+  const H = '2026-12-08'   // terça-feira
+  // `n` tentativas sem resposta seguidas, a última em `dia` (o contato "c1", com o resultado)
+  const cad = (n: number, dia: string, p: Partial<LinhaParaChamar> = {}): Partial<LinhaParaChamar> => ({
+    contatos: n, ultimoContato: dia, primeiroContato: somarDias(dia, -7 * (n - 1)), resultado: 'sem_resposta', resultadoEm: dia, ultimoId: 'c1', ultimoResultado: 'sem_resposta',
+    semResposta: n, ultimaTentativa: { dia, em: `${dia}T13:14:00+00:00`, resultado: 'sem_resposta' }, ...p,
+  })
+  const avisos = (l: LinhaParaChamar, hoje: string, grupoNaTela: 'hoje' | 'chamados' | 'decidir') => estadoDaLinha(l, hoje, { grupoNaTela }).avisos.map(a => `${a.acao ?? a.tom}:${a.texto}`)
+
+  it('o dia é o da cadência, contado da última tentativa: vencido ou de hoje, Chamar hoje; futuro, Já chamados', () => {
+    // os do BTG com "sem resposta" de ter 01/12: 2ª tentativa, vencida desde sex 04/12
+    expect(quandoChamar(linha(cad(1, '2026-12-01')), H)).toMatchObject({ grupo: 'hoje', chamarEm: '2026-12-04', cadencia: 1 })
+    expect(quandoChamar(linha(cad(1, '2026-12-01')), '2026-12-03')).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-04' })
+    expect(quandoChamar(linha(cad(1, '2026-12-01')), '2026-12-04').grupo).toBe('hoje')
+    expect(quandoChamar(linha(cad(2, '2026-12-03')), H)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-10', cadencia: 2 })
+    expect(quandoChamar(linha(cad(3, '2026-12-03')), H).chamarEm).toBe('2026-12-17')
+    expect(quandoChamar(linha(cad(8, '2026-12-03')), H).chamarEm).toBe('2027-01-21')   // 8ª: 49 dias
+    expect(quandoChamar(linha(cad(1, '2026-12-03')), H).chamarEm).toBe('2026-12-07')   // dom 06/12 → seg
+    expect(numerosDaLista([linha(cad(1, '2026-12-01')), linha({ ...cad(2, '2026-12-03'), cliente_id: 'b' })], 'todos', H)).toMatchObject({ hoje: 1, chamados: 1 })
+    // sem a S73 (a linha chega sem cadência), o "sem resposta" segue a espera de sempre
+    expect(quandoChamar(linha(cad(2, '2026-12-03', { semResposta: 0, ultimaTentativa: null })), H)).toMatchObject({ grupo: 'hoje', chamarEm: '2026-12-08', cadencia: 0 })
+  })
+  it('quem está na cadência não vai para Para decidir pela contagem; o retorno combinado e "não quer operar" continuam mandando', () => {
+    // 6 tentativas sem resposta e 60 dias sem operar: sem a cadência seria Para decidir
+    expect(quandoChamar(parou(60, cad(6, '2026-12-03')), H)).toMatchObject({ grupo: 'chamados', chamarEm: '2027-01-07', cadencia: 6 })
+    expect(quandoChamar(parou(60, cad(6, '2026-12-03', { semResposta: 0, ultimaTentativa: null })), H).grupo).toBe('decidir')
+    expect(quandoChamar(linha(cad(2, '2026-12-03', { proximo: '2026-12-15' })), H)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-15', retorno: '2026-12-15', cadencia: 0 })
+    expect(quandoChamar(linha(cad(2, '2026-12-03', { proximo: '2026-12-07' })), H)).toMatchObject({ grupo: 'hoje', chamarEm: '2026-12-07', retorno: '2026-12-07', cadencia: 0 })
+    expect(quandoChamar(linha(cad(2, '2026-12-03', { resultado: 'nao_quer', ultimoResultado: 'nao_quer' })), H).grupo).toBe('decidir')
+  })
+  it('contato sem resultado (a automação) ou de fora depois da última tentativa não conta, mas segura o cliente pela espera de sempre', () => {
+    // a automação chamou na sex 04/12, o dia da 2ª: continua sendo a 2ª, e volta na qua 09/12 (3 dias úteis)
+    const automacao = linha(cad(1, '2026-12-01', { contatos: 2, ultimoContato: '2026-12-04', ultimoId: 'c2', ultimoResultado: null }))
+    expect(quandoChamar(automacao, H)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-09', cadencia: 1 })
+    expect(quandoChamar(automacao, '2026-12-09')).toMatchObject({ grupo: 'hoje', chamarEm: '2026-12-09', cadencia: 1 })
+    // no mesmo dia da tentativa não segura
+    expect(quandoChamar(linha(cad(1, '2026-12-01', { contatos: 2 })), H)).toMatchObject({ grupo: 'hoje', chamarEm: '2026-12-04' })
+    // a espera que acaba antes do dia da cadência não muda nada
+    expect(quandoChamar(linha(cad(3, '2026-12-01', { contatos: 4, ultimoContato: '2026-12-02' })), H)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-15', cadencia: 3 })
+    // o contato de fora também só segura
+    expect(quandoChamar(linha(cad(1, '2026-12-01', { foraUltimo: '2026-12-07', foraOnde: 'GENIAL', foraContatos: 1 })), H))
+      .toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-10', deFora: true, cadencia: 1 })
+  })
+  it('"Respondeu" sai da cadência: volta em 3 dias úteis (o detalhe, quando informado, tem a espera dele), ou no retorno combinado', () => {
+    expect(ESPERA_DO_RESULTADO.respondeu).toBe(3)
+    const respondeu = (r: NonNullable<LinhaParaChamar['resultado']>, p: Partial<LinhaParaChamar> = {}) =>
+      linha(cad(2, '2026-12-03', { resultado: r, ultimoResultado: r, semResposta: 0, ultimaTentativa: { dia: '2026-12-03', em: null, resultado: r }, ...p }))
+    expect(quandoChamar(respondeu('respondeu'), '2026-12-07')).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-08', cadencia: 0 })
+    expect(quandoChamar(respondeu('vai_operar'), '2026-12-04')).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-07', porResultado: 'vai_operar' })
+    expect(quandoChamar(respondeu('respondeu', { proximo: '2026-12-21' }), H)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-21', retorno: '2026-12-21' })
+  })
+  it('a linha diz qual tentativa vem; em Chamar hoje, a vencida fica em alerta com o dia', () => {
+    expect(avisos(linha(cad(1, '2026-12-01')), H, 'hoje')).toEqual(['alerta:tentativa 2 · venceu sex 04/12', 'resultado:sem resposta'])
+    expect(avisos(linha(cad(1, '2026-12-01')), '2026-12-04', 'hoje')).toEqual(['neutro:tentativa 2', 'resultado:sem resposta'])
+    expect(avisos(linha(cad(2, '2026-12-03')), H, 'chamados')).toEqual(['neutro:chamar de novo qui 10/12', 'neutro:tentativa 3', 'resultado:sem resposta'])
+    // com retorno combinado, a linha fala do retorno e não da tentativa
+    expect(avisos(linha(cad(2, '2026-12-03', { proximo: '2026-12-15' })), H, 'chamados')).toEqual(['neutro:retorno combinado: ter 15/12', 'resultado:sem resposta'])
+    for (const a of estadoDaLinha(linha(cad(1, '2026-12-01')), H, { grupoNaTela: 'hoje' }).avisos) if (!a.acao) expect(a.texto).not.toMatch(/hoje|sem resposta|\bfila\b/i)
+  })
+  it('a linha atualiza na hora: "não respondeu" soma uma tentativa e leva ao dia seguinte da cadência; "respondeu" zera; sem resultado só segura', () => {
+    const l = linha(cad(1, '2026-12-01'))
+    const naoRespondeu = aposContatoNaLista(l, H, 'sem_resposta', '2026-12-08T13:32:00Z')
+    expect(naoRespondeu).toMatchObject({ contatos: 2, semResposta: 2, ultimaTentativa: { dia: H, em: '2026-12-08T13:32:00Z', resultado: 'sem_resposta' } })
+    expect(quandoChamar(naoRespondeu, H)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-15', cadencia: 2 })
+    expect(textoChamarDeNovo(naoRespondeu, H)).toBe('Chamar de novo ter 15/12.')
+    const respondeu = aposContatoNaLista(l, H, 'respondeu')
+    expect(respondeu).toMatchObject({ semResposta: 0, resultado: 'respondeu', resultadoEm: H })
+    expect(quandoChamar(respondeu, H)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-11', cadencia: 0 })
+    expect(quandoChamar(aposContatoNaLista(l, H), H)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-11', cadencia: 1 })
+    // o resultado informado depois, no contato de hoje, vira a tentativa de hoje
+    const semResultado = linha(cad(1, '2026-12-01', { contatos: 2, ultimoContato: H, ultimoId: 'c2', ultimoResultado: null }))
+    expect(quandoChamar(aposResultadoNaLista(semResultado, 'sem_resposta', H), H)).toMatchObject({ grupo: 'chamados', chamarEm: '2026-12-15', cadencia: 2 })
   })
 })

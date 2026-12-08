@@ -192,7 +192,7 @@ function useFiltrosNoEndereco({ situacao, busca, grupo, etapa }: FiltrosDaLista,
 
 // A página remonta este componente quando o responsável do filtro ou o dia mudam (key): tudo o que é daqui
 // (ordem guardada, notas, o que foi feito) começa de novo com a lista nova.
-export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, hoje, mes, filtro, opcoes, ativacaoNoEndereco, atendentes, situacaoInicial, buscaInicial, grupoInicial, semPerdido, automacaoAte, lidaAs, semApoio, comResultado, etapas = null, etapaInicial = '' }: {
+export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, hoje, mes, filtro, opcoes, ativacaoNoEndereco, atendentes, situacaoInicial, buscaInicial, grupoInicial, semPerdido, automacaoAte, lidaAs, semApoio, comResultado, comRespondeu = false, etapas = null, etapaInicial = '' }: {
   linhas: Compacto<LinhaParaChamar>   // a lista de hoje de quem está no filtro (listaDe), em qualquer ordem
   ativadosNoMes: ReactNode            // o número do cartão "Ativados em <mês>": vem pronto do servidor e chega depois da lista
   corretora: Corretora
@@ -211,6 +211,7 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
   lidaAs: string                      // a hora de Brasília em que o servidor leu esta lista
   semApoio: boolean                   // os retornos combinados ou os contatos pelo lead não puderam ser lidos agora
   comResultado: boolean               // o resultado do contato (S69) está no banco; sem ele a linha fica como sempre foi
+  comRespondeu?: boolean              // o resultado "Respondeu" (S73) está no banco: entra no seletor e na janela do resultado
   etapas?: EtapaDeEntrada[] | null    // S70: as etapas manuais que valem na corretora, na ordem; null = sem a coluna, o filtro e a janela
   etapaInicial?: string               // o que veio em ?etapa=, já casado com as etapas (etapaDoFiltro)
 }) {
@@ -767,7 +768,7 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
                   <select className="field-sm w-full min-w-0 max-md:h-11 lg:max-2xl:min-w-[6.5rem] lg:max-2xl:flex-[1.5] 2xl:w-40 2xl:shrink-0"
                     aria-label="Resultado" value={resultados[l.cliente_id] ?? ''}
                     onChange={e => setResultados(x => ({ ...x, [l.cliente_id]: e.target.value }))}>
-                    <OpcoesDeResultado vazio="resultado (opcional)" />
+                    <OpcoesDeResultado vazio="resultado (opcional)" comRespondeu={comRespondeu} />
                   </select>
                 </div>
               ) : (
@@ -976,7 +977,7 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
       {/* S69, informar depois com um toque: o resultado do último contato da rodada e, embaixo, os atalhos de
           "Chamar de novo" (o retorno combinado que está valendo aparece ali, com o "tirar o retorno") */}
       <JanelaDoResultado aberta={!!informando} nome={informando?.nome} contato={informando?.ultimoContato} atual={linhaDaJanela?.ultimoResultado ?? null}
-        gravando={gravandoResultado} erro={erroResultado} onEscolher={informar} onFechar={() => setInformando(null)}
+        gravando={gravandoResultado} erro={erroResultado} onEscolher={informar} onFechar={() => setInformando(null)} comRespondeu={comRespondeu}
         retorno={{ atual: linhaDaJanela ? quandoChamar(linhaDaJanela, hoje).retorno : null, hoje, onEscolher: combinarRetorno }} />
 
       {/* S70: as etapas de entrada do cliente. Quem está na lista para chamar já tem conta e vínculo (migrou e

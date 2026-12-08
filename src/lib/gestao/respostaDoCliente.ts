@@ -20,7 +20,8 @@ export const ROTULO_NAO_INFORMADO = 'Não informado'
 // grupos que isso, ficam os 4 com mais contatos e os demais somam em "outros".
 export const MAX_COLUNAS_DE_RESPONSAVEL = 5
 
-// As linhas são sempre as mesmas oito (os sete resultados, na ordem da lista, e "Não informado"). As colunas
+// As linhas são sempre as mesmas oito (os sete resultados, na ordem da lista, e "Não informado"); "Respondeu"
+// (S73) só entra quando houve algum no mês, para o quadro ficar como era antes da S73. As colunas
 // são as de quem teve contato no mês: as pessoas primeiro (quem tem mais contatos na frente), depois "sem
 // responsável" e "não registrado", os mesmos grupos do resultado por responsável da aba.
 export function quadroDeRespostas(contatos: readonly ContatoDoMes[], maxColunas = MAX_COLUNAS_DE_RESPONSAVEL): QuadroDeRespostas {
@@ -51,8 +52,9 @@ export function quadroDeRespostas(contatos: readonly ContatoDoMes[], maxColunas 
     return { codigo, rotulo, porColuna, total: porColuna.reduce((a, b) => a + b, 0) }
   }
   const naoInformado = linha(null, ROTULO_NAO_INFORMADO)
+  const porResultado = RESULTADOS_DO_CONTATO.map(r => linha(r.codigo, r.rotulo)).filter(l => l.codigo !== 'respondeu' || l.total > 0)
   return {
-    colunas, linhas: [...RESULTADOS_DO_CONTATO.map(r => linha(r.codigo, r.rotulo)), naoInformado],
+    colunas, linhas: [...porResultado, naoInformado],
     total: contatos.length, informados: contatos.length - naoInformado.total,
   }
 }

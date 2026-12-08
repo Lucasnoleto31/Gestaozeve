@@ -21,6 +21,11 @@
 // em dois pontos, e só para quem tem resultado informado (antes da S69, ninguém): muda a espera até chamar de
 // novo, e "não quer operar" e "número incorreto" levam o cliente para Para decidir. O retorno combinado
 // continua mandando em tudo, e a contagem dos contatos da rodada não muda.
+// A cadência de não resposta (S73, pedido de 07/12/2026: "1ª tentativa sem resposta: próximo contato em 3
+// dias; 2ª: em 7 dias; 3ª: em 14 dias [...] e assim por diante, somando +7 dias"): quando a última tentativa
+// (contato com resultado) foi "sem resposta", o dia de chamar de novo é o da cadência (cadencia.ts), aqui e na
+// fila do dia. "A mesma data vale na aba Para chamar: quem está esperando a cadência sai de 'Chamar hoje' até
+// o dia dele, também para a automação." Sem a S73 as linhas chegam sem cadência e nada disso muda.
 // Só funções puras (testes em chamarHoje.test.ts); quem lê o banco é consultasAtivacao.ts.
 import { CORRETORA_LABEL, isCorretora, type Corretora } from '@/lib/corretoras'
 import { fmtNum } from '@/lib/format'
@@ -32,6 +37,7 @@ import {
   type GrupoDaLista, type LinhaParaChamar, type TipoNaLista,
 } from './ativacao'
 import { resultadoCurto, type ResultadoDoContato } from './origens'
+import { aposTentativa, diaDaCadencia } from './cadencia'
 
 // ── Os prazos ───────────────────────────────────────────────────────────────
 export const ESPERA_ATE_O_TERCEIRO = 3     // dias úteis entre um contato e o seguinte, até o terceiro contato
@@ -45,8 +51,10 @@ export const DIAS_BASE_ANTIGA: Record<TipoNaLista, number> = { nunca: 60, parou:
 // S69: a espera quando o contato tem resultado informado, em dias úteis contados do dia em que o resultado foi
 // informado. Quem respondeu que vai operar é chamado de novo logo, para conferir; a dúvida ou o problema, no
 // dia útil seguinte; quem está sem margem ou parou por prejuízo, só depois de duas semanas. "Sem resposta" e
-// o contato sem resultado ficam na espera de sempre (esperaDepoisDe, contada do último contato).
-export const ESPERA_DO_RESULTADO: Partial<Record<ResultadoDoContato, number>> = { vai_operar: 2, duvida: 1, sem_margem: 10, prejuizo: 10 }
+// o contato sem resultado ficam na espera de sempre (esperaDepoisDe, contada do último contato); com a S73,
+// "sem resposta" segue a cadência (quandoChamar). "Respondeu" (S73, sem detalhe): 3 dias úteis, como ficou no
+// resumo aprovado em 08/12 ("Ele volta a ser chamado em 3 dias úteis, ou no retorno que a Milena combinar").
+export const ESPERA_DO_RESULTADO: Partial<Record<ResultadoDoContato, number>> = { respondeu: 3, vai_operar: 2, duvida: 1, sem_margem: 10, prejuizo: 10 }
 // Com estes dois não há por que insistir: o cliente vai para Para decidir, seja qual for a contagem
 export const RESULTADOS_PARA_DECIDIR: readonly ResultadoDoContato[] = ['nao_quer', 'numero_incorreto']
 
@@ -88,6 +96,7 @@ export type QuandoChamar = {
   chamarEm: string | null    // o dia de chamar de novo; null = nunca chamado por aqui, ou o grupo não tem data (decidir, antiga)
   idade: number | null       // dias sem operar: desde a migração (quem nunca operou) ou desde o último giro (quem parou)
   porResultado: ResultadoDoContato | null   // S69: o resultado que decidiu o grupo ou o dia; null = a regra de sempre
+  cadencia: number           // S73: quantas tentativas sem resposta seguidas decidiram o dia (a próxima é a cadencia + 1); 0 = não foi a cadência
 }
 
 // Há quantos dias o cliente está sem operar. Quem parou usa o número da coluna Situação (até o último dia
@@ -108,12 +117,19 @@ function ehBaseAntiga(l: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultim
 }
 
 type LinhaDaRegra = Pick<LinhaParaChamar,
-  'tipo' | 'data_migracao' | 'ultimo_giro' | 'dias_sem_giro' | 'contatos' | 'ultimoContato' | 'primeiroContato' | 'proximo' | 'foraUltimo' | 'resultado' | 'resultadoEm'>
+  'tipo' | 'data_migracao' | 'ultimo_giro' | 'dias_sem_giro' | 'contatos' | 'ultimoContato' | 'primeiroContato' | 'proximo' | 'foraUltimo' | 'resultado' | 'resultadoEm'
+  | 'semResposta' | 'ultimaTentativa'>
 
 // Em que grupo o cliente está hoje e quando é para chamar de novo. Na ordem:
 //  1. retorno combinado que ainda vale manda: vencido ou de hoje, Chamar hoje; futuro, Já chamados;
 //  2. (S69) o resultado que vale é "não quer operar" ou "número incorreto": Para decidir, seja qual for a
 //     contagem (sai marcando como perdido, combinando um retorno ou quando alguém informa outro resultado);
+//     (S73) a última tentativa foi "sem resposta": o dia da cadência (3, 7, 14, 21… dias corridos depois da
+//     última tentativa, no dia útil) — vencido ou de hoje, Chamar hoje; futuro, Já chamados. Quem está na
+//     cadência não vai para Para decidir pela contagem (a cadência segue, +7 dias a cada nova tentativa). O
+//     contato sem resultado (o da automação) ou de fora depois da última tentativa não conta tentativa nem
+//     zera a cadência, mas segura o cliente pela espera de sempre (3 ou 5 dias úteis), quando ela acaba depois
+//     do dia da cadência: sem isso, quem a automação chamou no dia voltaria a Chamar hoje no dia seguinte;
 //  3. 5 contatos ou mais na rodada e mais de 30 dias sem operar: Para decidir (não depende da data: sai
 //     deste grupo marcando como perdido, combinando um retorno ou quando o cliente opera);
 //  4. nunca chamado por aqui: a base antiga, quando já passou do prazo dela; senão Chamar hoje, a não ser
@@ -127,9 +143,15 @@ export function quandoChamar(l: LinhaDaRegra, hoje: string): QuandoChamar {
   const deFora = fora != null && (daqui == null || fora > daqui)
   const ultimo = deFora ? fora : daqui
   const retorno = l.proximo && (ultimo == null || l.proximo > ultimo) ? l.proximo : null
-  const comum = { ultimo, deFora, retorno, idade: diasSemOperar(l, hoje), porResultado: null }
+  const comum = { ultimo, deFora, retorno, idade: diasSemOperar(l, hoje), porResultado: null, cadencia: 0 }
   if (retorno) return { ...comum, grupo: retorno > hoje ? 'chamados' : 'hoje', chamarEm: retorno }
   if (l.resultado && RESULTADOS_PARA_DECIDIR.includes(l.resultado)) return { ...comum, grupo: 'decidir', chamarEm: null, porResultado: l.resultado }
+  if (l.semResposta > 0 && l.ultimaTentativa) {
+    const pelaCadencia = diaDaCadencia(l.ultimaTentativa.dia, l.semResposta)
+    const segura = ultimo != null && ultimo > l.ultimaTentativa.dia ? somarDiasUteis(ultimo, esperaDepoisDe(l.contatos)) : null
+    const chamarEm = segura != null && segura > pelaCadencia ? segura : pelaCadencia
+    return { ...comum, grupo: chamarEm > hoje ? 'chamados' : 'hoje', chamarEm, cadencia: l.semResposta }
+  }
   if (l.contatos >= CONTATOS_PARA_DECIDIR && comum.idade != null && comum.idade > DIAS_PARA_DECIDIR) return { ...comum, grupo: 'decidir', chamarEm: null }
   if (daqui == null && ehBaseAntiga(l, hoje)) return { ...comum, grupo: 'antiga', chamarEm: null }
   if (ultimo == null) return { ...comum, grupo: 'hoje', chamarEm: null }
@@ -253,18 +275,25 @@ export function fraseDaLista(d: { numeros: NumerosDaLista; filtro: string; corre
 // S69: o contato novo passa a ser o último da rodada. O id dele só chega com a lista seguinte do servidor
 // (até lá a linha não tem onde informar o resultado); o resultado que foi junto passa a valer, informado
 // hoje. Sem resultado, o que valia continua valendo: contato posterior sem resultado não apaga o resultado.
-export const aposContatoNaLista = (l: LinhaParaChamar, hoje: string, resultado: ResultadoDoContato | null = null): LinhaParaChamar => ({
+// S73: com resultado, o contato é uma tentativa e a cadência anda (aposTentativa); `em` = o instante do registro.
+export const aposContatoNaLista = (l: LinhaParaChamar, hoje: string, resultado: ResultadoDoContato | null = null, em: string | null = null): LinhaParaChamar => ({
   ...aposContato(l, hoje), primeiroContato: l.primeiroContato ?? hoje, proximo: l.proximo && l.proximo <= hoje ? null : l.proximo,
   ultimoId: null, ultimoResultado: resultado, ...(resultado ? { resultado, resultadoEm: hoje } : null),
+  ...aposTentativa({ semResposta: l.semResposta, ultimaTentativa: l.ultimaTentativa }, resultado, hoje, em),
 })
 
 // S69, "informar depois, com um toque": o resultado informado (ou tirado, com null) no último contato da
 // rodada. Informado, passa a valer com a data de hoje. Tirado, a linha fica sem resultado se o que valia era
 // o desse contato; se havia outro informado antes dele, quem diz é a lista seguinte do servidor.
 // O mesmo resultado de novo não muda nada (no banco também não: o dia em que foi informado fica).
+// S73: informado, o contato vira a tentativa do dia dele (o último da rodada) e a cadência anda; tirado, quem
+// refaz a conta é a lista seguinte do servidor.
 export function aposResultadoNaLista(l: LinhaParaChamar, resultado: ResultadoDoContato | null, hoje: string): LinhaParaChamar {
   if (resultado === l.ultimoResultado) return l
-  if (resultado) return { ...l, ultimoResultado: resultado, resultado, resultadoEm: hoje }
+  if (resultado) {
+    const mesmoDia = l.ultimaTentativa?.dia === (l.ultimoContato ?? hoje) ? l.ultimaTentativa?.em ?? null : null
+    return { ...l, ultimoResultado: resultado, resultado, resultadoEm: hoje, ...aposTentativa({ semResposta: l.semResposta, ultimaTentativa: l.ultimaTentativa }, resultado, l.ultimoContato ?? hoje, mesmoDia) }
+  }
   return { ...l, ultimoResultado: null, ...(l.resultado === l.ultimoResultado ? { resultado: null, resultadoEm: null } : null) }
 }
 
@@ -326,8 +355,13 @@ export function estadoDaLinha(l: LinhaParaChamar, hoje: string, d: { grupoNaTela
   if (q.grupo === 'chamados' && q.chamarEm && !(vaiSair && saiEm != null && q.chamarEm >= saiEm)) {
     avisos.push({ texto: q.retorno ? `retorno combinado: ${diaComSemana(q.chamarEm)}` : `chamar de novo ${diaComSemana(q.chamarEm)}`, tom: 'neutro' })
     if (porque) avisos.push({ texto: porque, tom: 'neutro' })
+    // S73: na cadência, qual tentativa vem (a mesma conta da fila do dia)
+    if (q.cadencia > 0 && !q.retorno) avisos.push({ texto: `tentativa ${q.cadencia + 1}`, tom: 'neutro' })
   } else if (q.grupo === 'hoje' && !feita) {
     if (q.retorno) avisos.push({ texto: q.retorno >= hoje ? `retorno combinado: ${diaComSemana(q.retorno)}` : `retorno combinado venceu ${diaComSemana(q.retorno)}`, tom: 'alerta' })
+    else if (q.cadencia > 0 && q.chamarEm) {
+      avisos.push(q.chamarEm < hoje ? { texto: `tentativa ${q.cadencia + 1} · venceu ${diaComSemana(q.chamarEm)}`, tom: 'alerta' } : { texto: `tentativa ${q.cadencia + 1}`, tom: 'neutro' })
+    }
     else if (l.contatos === 0 && l.tipo === 'nunca' && l.data_migracao && diasEntre(l.data_migracao.slice(0, 10), hoje) <= DIAS_CONTA_NOVA) avisos.push({ texto: 'conta nova', tom: 'neutro' })
   }
   if (vaiSair && saiEm != null) avisos.push({ texto: `sem responsável: sai desta lista ${diaComSemana(saiEm)}`, tom: 'alerta' })

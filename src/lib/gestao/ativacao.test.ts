@@ -28,7 +28,7 @@ const operando = (ultimoGiro: string, p: Partial<ClienteDaAtivacao> = {}) => cli
 const linha = (p: Partial<LinhaParaChamar> = {}): LinhaParaChamar => ({
   cliente_id: 'a', nome: 'Cliente A', telefone: null, tipo: 'nunca', data_migracao: '2026-11-03', ultimo_giro: null, dias_sem_giro: null, ativador: null, contatos: 0, ultimoContato: null,
   primeiroContato: null, proximo: null, foraUltimo: null, foraOnde: null, foraContatos: 0, resultado: null, resultadoEm: null, ultimoId: null, ultimoResultado: null,
-  etapasMarcadas: [], ...p,
+  etapasMarcadas: [], semResposta: 0, ultimaTentativa: null, ...p,
 })
 const perdido =(p: Partial<LinhaPerdido> = {}): LinhaPerdido => ({
   cliente_id: 'a', nome: 'Cliente A', telefone: null, tipo: 'nunca', data_migracao: '2026-11-03', ultimo_giro: null, dias_sem_giro: null, responsavel: null, contatos: 0, ultimoContato: null,
@@ -233,7 +233,7 @@ describe('a lista da corretora (montarParaChamar)', () => {
     expect(paraChamar[0]).toEqual({
       cliente_id: 'a', nome: 'Cliente A', telefone: null, tipo: 'nunca', data_migracao: '2026-11-03', ultimo_giro: null, dias_sem_giro: null, ativador: 'Milena', contatos: 0, ultimoContato: null,
       primeiroContato: null, proximo: null, foraUltimo: null, foraOnde: null, foraContatos: 0, resultado: null, resultadoEm: null, ultimoId: null, ultimoResultado: null,
-      etapasMarcadas: [],
+      etapasMarcadas: [], semResposta: 0, ultimaTentativa: null,
     })
     // de três contatos, dois são de depois do último giro (11/11)
     expect(paraChamar[2]).toMatchObject({ cliente_id: 'b', tipo: 'parou', telefone: '(62) 99999-0000', ativador: null, contatos: 2, ultimoContato: '2026-11-20', primeiroContato: '2026-11-18' })

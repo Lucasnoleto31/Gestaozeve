@@ -91,6 +91,8 @@ export function motivoEntre(valor: string | null | undefined, motivos: readonly 
 // resultado continua valendo: é o registro com um clique.
 export const RESULTADOS_DO_CONTATO = [
   { codigo: 'sem_resposta', rotulo: 'Sem resposta', curto: 'sem resposta' },
+  // S73 (botão "Respondeu" da fila do dia): respondeu, sem dizer mais; os detalhes abaixo continuam opcionais
+  { codigo: 'respondeu', rotulo: 'Respondeu', curto: 'respondeu' },
   { codigo: 'vai_operar', rotulo: 'Respondeu, vai operar', curto: 'vai operar' },
   { codigo: 'duvida', rotulo: 'Dúvida ou problema na plataforma ou no robô', curto: 'dúvida ou problema' },
   { codigo: 'sem_margem', rotulo: 'Sem margem agora', curto: 'sem margem agora' },
@@ -106,6 +108,10 @@ export const resultadoValido = (v: unknown): ResultadoDoContato | null =>
   RESULTADOS_DO_CONTATO.find(r => r.codigo === v)?.codigo ?? null
 export const rotuloDoResultado = (codigo: ResultadoDoContato): string => RESULTADOS_DO_CONTATO.find(r => r.codigo === codigo)!.rotulo
 export const resultadoCurto = (codigo: ResultadoDoContato): string => RESULTADOS_DO_CONTATO.find(r => r.codigo === codigo)!.curto
+// "Respondeu" só existe com a S73 no banco: antes dela, os seletores mostram os sete de sempre (o que já está
+// gravado num contato aparece sempre)
+export const resultadosParaEscolher = (comRespondeu: boolean, atual: ResultadoDoContato | null = null) =>
+  RESULTADOS_DO_CONTATO.filter(r => comRespondeu || r.codigo !== 'respondeu' || r.codigo === atual)
 
 // O motivo com que o "Perdido" da Ativação já abre quando o resultado que vale é um destes dois. Só vale o
 // que está em MOTIVOS_PERDIDO_CLIENTE (se o motivo sair da lista, o seletor volta a abrir vazio). "Não quer

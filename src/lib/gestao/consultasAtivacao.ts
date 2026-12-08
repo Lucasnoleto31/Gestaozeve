@@ -19,7 +19,8 @@ import {
   type ContatoComResultado, type ContatoDeFora, type EventoDeComissao, type LinhaAtivado, type LinhaParaChamar, type LinhaPerdido,
   type MarcaPerdido, type PeriodoAtivador, type VinculoAtivador,
 } from './ativacao'
-import type { RegistroDeContato } from './chamarHoje'
+import { ehPessoa, listaDe, quandoChamar, type RegistroDeContato } from './chamarHoje'
+import { candidatosDaFila, chaveDaPessoa, lerFilaGravada, type Criticidade, type MotivoNaFila } from './filaDoDia'
 import { etapasDaLista, inicioDosLotes } from './consultasEtapas'
 import { primeirosGiros } from './consultasPrimeirosGiros'
 import { primeirasDoMes, type DiasDosAtivados } from './diasAteOGiro'
@@ -166,6 +167,9 @@ const comS73 = cache(async (): Promise<boolean> => {
   if (error) { if (relacaoAusente(error)) return false; falha(error, 'ativacao_fila_dia') }
   return true
 })
+// A página pergunta antes de ler a lista, para saber se a aba que abre pode ser a Fila do dia (a mesma leitura
+// da lista: não vai ao banco de novo na mesma requisição)
+export const filaDoDiaNoBanco = (): Promise<boolean> => comS73()
 
 // A lista inteira da corretora já montada: "Para chamar" na ordem padrão e os Perdidos que ainda valem.
 // Cada linha leva também o retorno combinado e o último contato do mesmo cadastro fora desta lista: o da
@@ -203,6 +207,8 @@ const base = cache(async (corretora: Corretora, mesPadrao: string) => {
     ...montarParaChamar(clientes, datasPorCliente(daqui), marcas.marcas, {
       retornos: retornos.dados, deFora, resultados, etapas: comEtapas?.marcas, comQueda: s73, mes: mesPadrao, cadencia: s73,
     }), semS63: marcas.semS63, responsaveis, hoje: hojeIso(),
+    // S73: cada cliente da corretora como a clientes_lista o devolve (a ordem da fila do dia e quem saiu da lista); não vai para o navegador
+    porCliente: new Map(clientes.map(c => [c.cliente_id, c])),
     semApoio: retornos.falhou || peloLead.falhou, semS69: lidos.semS69, semS73: !s73,
     registros: daqui.map<RegistroDeContato>(c => ({ nota: c.nota, criado_por_nome: c.criado_por_nome, created_at: c.created_at })),
     etapas: comEtapas?.etapas ?? null, semS70: etapas.estado === 'sem_s70',
@@ -237,6 +243,73 @@ export async function dadosParaChamar(corretora: Corretora, mesPadrao: MesRef): 
     responsaveis: b.responsaveis.map(r => r.nome), registros: b.registros, semApoio: b.semApoio, semS69: b.semS69,
     etapas: b.etapas, semS70: b.semS70, semS73: b.semS73, usuario: profile.nome, hoje: b.hoje,
   }
+}
+
+// ── Fila do dia (S73) ───────────────────────────────────────────────────────
+// Um cliente da fila de hoje como a tela o desenha. A fila não muda depois de montada: quem saiu da lista
+// continua no cartão, com a marca (`linha` null; `perdido` com a marca, ou sem ela = operou). `ativador` = o
+// responsável de agora (a fila não muda quando ele muda).
+export type ItemDaFilaNaTela = {
+  posicao: number
+  cliente_id: string
+  motivo: MotivoNaFila
+  tentativa: number                // a tentativa quando a fila foi montada
+  chamarEm: string | null          // o dia em que ele devia ser chamado, quando a fila foi montada
+  linha: LinhaParaChamar | null    // a linha de Para chamar de agora; null = saiu da lista
+  perdido: Pick<LinhaPerdido, 'motivo' | 'marcado_em' | 'marcado_por_nome'> | null
+  nome: string
+  telefone: string | null
+  situacao: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro' | 'dias_sem_giro'> | null   // null = operou (saiu da lista)
+  ultimoGiro: string | null
+  ativador: string | null
+}
+export type DadosDaFila =
+  | { estado: 'ok'; dia: string; montadaEm: string | null; montadaPorNome: string | null; itens: ItemDaFilaNaTela[]; foraDaFila: number }
+  | { estado: 'sem_s73' } | { estado: 'sem_pessoa' } | { estado: 'erro'; erro: string }
+
+// A fila de hoje da pessoa do filtro, montada na primeira vez que alguém a abre no dia (montar_fila_do_dia, S73):
+// o aplicativo manda os candidatos na ordem (candidatosDaFila, sobre a lista da pessoa) e o banco grava os 10
+// primeiros que ainda não estão na fila de outra pessoa; das outras vezes, o banco devolve a fila gravada e
+// ignora os candidatos. `foraDaFila` = quantos da lista da pessoa estão em Chamar hoje e não entraram na fila.
+// `filtro` = o valor do seletor (o nome como aparece nele).
+export async function dadosDaFila(corretora: Corretora, mesPadrao: MesRef, filtro: string): Promise<DadosDaFila> {
+  const { db, profile } = await equipe()
+  const b = await base(corretora, mesPadrao)
+  if (b.semS73) return { estado: 'sem_s73' }
+  if (!ehPessoa(filtro)) return { estado: 'sem_pessoa' }
+  const linhas = listaDe(b.paraChamar, filtro, b.hoje)
+  const criticidade = new Map<string, Criticidade>()
+  for (const l of linhas) {
+    const c = b.porCliente.get(l.cliente_id)
+    criticidade.set(l.cliente_id, { media3m: c?.lotes_media_3m ?? null, inativo: l.tipo === 'parou' && c?.risco !== 'parou' })
+  }
+  const { data, error } = await db.rpc('montar_fila_do_dia', {
+    p_corretora: corretora, p_pessoa: chaveDaPessoa(filtro), p_nome: filtro, p_itens: candidatosDaFila(linhas, criticidade, b.hoje),
+    p_montada_por: profile.user_id, p_montada_por_nome: profile.nome,
+  })
+  if (error) {
+    console.error('Ativação: não foi possível montar a fila do dia', error)
+    return { estado: 'erro', erro: funcaoAusente(error) ? 'A função da fila do dia não está no banco. Rode a S73 inteira no Supabase.' : error.message }
+  }
+  const fila = lerFilaGravada(data)
+  if (!fila) return { estado: 'erro', erro: 'O banco devolveu a fila do dia num formato inesperado.' }
+  const daLista = new Map(b.paraChamar.map(l => [l.cliente_id, l]))
+  const marcados = new Map(b.perdidos.map(l => [l.cliente_id, l]))
+  const naFila = new Set(fila.itens.map(i => i.cliente_id))
+  const itens = fila.itens.map<ItemDaFilaNaTela>(i => {
+    const l = daLista.get(i.cliente_id) ?? null, p = marcados.get(i.cliente_id) ?? null, c = b.porCliente.get(i.cliente_id)
+    const visto = l ?? p
+    return {
+      posicao: i.posicao, cliente_id: i.cliente_id, motivo: i.motivo, tentativa: i.tentativa, chamarEm: i.chamar_em,
+      linha: l, perdido: p ? { motivo: p.motivo, marcado_em: p.marcado_em, marcado_por_nome: p.marcado_por_nome } : null,
+      nome: visto?.nome ?? c?.nome ?? 'Cliente', telefone: visto?.telefone ?? c?.telefone ?? null,
+      situacao: visto ? { tipo: visto.tipo, data_migracao: visto.data_migracao, ultimo_giro: visto.ultimo_giro, dias_sem_giro: visto.dias_sem_giro } : null,
+      ultimoGiro: (visto?.ultimo_giro ?? c?.ultimo_giro)?.slice(0, 10) ?? null,
+      ativador: l ? l.ativador : limpo(c?.ativador),
+    }
+  })
+  const foraDaFila = linhas.filter(l => !naFila.has(l.cliente_id) && quandoChamar(l, b.hoje).grupo === 'hoje').length
+  return { estado: 'ok', dia: fila.dia, montadaEm: fila.montadaEm, montadaPorNome: fila.montadaPorNome, itens, foraDaFila }
 }
 
 // ── Perdidos ────────────────────────────────────────────────────────────────

@@ -1,7 +1,8 @@
 'use server'
 
-// Escritas da página Ativação: marcar e desmarcar o Perdido e atribuir ou trocar o responsável pela
-// ativação. O "Registrar contato" da página é a ação que já existe (registrarContato, em acoesFila.ts).
+// Escritas da página Ativação: marcar e desmarcar o Perdido, atribuir ou trocar o responsável pela ativação
+// e (S73) os três botões da Fila do dia. O "Registrar contato" da página é a ação que já existe
+// (registrarContato, em acoesFila.ts); os botões da fila passam por ela.
 // Lucas, 23/11/2026: "Perdido aqui quer dizer só 'ninguém precisa mais chamar'. Não muda o status da conta,
 // não apaga o cliente e não mexe em receita nem comissão." Por isso o Perdido grava só a marca (S63) e a
 // troca de responsável passa pela atribuição que já existe (atribuirAtivador), sem regra nova no banco.
@@ -12,6 +13,8 @@ import { atribuirAtivador } from './acoes'
 import { RECUSA_FORA_DA_LISTA, decidirTroca, giroRefDaMarca, naListaDeAtivacao, quemConferirNaTroca, relacaoAusente, tipoNaLista, type EventoDeComissao } from './ativacao'
 import { clienteDaAtivacao, entradaDoResponsavel, eventosDeComissaoDe, pessoasDaComissao } from './consultasAtivacao'
 import { corretoraValida, equipe, falha } from './guard'
+import { definirResultadoContato, registrarContato } from './acoesFila'
+import type { ResultadoDoContato } from './origens'
 import type { Resultado } from './tipos'
 
 const SEM_S63 = 'Perdido ainda não ativado no banco: rode a S63 no Supabase'
@@ -33,6 +36,51 @@ function revalidar(corretora: Corretora) {
 function idDoCliente(v: string): string {
   if (typeof v !== 'string' || !/^[0-9a-f-]{36}$/i.test(v)) throw new Error('Cliente inválido')
   return v
+}
+
+// ── Fila do dia (S73) ───────────────────────────────────────────────────────
+// Os três botões de cada cliente da fila: "Chamou e não respondeu", "Respondeu" e "Sem interesse / número
+// errado" (este pergunta qual). Cada clique registra o contato de hoje no nome de quem está logado, com o
+// resultado e a nota, se houver (a data e a hora ficam no registro): é o registrarContato de sempre.
+// "Sem interesse / número errado" marca também o Perdido, com o motivo da lista de motivos de cliente
+// ("Sem interesse" ou "Número incorreto"); desfaz na aba Perdidos. Uma tentativa por dia: o segundo clique no
+// mesmo cartão troca o resultado do contato que o primeiro registrou (`contatoDeHoje`), sem registrar outro.
+// Devolve o id e o instante do contato (a função do banco devolve só a contagem: o contato é relido) e se o
+// Perdido foi marcado; se o contato entrou e o Perdido não, o erro dele vai em `erroPerdido`.
+export type BotaoDaLigacao = 'nao_respondeu' | 'respondeu' | 'sem_interesse' | 'numero_errado'
+const RESULTADO_DO_BOTAO: Record<BotaoDaLigacao, ResultadoDoContato> = { nao_respondeu: 'sem_resposta', respondeu: 'respondeu', sem_interesse: 'nao_quer', numero_errado: 'numero_incorreto' }
+const PERDIDO_DO_BOTAO: Partial<Record<BotaoDaLigacao, string>> = { sem_interesse: 'Sem interesse', numero_errado: 'Número incorreto' }
+
+export async function registrarLigacao(corretoraIn: string, clienteId: string, botao: BotaoDaLigacao, nota: string | null, contatoDeHoje: string | null) {
+  return tentar(async () => {
+    const corretora = await corretoraValida(corretoraIn)
+    const { db, profile } = await equipe()
+    const id = idDoCliente(clienteId)
+    const resultado = Object.hasOwn(RESULTADO_DO_BOTAO, botao) ? RESULTADO_DO_BOTAO[botao] : null
+    if (!resultado) throw new Error('Botão desconhecido')
+    let contatoId: string | null = null, em: string | null = null
+    if (contatoDeHoje) {
+      const r = await definirResultadoContato(corretora, id, contatoDeHoje, resultado)
+      if (!r.ok) throw new Error(r.erro)
+      contatoId = contatoDeHoje
+    } else {
+      const r = await registrarContato({ tipo: 'cliente', id, corretora }, { resultado, nota: typeof nota === 'string' ? nota : null })
+      if (!r.ok) throw new Error(r.erro)
+      const { data } = await db.from('cliente_contatos').select('id, created_at')
+        .eq('cliente_id', id).eq('corretora', corretora).eq('criado_por', profile.user_id).eq('data', fmtDate(hojeBrasil()))
+        .order('created_at', { ascending: false }).limit(1)
+      const novo = (data ?? [])[0] as { id?: string; created_at?: string } | undefined
+      contatoId = novo?.id ?? null
+      em = novo?.created_at ?? null
+    }
+    const motivo = PERDIDO_DO_BOTAO[botao]
+    let perdido = false, erroPerdido: string | null = null
+    if (motivo) {
+      const r = await marcarPerdido(corretora, id, motivo)
+      if (r.ok) perdido = true; else erroPerdido = r.erro
+    }
+    return { contatoId, em, resultado, perdido, erroPerdido }
+  })
 }
 
 // Marca o cliente como Perdido nesta corretora: sai de "Para chamar" e vai para a aba Perdidos.

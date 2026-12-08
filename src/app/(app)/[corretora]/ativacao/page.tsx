@@ -7,7 +7,7 @@ import { contexto, mesReferencia, type Params, type SearchParams } from '@/lib/g
 import { ativadosDoMesDeReferencia, dadosAtivados, dadosParaChamar } from '@/lib/gestao/consultasAtivacao'
 import { s71NoBanco } from '@/lib/gestao/consultasPrimeirosGiros'
 import {
-  ABAS_ATIVACAO, ABA_PADRAO, CAMPOS_PARA_CHAMAR, FILTRO_SEM, FILTRO_TODOS, ROTULO_DA_ABA,
+  ABAS_ATIVACAO, ABAS_DA_S73, ABA_PADRAO, CAMPOS_PARA_CHAMAR, FILTRO_SEM, FILTRO_TODOS, ROTULO_DA_ABA,
   abaAtivacao, ativacaoPadrao, ativadosNoMes, filtrarPerdidos, filtroAtivacao, grupoAtivacao, hrefAtivacao, opcoesDeAtivacao, situacaoAtivacao,
   type AbaAtivacao, type LinhaAtivado, type LinhaPerdido,
 } from '@/lib/gestao/ativacao'
@@ -67,7 +67,9 @@ async function AtivadosNoMes({ eventos, filtro, mes }: { eventos: Promise<LinhaA
 export default async function AtivacaoPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   const ctx = await contexto(params, searchParams)
   const { corretora, base, q } = ctx
-  const aba = abaAtivacao(q.aba)
+  // a Fila do dia e os Retornos agendados (S73) ganham tela na parte seguinte: até lá, o endereço deles abre Para chamar
+  const pedida = abaAtivacao(q.aba)
+  const aba: AbaAtivacao = ABAS_DA_S73.includes(pedida) ? ABA_PADRAO : pedida
   const noEndereco = q.ativacao?.trim() || null
   // Para chamar não tem mês: o link que vem das outras abas ainda o traz e ele sai do endereço aqui
   if (aba === 'chamar' && q.mes != null) redirect(hrefAtivacao(base, { ativacao: noEndereco, situacao: situacaoAtivacao(q.situacao), busca: q.busca, grupo: grupoAtivacao(q.grupo), etapa: q.etapa }))
@@ -110,6 +112,8 @@ export default async function AtivacaoPage({ params, searchParams }: { params: P
   const automacaoAte = ultimoLote ? { dia: diaBrasil(ultimoLote), hora: horaBrasil(new Date(ultimoLote)) } : null
 
   const descricao: Record<AbaAtivacao, string> = {
+    fila: 'Os clientes de hoje, montados uma vez por dia.',
+    retornos: 'Quem volta a ser chamado, dia a dia.',
     chamar: 'Quem precisa ser chamado até operar: quem migrou e nunca operou e quem parou de operar. Quando o cliente gira, sai da lista sozinho.',
     ativados: `Quem saiu da lista porque operou em ${mesLongo(ctx.mesRef)}: a primeira operação ou a volta depois de parado.`,
     perdidos: 'Quem foi tirado da lista porque ninguém precisa mais chamar. Dá para desfazer.',
@@ -130,7 +134,7 @@ export default async function AtivacaoPage({ params, searchParams }: { params: P
       <PageHeader eyebrow={ctx.eyebrow} title="Ativação" description={descricao[aba]} actions={acoes}>
         {/* o responsável do endereço segue de uma aba para a outra; o mês, só entre Ativados e Perdidos */}
         <Abas caminho={`${base}/ativacao`} query={{ ativacao: noEndereco, mes: aba === 'chamar' ? null : mesNoEndereco }} valor={aba} padrao={ABA_PADRAO} rotulo="Seções da ativação"
-          opcoes={ABAS_ATIVACAO.map(a => ({ valor: a, label: ROTULO_DA_ABA[a], conta: a === 'chamar' ? fmtNum(paraChamar.length) : null }))} />
+          opcoes={ABAS_ATIVACAO.filter(a => !ABAS_DA_S73.includes(a)).map(a => ({ valor: a, label: ROTULO_DA_ABA[a], conta: a === 'chamar' ? fmtNum(paraChamar.length) : null }))} />
       </PageHeader>
       <PageBody>
         {lista.semS63 && admin && aba !== 'ativados' && (

@@ -653,6 +653,7 @@ describe('o que vem do endereço', () => {
     expect(abaAtivacao('ativados')).toBe('ativados')
     expect(abaAtivacao('perdidos')).toBe('perdidos')
     expect(abaAtivacao('outra')).toBe('chamar')
+    expect([abaAtivacao('fila'), abaAtivacao('retornos'), abaAtivacao(undefined, 'fila'), abaAtivacao('chamar', 'fila')]).toEqual(['fila', 'retornos', 'fila', 'chamar'])
     expect(situacaoAtivacao('nunca')).toBe('nunca')
     expect(situacaoAtivacao('parou')).toBe('parou')
     expect(situacaoAtivacao('')).toBe('')
@@ -671,6 +672,13 @@ describe('o que vem do endereço', () => {
     expect(hrefAtivacao('/genial', { aba: 'ativados', ativacao: 'Milena', situacao: 'parou', busca: 'x', mes: '2026-10-01' })).toBe('/genial/ativacao?ativacao=Milena&mes=2026-10&aba=ativados')
     expect(hrefAtivacao('/genial', { aba: 'perdidos', ativacao: 'sem' })).toBe('/genial/ativacao?ativacao=sem&aba=perdidos')
     expect(hrefAtivacao('/genial', { aba: 'perdidos' })).toBe('/genial/ativacao?aba=perdidos')
+  })
+  it('S73: com a Fila do dia abrindo primeiro, Para chamar vai com ?aba=chamar e a fila sem a aba; a fila e os retornos não levam filtro da lista nem mês', () => {
+    expect(hrefAtivacao('/btg', { padrao: 'fila' })).toBe('/btg/ativacao?aba=chamar')
+    expect(hrefAtivacao('/btg', { aba: 'fila', padrao: 'fila' })).toBe('/btg/ativacao')
+    expect(hrefAtivacao('/btg', { aba: 'chamar', padrao: null, grupo: 'hoje' })).toBe('/btg/ativacao?grupo=hoje&aba=chamar')
+    expect(hrefAtivacao('/btg', { aba: 'fila', ativacao: 'Milena', situacao: 'parou', grupo: 'hoje', mes: '2026-10' })).toBe('/btg/ativacao?ativacao=Milena&aba=fila')
+    expect(hrefAtivacao('/btg', { aba: 'retornos', ativacao: 'Milena', mes: '2026-10' })).toBe('/btg/ativacao?ativacao=Milena&aba=retornos')
   })
   it('o grupo da lista de hoje: só em Para chamar, e só os que existem', () => {
     expect(['hoje', 'chamados', 'decidir', 'antiga'].map(grupoAtivacao)).toEqual(['hoje', 'chamados', 'decidir', 'antiga'])

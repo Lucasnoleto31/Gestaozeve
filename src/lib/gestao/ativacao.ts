@@ -616,12 +616,16 @@ export function opcoesDeAtivacao(atendentes: readonly string[], emUso: readonly 
 }
 
 // ── O que vem do endereço ───────────────────────────────────────────────────
-export const ABAS_ATIVACAO = ['chamar', 'ativados', 'perdidos'] as const
+// S73: a Fila do dia e os Retornos agendados só existem com a S73 no banco (ABAS_DA_S73). A aba que abre sem
+// ?aba= continua sendo Para chamar (ABA_PADRAO), menos para quem entra com o próprio login: aí a página abre
+// na Fila do dia (abaQueAbre, em filaDoDia.ts).
+export const ABAS_ATIVACAO = ['fila', 'chamar', 'retornos', 'ativados', 'perdidos'] as const
 export type AbaAtivacao = (typeof ABAS_ATIVACAO)[number]
 export const ABA_PADRAO: AbaAtivacao = 'chamar'
-export const ROTULO_DA_ABA: Record<AbaAtivacao, string> = { chamar: 'Para chamar', ativados: 'Ativados', perdidos: 'Perdidos' }
+export const ABAS_DA_S73: readonly AbaAtivacao[] = ['fila', 'retornos']
+export const ROTULO_DA_ABA: Record<AbaAtivacao, string> = { fila: 'Fila do dia', chamar: 'Para chamar', retornos: 'Retornos agendados', ativados: 'Ativados', perdidos: 'Perdidos' }
 
-export const abaAtivacao = (v: string | null | undefined): AbaAtivacao => ABAS_ATIVACAO.find(a => a === v) ?? ABA_PADRAO
+export const abaAtivacao = (v: string | null | undefined, padrao: AbaAtivacao = ABA_PADRAO): AbaAtivacao => ABAS_ATIVACAO.find(a => a === v) ?? padrao
 // Situação: nunca | parou; qualquer outra coisa = as duas
 export const situacaoAtivacao = (v: string | null | undefined): TipoNaLista | '' => TIPOS_NA_LISTA.find(t => t === v) ?? ''
 // Responsável: o que veio no endereço ou, sem nada, o padrão (ativacaoPadrao)
@@ -634,11 +638,13 @@ export const GRUPOS_DA_LISTA = ['hoje', 'chamados', 'decidir', 'antiga'] as cons
 export type GrupoDaLista = (typeof GRUPOS_DA_LISTA)[number]
 export const grupoAtivacao = (v: string | null | undefined): GrupoDaLista | '' => GRUPOS_DA_LISTA.find(g => g === v) ?? ''
 
-// O endereço de uma aba. Leva o responsável para as três; situação, busca, grupo e etapa (S70) só existem em
+// O endereço de uma aba. Leva o responsável para todas; situação, busca, grupo e etapa (S70) só existem em
 // "Para chamar" e o mês só em Ativados e Perdidos (em "Para chamar" a lista é sempre a de hoje). A aba padrão
 // não vai para o endereço; o responsável vai sempre que for informado, porque sem ele vale quem está logado.
-export function hrefAtivacao(base: string, p: { aba?: AbaAtivacao; ativacao?: string | null; situacao?: TipoNaLista | '' | null; busca?: string | null; grupo?: GrupoDaLista | '' | null; etapa?: string | null; mes?: string | null } = {}): string {
+// `padrao` (S73) = a aba que abre sem ?aba= naquele endereço (abaQueAbre); null = a aba vai sempre.
+export function hrefAtivacao(base: string, p: { aba?: AbaAtivacao; ativacao?: string | null; situacao?: TipoNaLista | '' | null; busca?: string | null; grupo?: GrupoDaLista | '' | null; etapa?: string | null; mes?: string | null; padrao?: AbaAtivacao | null } = {}): string {
   const aba = p.aba ?? ABA_PADRAO
+  const padrao = p.padrao === undefined ? ABA_PADRAO : p.padrao
   const q = new URLSearchParams()
   if (p.ativacao) q.set('ativacao', p.ativacao)
   if (aba === 'chamar') {
@@ -646,8 +652,8 @@ export function hrefAtivacao(base: string, p: { aba?: AbaAtivacao; ativacao?: st
     if (p.busca?.trim()) q.set('busca', p.busca.trim())
     if (p.grupo) q.set('grupo', p.grupo)
     if (p.etapa?.trim()) q.set('etapa', p.etapa.trim())
-  } else if (p.mes) q.set('mes', p.mes.slice(0, 7))
-  if (aba !== ABA_PADRAO) q.set('aba', aba)
+  } else if (p.mes && (aba === 'ativados' || aba === 'perdidos')) q.set('mes', p.mes.slice(0, 7))
+  if (aba !== padrao) q.set('aba', aba)
   const qs = q.toString()
   return qs ? `${base}/ativacao?${qs}` : `${base}/ativacao`
 }

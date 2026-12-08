@@ -153,12 +153,15 @@ const hora = (t: Pick<Tentativa, 'em'>) => (t.em ? ` às ${horaBrasil(new Date(t
 // hoje". Quem ainda não teve tentativa diz o último contato sem resultado, ou que não teve contato nenhum; o
 // retorno atrasado diz desde quando ("próximo contato: hoje (era sex 04/12)"). `chamarEm` = o dia de chamar de
 // agora (quandoChamar): se alguém combinou um retorno depois de a fila ser montada, o cartão diz o dia dele.
-export function textoDaTentativa(l: Pick<LinhaParaChamar, 'semResposta' | 'ultimaTentativa' | 'ultimoContato'>, chamarEm: string | null, hoje: string): string {
+// `combinado` = o dia é o do retorno combinado na ficha ("próximo contato: hoje (combinado)"), como no cartão feito.
+export function textoDaTentativa(l: Pick<LinhaParaChamar, 'semResposta' | 'ultimaTentativa' | 'ultimoContato'>, chamarEm: string | null, hoje: string, combinado = false): string {
   const t = l.ultimaTentativa
   const ultima = t ? `última: ${diaComSemana(t.dia)}${hora(t)}, ${resultadoNaFila(t.resultado)}`
     : l.ultimoContato ? `último contato: ${diaComSemana(l.ultimoContato)}, sem resultado` : 'nenhum contato ainda'
-  const proximo = !chamarEm || chamarEm === hoje ? 'próximo contato: hoje'
-    : chamarEm < hoje ? `próximo contato: hoje (era ${diaComSemana(chamarEm)})` : `próximo contato: ${diaComSemana(chamarEm)}`
+  const marca = combinado ? ' (combinado)' : ''
+  const proximo = !chamarEm || chamarEm === hoje ? `próximo contato: hoje${marca}`
+    : chamarEm < hoje ? `próximo contato: hoje (${combinado ? 'combinado para' : 'era'} ${diaComSemana(chamarEm)})`
+    : `próximo contato: ${diaComSemana(chamarEm)}${marca}`
   return `Tentativa ${l.semResposta + 1} · ${ultima} · ${proximo}`
 }
 

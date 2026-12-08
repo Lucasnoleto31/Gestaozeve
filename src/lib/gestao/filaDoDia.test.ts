@@ -138,6 +138,10 @@ describe('o cartão da fila', () => {
     expect(textoDaTentativa(automacao, '2026-12-07', HOJE)).toBe('Tentativa 1 · último contato: qua 02/12, sem resultado · próximo contato: hoje (era seg 07/12)')
     // um retorno combinado depois de a fila ser montada: o cartão diz o dia dele
     expect(textoDaTentativa(r1, '2026-12-14', HOJE)).toBe('Tentativa 2 · última: ter 01/12 às 10:14, não respondeu · próximo contato: seg 14/12')
+    // o dia é o do retorno combinado na ficha: o cartão diz que foi combinado
+    expect(textoDaTentativa(automacao, HOJE, HOJE, true)).toBe('Tentativa 1 · último contato: qua 02/12, sem resultado · próximo contato: hoje (combinado)')
+    expect(textoDaTentativa(automacao, '2026-12-07', HOJE, true)).toBe('Tentativa 1 · último contato: qua 02/12, sem resultado · próximo contato: hoje (combinado para seg 07/12)')
+    expect(textoDaTentativa(r1, '2026-12-14', HOJE, true)).toBe('Tentativa 2 · última: ter 01/12 às 10:14, não respondeu · próximo contato: seg 14/12 (combinado)')
   })
   it('depois da tentativa: o resultado, a hora e o próximo contato', () => {
     expect(textoDoFeito(aposContatoNaLista(r1, HOJE, 'sem_resposta', EM), HOJE, false)).toBe('✓ não respondeu às 10:32 · próximo contato: ter 15/12')

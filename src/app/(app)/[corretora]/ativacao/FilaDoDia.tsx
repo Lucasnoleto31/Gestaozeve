@@ -209,14 +209,17 @@ function ListaDaFila({ dados, corretora, base, hoje, filtro, usuario, hrefChamar
   )
 }
 
+// Os chips do detalhe e do retorno: em fileira no computador; no celular, em duas colunas (o texto quebra e o alvo
+// continua com 44 px), para o cartão de quem respondeu não virar uma coluna de sete linhas
 function Opcoes({ rotulo, children }: { rotulo: string; children: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="label max-md:w-full">{rotulo}</span>
+    <div className="flex flex-wrap items-center gap-2 max-md:grid max-md:grid-cols-2">
+      <span className="label max-md:col-span-2">{rotulo}</span>
       {children}
     </div>
   )
 }
+const CHIP_NA_GRADE = 'max-md:w-full max-md:whitespace-normal max-md:text-left max-md:leading-tight'
 
 function CartaoDaFila({ item, dia, hoje, filtro, corretora, base, whatsAbertoAs, registrar, combinar }: {
   item: ItemNaTela
@@ -257,7 +260,7 @@ function CartaoDaFila({ item, dia, hoje, filtro, corretora, base, whatsAbertoAs,
   const texto = estado === 'perdido' && item.perdido ? textoDoPerdido(item.perdido, hoje)
     : estado === 'operou' || !l ? textoDeQuemSaiu(item.ultimoGiro, dia)
     : estado === 'feito' ? textoDoFeito(l, hoje, false)
-    : textoDaTentativa(l, q?.chamarEm ?? item.chamarEm, hoje)
+    : textoDaTentativa(l, q?.chamarEm ?? item.chamarEm, hoje, q?.retorno != null)
   const tom = estado === 'feito' || estado === 'operou' ? 'font-medium text-gain' : 'text-fg'
 
   const clicar = async (botao: BotaoDaLigacao) => {
@@ -347,7 +350,7 @@ function CartaoDaFila({ item, dia, hoje, filtro, corretora, base, whatsAbertoAs,
                     {DETALHES.map(d => {
                       const ativo = t.resultado === d.resultado
                       return (
-                        <button key={d.botao} type="button" className="chip" data-active={ativo} aria-pressed={ativo} disabled={ocupado}
+                        <button key={d.botao} type="button" className={cn('chip', CHIP_NA_GRADE)} data-active={ativo} aria-pressed={ativo} disabled={ocupado}
                           onClick={() => void clicar(ativo ? 'respondeu' : d.botao)}>
                           {girando(d.botao) ?? (ativo && girando('respondeu'))}{d.rotulo}
                         </button>
@@ -358,7 +361,8 @@ function CartaoDaFila({ item, dia, hoje, filtro, corretora, base, whatsAbertoAs,
                     {atalhosDeRetorno(hoje).map(a => {
                       const ativo = l.proximo === a.dia
                       return (
-                        <button key={a.rotulo} type="button" className="chip" data-active={ativo} aria-pressed={ativo} disabled={ocupado}
+                        <button key={a.rotulo} type="button" className={cn('chip', CHIP_NA_GRADE, 'max-md:flex-col max-md:items-start max-md:justify-center max-md:gap-0')}
+                          data-active={ativo} aria-pressed={ativo} disabled={ocupado}
                           onClick={() => void retornar(ativo ? null : a.dia)}>
                           {girando(`retorno:${ativo ? '' : a.dia}`)}{a.rotulo}<span className="font-normal tabular-nums text-fg-muted">{diaComSemana(a.dia)}</span>
                         </button>

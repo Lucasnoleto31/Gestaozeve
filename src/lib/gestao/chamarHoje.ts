@@ -41,7 +41,7 @@ export const DIAS_PARA_DECIDIR = 30        // …e mais de tantos dias sem opera
 export const DIAS_CONTA_NOVA = 14          // conta migrada há até tantos dias é "conta nova"
 // Quem nunca foi chamado e está parado há mais tempo que isto é base antiga, não trabalho de hoje: na
 // Genial, 1.381 dos 1.383 da lista nunca tiveram contato e 708 migraram há mais de um ano.
-export const DIAS_BASE_ANTIGA: Record<TipoNaLista, number> = { nunca: 60, parou: 90 }
+export const DIAS_BASE_ANTIGA: Record<TipoNaLista, number> = { nunca: 60, parou: 90, queda: 90 }
 // S69: a espera quando o contato tem resultado informado, em dias úteis contados do dia em que o resultado foi
 // informado. Quem respondeu que vai operar é chamado de novo logo, para conferir; a dúvida ou o problema, no
 // dia útil seguinte; quem está sem margem ou parou por prejuízo, só depois de duas semanas. "Sem resposta" e
@@ -92,9 +92,9 @@ export type QuandoChamar = {
 
 // Há quantos dias o cliente está sem operar. Quem parou usa o número da coluna Situação (até o último dia
 // lançado), para a linha não dizer "Parou há 28 dias" e o grupo contar 31. Quem migrou sem data conta do
-// primeiro contato.
+// primeiro contato. Quem está em queda (S73) conta do último giro, como quem parou: são poucos dias.
 export function diasSemOperar(l: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro' | 'dias_sem_giro' | 'primeiroContato'>, hoje: string): number | null {
-  if (l.tipo === 'parou') return l.dias_sem_giro ?? (l.ultimo_giro ? Math.max(0, diasEntre(l.ultimo_giro.slice(0, 10), hoje)) : null)
+  if (l.tipo !== 'nunca') return l.dias_sem_giro ?? (l.ultimo_giro ? Math.max(0, diasEntre(l.ultimo_giro.slice(0, 10), hoje)) : null)
   const desde = l.data_migracao?.slice(0, 10) ?? l.primeiroContato
   return desde ? Math.max(0, diasEntre(desde, hoje)) : null
 }
@@ -104,7 +104,7 @@ export function diasSemOperar(l: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' 
 function ehBaseAntiga(l: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro' | 'dias_sem_giro' | 'primeiroContato'>, hoje: string): boolean {
   if (l.tipo === 'nunca') return !l.data_migracao || diasEntre(l.data_migracao.slice(0, 10), hoje) > DIAS_BASE_ANTIGA.nunca
   const dias = diasSemOperar(l, hoje)
-  return dias != null && dias > DIAS_BASE_ANTIGA.parou
+  return dias != null && dias > DIAS_BASE_ANTIGA[l.tipo]
 }
 
 type LinhaDaRegra = Pick<LinhaParaChamar,
@@ -155,8 +155,10 @@ type Item = { linha: LinhaParaChamar; q: QuandoChamar }
 
 const porNome = (a: Item, b: Item) => a.linha.nome.localeCompare(b.linha.nome, 'pt-BR') || a.linha.cliente_id.localeCompare(b.linha.cliente_id)
 const antes = (a: string | null, b: string | null) => (a === b ? 0 : a == null ? -1 : b == null ? 1 : a < b ? -1 : 1)
+// nunca operou, depois parou, depois em queda (S73: ainda gira)
+const ORDEM_DO_TIPO: Record<TipoNaLista, number> = { nunca: 0, parou: 1, queda: 2 }
 function maisNovaPrimeiro(a: Item, b: Item): number {
-  if (a.linha.tipo !== b.linha.tipo) return a.linha.tipo === 'nunca' ? -1 : 1
+  if (a.linha.tipo !== b.linha.tipo) return ORDEM_DO_TIPO[a.linha.tipo] - ORDEM_DO_TIPO[b.linha.tipo]
   if (a.linha.tipo === 'nunca') {
     const x = a.linha.data_migracao?.slice(0, 10) ?? '', y = b.linha.data_migracao?.slice(0, 10) ?? ''   // sem data, por último
     return x === y ? 0 : x > y ? -1 : 1

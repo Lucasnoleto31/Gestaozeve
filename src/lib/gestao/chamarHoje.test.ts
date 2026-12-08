@@ -495,3 +495,16 @@ describe('os registros da automação', () => {
     expect(avisoDaAutomacao({ dia: 'x', hora: '' }, HOJE).alerta).toBe(false)
   })
 })
+
+describe('em queda (S73) na lista de hoje', () => {
+  const queda = (p: Partial<LinhaParaChamar> = {}) => linha({ tipo: 'queda', data_migracao: '2024-01-10', ultimo_giro: somarDias(HOJE, -3), dias_sem_giro: 3, ...p })
+  it('em Chamar hoje vem depois de quem nunca operou e de quem parou', () => {
+    const q = queda({ cliente_id: 'q', nome: 'Q' }), p = parou(12, { cliente_id: 'p', nome: 'P' }), n = linha({ cliente_id: 'n', nome: 'N' })
+    expect(planoDaLista([q, p, n], HOJE).map(i => i.id)).toEqual(['n', 'p', 'q'])
+    expect(planoDaLista([p, q, n], HOJE).map(i => i.id)).toEqual(['n', 'p', 'q'])
+  })
+  it('os dias sem operar contam do último giro, e quem está em queda nunca é base antiga', () => {
+    expect(diasSemOperar(queda(), HOJE)).toBe(3)
+    expect(quandoChamar(queda(), HOJE).grupo).toBe('hoje')
+  })
+})

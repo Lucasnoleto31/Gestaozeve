@@ -158,6 +158,15 @@ async function leituraDeApoio<T>(leitura: () => Promise<T>, vazio: T, contexto: 
   }
 }
 
+// S73 (a fila do dia, a cadência de não resposta e quem está em queda na lista): a tabela da fila existe? Só
+// a falta da tabela desliga a parte nova; qualquer outro erro é erro de verdade e aparece.
+const comS73 = cache(async (): Promise<boolean> => {
+  const { db } = await equipe()
+  const { error } = await db.from('ativacao_fila_dia').select('id').limit(1)
+  if (error) { if (relacaoAusente(error)) return false; falha(error, 'ativacao_fila_dia') }
+  return true
+})
+
 // A lista inteira da corretora já montada: "Para chamar" na ordem padrão e os Perdidos que ainda valem.
 // Cada linha leva também o retorno combinado e o último contato do mesmo cadastro fora desta lista: o da
 // outra corretora (só as que quem está logado pode ver) e o da tela de Leads.
@@ -166,11 +175,11 @@ async function leituraDeApoio<T>(leitura: () => Promise<T>, vazio: T, contexto: 
 // liga o aviso do administrador.
 const base = cache(async (corretora: Corretora, mesPadrao: string) => {
   const { profile } = await equipe()
-  const [clientes, lidos, marcas, responsaveis, retornos, peloLead, etapas] = await Promise.all([
+  const [clientes, lidos, marcas, responsaveis, retornos, peloLead, etapas, s73] = await Promise.all([
     listaAtual(corretora, mesPadrao), contatosDeClientes(), lerMarcas(corretora), responsaveisAtivos(),
     leituraDeApoio(() => retornosCombinados(corretora), new Map<string, string>(), 'os retornos combinados'),
     leituraDeApoio(() => contatosPeloLead(), new Map<string, string[]>(), 'os contatos pelo lead'),
-    etapasDaLista(corretora),
+    etapasDaLista(corretora), comS73(),
   ])
   const todos = lidos.contatos
   const daqui = todos.filter(c => c.corretora === corretora)
@@ -191,8 +200,10 @@ const base = cache(async (corretora: Corretora, mesPadrao: string) => {
   }
   const comEtapas = etapas.estado === 'ok' ? etapas.dados : null
   return {
-    ...montarParaChamar(clientes, datasPorCliente(daqui), marcas.marcas, { retornos: retornos.dados, deFora, resultados, etapas: comEtapas?.marcas }), semS63: marcas.semS63, responsaveis, hoje: hojeIso(),
-    semApoio: retornos.falhou || peloLead.falhou, semS69: lidos.semS69,
+    ...montarParaChamar(clientes, datasPorCliente(daqui), marcas.marcas, {
+      retornos: retornos.dados, deFora, resultados, etapas: comEtapas?.marcas, comQueda: s73, mes: mesPadrao,
+    }), semS63: marcas.semS63, responsaveis, hoje: hojeIso(),
+    semApoio: retornos.falhou || peloLead.falhou, semS69: lidos.semS69, semS73: !s73,
     registros: daqui.map<RegistroDeContato>(c => ({ nota: c.nota, criado_por_nome: c.criado_por_nome, created_at: c.created_at })),
     etapas: comEtapas?.etapas ?? null, semS70: etapas.estado === 'sem_s70',
   }
@@ -210,6 +221,7 @@ export type DadosParaChamar = {
   semS69: boolean                 // o resultado do contato ainda não está no banco: a lista e a tela ficam como eram
   etapas: EtapaDeEntrada[] | null // S70: as etapas manuais que valem na corretora, na ordem; null = a parte das etapas fica desligada
   semS70: boolean                 // as etapas de entrada ainda não estão no banco (o aviso do administrador)
+  semS73: boolean                 // a fila do dia ainda não está no banco: sem as abas novas, sem cadência e sem quem está em queda
   usuario: string                 // nome de quem está logado
   hoje: string                    // dia de Brasília
 }
@@ -223,7 +235,7 @@ export async function dadosParaChamar(corretora: Corretora, mesPadrao: MesRef): 
     paraChamar: b.paraChamar, perdidos: b.perdidos, semS63: b.semS63,
     atendentes: b.responsaveis.filter(r => r.atende_clientes).map(r => r.nome),
     responsaveis: b.responsaveis.map(r => r.nome), registros: b.registros, semApoio: b.semApoio, semS69: b.semS69,
-    etapas: b.etapas, semS70: b.semS70, usuario: profile.nome, hoje: b.hoje,
+    etapas: b.etapas, semS70: b.semS70, semS73: b.semS73, usuario: profile.nome, hoje: b.hoje,
   }
 }
 

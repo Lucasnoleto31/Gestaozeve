@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   CAMPOS_ATIVADO, CAMPOS_PARA_CHAMAR, CAMPOS_PERDIDO, ONDE_LEAD, RECUSA_FORA_DA_LISTA, abaAtivacao, aposContato, ativacaoPadrao, ativadoNoFiltro, ativadosNoMes,
-  comissoesPorGiro, contatosAteOGiro, contatosDaRodada, datasPorCliente, decidirTroca, diasParadoDe, eventosDoCliente, filtrarAtivados,
+  comissoesPorGiro, contatosAteOGiro, contatosDaRodada, corteDaRodada, datasPorCliente, decidirTroca, diasParadoDe, eventosDoCliente, filtrarAtivados, giroRefDaMarca, inicioDaRodada,
   filtrarParaChamar, filtrarPerdidos, filtroAtivacao, fraseAtivados, frasePerdidos, girosPorCliente, grupoAtivacao, grupoDoResponsavel, historicoPorCliente,
   hrefAtivacao, marcasValidas, montarAtivados, montarParaChamar, motivoMaisComum, naListaDeAtivacao, nomeNoFiltro, oQueFoi, opcoesDeAtivacao, ordenarParaChamar,
   perdidoValido, primeiroContatoDaRodada, quemConferirNaTroca, relacaoAusente, responsavelNaData, resultadoDaRodada, resumoPorPessoa, situacaoAtivacao, situacaoDaLinha, temContatoHoje,
@@ -65,7 +65,7 @@ describe('quem entra na lista (R1)', () => {
   it('os números batem com os cartões de Clientes: nunca = "Nunca operaram"; parou = pararam + "Inativos"', () => {
     const base = [nunca(), nunca(), parou('2026-11-11'), inativo('2026-06-19'), inativo('2026-05-04'), operando('2026-11-23'), operando('2026-11-20', { risco: 'em queda' }), cliente({ situacao: 'Em processamento' })]
     const cartoes = contarPorMomento(base)
-    const tipos = base.map(tipoNaLista)
+    const tipos = base.map(c => tipoNaLista(c))
     expect(tipos.filter(t => t === 'nunca').length).toBe(cartoes.por.nunca)
     expect(tipos.filter(t => t === 'parou').length).toBe(cartoes.pararam + cartoes.por.inativo)
   })
@@ -893,5 +893,69 @@ describe('motivo do Perdido de cliente', () => {
     expect(soDeLead).toBeDefined()
     expect(motivoEntre(soDeLead, MOTIVOS_PERDIDO_CLIENTE)).toEqual({ escolha: OUTRO_MOTIVO, texto: soDeLead })
     expect(motivoEntre('Bloqueou no WhatsApp', ['Sem resposta'])).toEqual({ escolha: OUTRO_MOTIVO, texto: 'Bloqueou no WhatsApp' })
+  })
+})
+
+describe('em queda (S73)', () => {
+  const queda = (ultimoGiro: string, p: Partial<ClienteDaAtivacao> = {}) => operando(ultimoGiro, { risco: 'em queda', dias_sem_giro: 3, ...p })
+  it('com a S73, quem está em queda entra na lista; sem ela, fica de fora como antes', () => {
+    expect(tipoNaLista(queda('2026-11-20'), true)).toBe('queda')
+    expect(tipoNaLista(queda('2026-11-20'))).toBeNull()
+    expect(naListaDeAtivacao(queda('2026-11-20'), true)).toBe(true)
+    expect(naListaDeAtivacao(queda('2026-11-20'))).toBe(false)
+    expect(tipoNaLista(parou('2026-11-11'), true)).toBe('parou')
+    expect(tipoNaLista(inativo('2026-06-19'), true)).toBe('parou')
+    expect(tipoNaLista(operando('2026-11-23'), true)).toBeNull()
+  })
+  it('os números batem com o cartão Em risco de Clientes: em queda = "em queda"', () => {
+    const base = [nunca(), parou('2026-11-11'), queda('2026-11-20'), queda('2026-11-21'), operando('2026-11-23')]
+    const tipos = base.map(c => tipoNaLista(c, true))
+    expect(tipos.filter(t => t === 'queda').length).toBe(contarPorMomento(base).emQueda)
+    expect(tipos.filter(t => t === 'parou').length).toBe(contarPorMomento(base).pararam)
+  })
+  it('a rodada de quem está em queda é o mês: valem os contatos desde o dia 1º, e o giro não fecha a rodada', () => {
+    expect(corteDaRodada('queda', '2026-11-20', NOV)).toBe('2026-10-31')
+    expect(corteDaRodada('queda', '2026-11-20', '2026-11')).toBe('2026-10-31')   // o mês sem o dia
+    expect(corteDaRodada('queda', '2026-11-20')).toBeNull()
+    expect(corteDaRodada('parou', '2026-11-11', NOV)).toBe('2026-11-11')
+    expect(corteDaRodada('nunca', null, NOV)).toBeNull()
+    const datas = ['2026-10-28', '2026-11-03', '2026-11-18', '2026-11-21']   // operou em 20/11
+    expect(contatosDaRodada('queda', '2026-11-20', datas, NOV)).toEqual({ contatos: 3, ultimoContato: '2026-11-21' })
+    expect(primeiroContatoDaRodada('queda', '2026-11-20', datas, NOV)).toBe('2026-11-03')
+    expect(inicioDaRodada({ tipo: 'queda', data_migracao: '2025-01-10', ultimo_giro: '2026-11-20' }, NOV)).toBe(NOV)
+    const contatos: ContatoComResultado[] = [
+      { id: 'x', data: '2026-10-30', resultado: 'vai_operar', resultadoEm: '2026-10-30' },
+      { id: 'y', data: '2026-11-18', resultado: 'sem_resposta', resultadoEm: '2026-11-18' },
+    ]
+    expect(resultadoDaRodada('queda', '2026-11-20', contatos, NOV)).toMatchObject({ resultado: 'sem_resposta', ultimoId: 'y' })
+    expect(ultimoDeFora({ tipo: 'queda', data_migracao: null, ultimo_giro: '2026-11-20' }, [{ data: '2026-10-29', onde: 'GENIAL' }, { data: '2026-11-04', onde: 'GENIAL' }], NOV))
+      .toEqual({ data: '2026-11-04', onde: 'GENIAL', contatos: 1 })
+  })
+  it('o Perdido de quem está em queda vale o mês inteiro e cai quando ele opera no mês seguinte', () => {
+    expect(giroRefDaMarca('queda', '2026-11-20', HOJE)).toBe('2026-11-30')
+    expect(giroRefDaMarca('queda', '2026-12-30', '2026-12-31')).toBe('2026-12-31')
+    expect(giroRefDaMarca('queda', '2027-02-10', '2027-02-11')).toBe('2027-02-28')
+    expect(giroRefDaMarca('parou', '2026-11-11', HOJE)).toBe('2026-11-11')
+    expect(giroRefDaMarca('nunca', null, HOJE)).toBeNull()
+    const marca = { giro_ref: '2026-11-30' }
+    expect(perdidoValido(marca, queda('2026-11-27'), true)).toBe(true)     // continua operando no mês
+    expect(perdidoValido(marca, queda('2026-12-02'), true)).toBe(false)    // operou em dezembro: rodada nova
+    expect(perdidoValido(marca, parou('2026-11-27'), true)).toBe(true)     // parou depois de marcado: continua perdido
+    expect(perdidoValido(marca, queda('2026-11-27'))).toBe(false)          // sem a S73 ele nem está na lista
+  })
+  it('na lista: entra com o tipo, os contatos do mês e só o retorno combinado do mês', () => {
+    const clientes = [queda('2026-11-20', { cliente_id: 'q', nome: 'Cliente Q', ativador: 'Milena' }), nunca({ cliente_id: 'a' })]
+    const datas = new Map([['q', ['2026-10-29', '2026-11-05']]])
+    const extras = { retornos: new Map([['q', '2026-10-31']]), comQueda: true, mes: NOV }
+    const { paraChamar } = montarParaChamar(clientes, datas, [], extras)
+    expect(paraChamar.find(l => l.cliente_id === 'q')).toMatchObject({ tipo: 'queda', contatos: 1, ultimoContato: '2026-11-05', primeiroContato: '2026-11-05', proximo: null })
+    expect(montarParaChamar(clientes, datas, [], { mes: NOV }).paraChamar.map(l => l.cliente_id)).toEqual(['a'])
+    const marca: MarcaPerdido = { cliente_id: 'q', marcado_em: '2026-11-21', motivo: 'Sem interesse', marcado_por_nome: 'Milena', responsavel: 'Milena', giro_ref: '2026-11-30' }
+    const r = montarParaChamar(clientes, datas, [marca], extras)
+    expect(r.paraChamar.map(l => l.cliente_id)).toEqual(['a'])
+    expect(r.perdidos.map(l => l.cliente_id)).toEqual(['q'])
+  })
+  it('situação: "Em queda" com o último giro', () => {
+    expect(situacaoDaLinha(linha({ tipo: 'queda', ultimo_giro: '2026-11-20', dias_sem_giro: 3 }), HOJE)).toEqual({ texto: 'Em queda', apoio: 'último giro 20/11/26' })
   })
 })

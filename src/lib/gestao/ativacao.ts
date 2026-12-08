@@ -10,7 +10,7 @@ import { MESES_LONGOS, fmtNum } from '@/lib/format'
 import { diaBrasil } from '@/lib/periodo'
 import { mesmaPessoa, normTexto } from '@/lib/texto'
 import { numeroParam } from './btg'
-import { diasEntre, somarDias, type MesRef } from './meses'
+import { diasEntre, somarDias, somarMeses, type MesRef } from './meses'
 import { momentoDoCliente, type ClienteDoMomento } from './momentoCliente'
 import { diasAteOGiro, type DiasAteOGiro, type PrimeiroGiroDoCliente } from './diasAteOGiro'
 import { mediana, type MarcaDeEtapa } from './etapas'
@@ -31,17 +31,21 @@ export const relacaoAusente = (e: { code?: string; message: string } | null | un
 // "Use as regras que já existem, não crie outra conta. Os números têm que bater com os cartões de Clientes."
 // Nunca operou = o cartão "Nunca operaram". Parou de operar = a etiqueta "Parou há X dias" (risco "parou")
 // mais o cartão "Inativos", que ele pediu para incluir: quem fica parado mais de 3 meses perde o risco e
-// sumiria da lista justo quando mais precisa ser chamado. Em queda (ainda gira), Operando, Em abertura e
-// Recusaram ficam de fora.
-export const TIPOS_NA_LISTA = ['nunca', 'parou'] as const
+// sumiria da lista justo quando mais precisa ser chamado. Operando, Em abertura e Recusaram ficam de fora.
+// Em queda (ainda gira, abaixo da média): entra com a S73 no banco (`comQueda`). Pedido de 07/12/2026,
+// "Clientes em risco e clientes que pararam de girar entram na tela de ativação", e a decisão 1a de 08/12:
+// entram, e os contatos deles contam a partir do dia 1º do mês de referência (o banco só marca queda depois
+// de passado um quarto do mês). Sem a S73, ficam de fora como antes.
+export const TIPOS_NA_LISTA = ['nunca', 'parou', 'queda'] as const
 export type TipoNaLista = (typeof TIPOS_NA_LISTA)[number]
 
-export function tipoNaLista(c: ClienteDoMomento): TipoNaLista | null {
+export function tipoNaLista(c: ClienteDoMomento, comQueda = false): TipoNaLista | null {
   const momento = momentoDoCliente(c)
   if (momento === 'nunca') return 'nunca'
-  return c.risco === 'parou' || momento === 'inativo' ? 'parou' : null
+  if (c.risco === 'parou' || momento === 'inativo') return 'parou'
+  return comQueda && c.risco === 'em queda' ? 'queda' : null
 }
-export const naListaDeAtivacao = (c: ClienteDoMomento): boolean => tipoNaLista(c) != null
+export const naListaDeAtivacao = (c: ClienteDoMomento, comQueda = false): boolean => tipoNaLista(c, comQueda) != null
 
 // O que as regras leem de cada cliente: campos que a clientes_lista devolve
 export type ClienteDaAtivacao = Pick<ClienteRow,
@@ -84,13 +88,22 @@ export const CAMPOS_PARA_CHAMAR = [
 // do último giro (quem parou). O total histórico continua na ficha." Quem nunca operou está na primeira
 // rodada: valem todos os contatos dele na corretora (inclusive o de antes da migração e o de quem migrou sem
 // data). Quem parou: só os de depois do último giro. O contato tem data e não tem hora; o do mesmo dia do
-// último giro fica na rodada antiga (o cliente ainda operou naquele dia).
+// último giro fica na rodada antiga (o cliente ainda operou naquele dia). Quem está em queda (S73) continua
+// operando, e o giro não fecha a rodada dele: valem os contatos do mês de referência (`mes`, o dia 1º).
 export type ContatosDaRodada = { contatos: number; ultimoContato: string | null }
 
-export function contatosDaRodada(tipo: TipoNaLista, ultimoGiro: string | null, datas: readonly string[]): ContatosDaRodada {
+// O fim da rodada anterior: contato até este dia (inclusive) é de outra rodada; null = valem todos
+export function corteDaRodada(tipo: TipoNaLista, ultimoGiro: string | null, mes?: string | null): string | null {
+  if (tipo === 'parou') return ultimoGiro?.slice(0, 10) ?? null
+  if (tipo === 'queda') return mes ? somarDias(`${mes.slice(0, 7)}-01`, -1) : null
+  return null
+}
+
+export function contatosDaRodada(tipo: TipoNaLista, ultimoGiro: string | null, datas: readonly string[], mes?: string | null): ContatosDaRodada {
+  const corte = corteDaRodada(tipo, ultimoGiro, mes)
   let contatos = 0, ultimoContato: string | null = null
   for (const d of datas) {
-    if (tipo === 'parou' && ultimoGiro != null && d <= ultimoGiro) continue
+    if (corte != null && d <= corte) continue
     contatos++
     if (ultimoContato == null || d > ultimoContato) ultimoContato = d
   }
@@ -109,10 +122,11 @@ export function datasPorCliente(contatos: readonly { cliente_id: string; data: s
 }
 
 // O primeiro contato da rodada: a mesma regra de contatosDaRodada, olhando para o começo
-export function primeiroContatoDaRodada(tipo: TipoNaLista, ultimoGiro: string | null, datas: readonly string[]): string | null {
+export function primeiroContatoDaRodada(tipo: TipoNaLista, ultimoGiro: string | null, datas: readonly string[], mes?: string | null): string | null {
+  const corte = corteDaRodada(tipo, ultimoGiro, mes)
   let primeiro: string | null = null
   for (const d of datas) {
-    if (tipo === 'parou' && ultimoGiro != null && d <= ultimoGiro) continue
+    if (corte != null && d <= corte) continue
     if (primeiro == null || d < primeiro) primeiro = d
   }
   return primeiro
@@ -128,12 +142,13 @@ export function primeiroContatoDaRodada(tipo: TipoNaLista, ultimoGiro: string | 
 export type ContatoComResultado = { id: string; data: string; resultado: ResultadoDoContato | null; resultadoEm: string | null }
 export type ResultadoDaRodada = Pick<LinhaParaChamar, 'resultado' | 'resultadoEm' | 'ultimoId' | 'ultimoResultado'>
 
-export function resultadoDaRodada(tipo: TipoNaLista, ultimoGiro: string | null, contatos: readonly ContatoComResultado[]): ResultadoDaRodada {
+export function resultadoDaRodada(tipo: TipoNaLista, ultimoGiro: string | null, contatos: readonly ContatoComResultado[], mes?: string | null): ResultadoDaRodada {
+  const corte = corteDaRodada(tipo, ultimoGiro, mes)
   let ultimo: { id: string; dia: string; resultado: ResultadoDoContato | null } | null = null
   let vale: { resultado: ResultadoDoContato; em: string; dia: string } | null = null
   for (const c of contatos) {
     const dia = c.data.slice(0, 10)
-    if (tipo === 'parou' && ultimoGiro != null && dia <= ultimoGiro) continue
+    if (corte != null && dia <= corte) continue
     // no mesmo dia, o gravado por último (a lista vem na ordem da gravação)
     if (!ultimo || dia >= ultimo.dia) ultimo = { id: c.id, dia, resultado: c.resultado }
     if (!c.resultado) continue
@@ -156,12 +171,13 @@ export type ContatoDeFora = { data: string; onde: string }   // onde = código d
 // O último contato de fora que vale na rodada e quantos há nesse mesmo lugar (a outra corretora ou o lead)
 export type UltimoDeFora = ContatoDeFora & { contatos: number }
 
-export function ultimoDeFora(l: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro'>, contatos: readonly ContatoDeFora[]): UltimoDeFora | null {
+export function ultimoDeFora(l: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro'>, contatos: readonly ContatoDeFora[], mes?: string | null): UltimoDeFora | null {
+  const corte = corteDaRodada(l.tipo, l.ultimo_giro, mes)
   let ultimo: ContatoDeFora | null = null
   const porLugar = new Map<string, number>()
   for (const c of contatos) {
     const dia = c.data.slice(0, 10)
-    if (l.tipo === 'parou' && l.ultimo_giro != null && dia <= l.ultimo_giro.slice(0, 10)) continue
+    if (corte != null && dia <= corte) continue
     if (c.onde === ONDE_LEAD && l.data_migracao != null && dia <= l.data_migracao.slice(0, 10)) continue
     porLugar.set(c.onde, (porLugar.get(c.onde) ?? 0) + 1)
     if (!ultimo || dia > ultimo.data) ultimo = { data: dia, onde: c.onde }
@@ -169,9 +185,10 @@ export function ultimoDeFora(l: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' |
   return ultimo && { ...ultimo, contatos: porLugar.get(ultimo.onde) ?? 1 }
 }
 
-// Quando começou a rodada: a migração (nunca operou) ou o último giro (parou)
-export const inicioDaRodada = (l: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro'>): string | null =>
-  (l.tipo === 'nunca' ? l.data_migracao : l.ultimo_giro)
+// Quando começou a rodada: a migração (nunca operou), o último giro (parou) ou o dia 1º do mês (em queda;
+// sem o mês, o último giro)
+export const inicioDaRodada = (l: Pick<LinhaParaChamar, 'tipo' | 'data_migracao' | 'ultimo_giro'>, mes?: string | null): string | null =>
+  (l.tipo === 'nunca' ? l.data_migracao : l.tipo === 'queda' && mes ? `${mes.slice(0, 7)}-01` : l.ultimo_giro)
 
 // ── Ordem padrão ────────────────────────────────────────────────────────────
 // "Ordem padrão: quem está há mais tempo sem contato primeiro." Quem não teve nenhum contato na rodada vem
@@ -194,6 +211,8 @@ export function ordenarParaChamar<T extends Pick<LinhaParaChamar, 'nome' | 'tipo
 // como Perdido girar, ele conta como ativado e sai de Perdidos. Se depois ele parar de novo, volta pra lista
 // [...] numa rodada nova": só um dia operado depois do giro_ref acaba com a marca. Se a importação for
 // desfeita e o último giro voltar para trás, a marca continua (ou volta a valer), sem nada gravado.
+// Quem está em queda (S73) continua operando: a marca dele leva no giro_ref o último dia do mês em que foi
+// feita (marcarPerdido) e vale até ele operar no mês seguinte, quando começa a rodada nova.
 export type MarcaPerdido = {
   cliente_id: string
   marcado_em: string               // dia de Brasília em que foi marcado
@@ -203,18 +222,25 @@ export type MarcaPerdido = {
   giro_ref: string | null          // último giro do cliente quando foi marcado (null = nunca tinha operado)
 }
 
-export function perdidoValido(marca: Pick<MarcaPerdido, 'giro_ref'>, c: (ClienteDoMomento & { ultimo_giro: string | null }) | null | undefined): boolean {
-  if (!c || tipoNaLista(c) == null) return false
+export function perdidoValido(marca: Pick<MarcaPerdido, 'giro_ref'>, c: (ClienteDoMomento & { ultimo_giro: string | null }) | null | undefined, comQueda = false): boolean {
+  if (!c || tipoNaLista(c, comQueda) == null) return false
   return c.ultimo_giro == null || (marca.giro_ref != null && c.ultimo_giro.slice(0, 10) <= marca.giro_ref.slice(0, 10))
+}
+
+// O giro_ref gravado com a marca (marcarPerdido): o último giro do cliente; para quem está em queda, o último
+// dia do mês de `hoje` (a marca vale o mês inteiro, mesmo com ele operando, e cai quando ele opera no seguinte)
+export function giroRefDaMarca(tipo: TipoNaLista, ultimoGiro: string | null | undefined, hoje: string): string | null {
+  if (tipo === 'queda') return somarDias(somarMeses(`${hoje.slice(0, 7)}-01`, 1), -1)
+  return ultimoGiro?.slice(0, 10) ?? null
 }
 
 // As marcas que ainda valem, por cliente (a regra de perdidoValido para a lista inteira).
 export function marcasValidas<M extends Pick<MarcaPerdido, 'cliente_id' | 'giro_ref'>>(
-  marcas: readonly M[], clientes: readonly (ClienteDoMomento & { cliente_id: string; ultimo_giro: string | null })[],
+  marcas: readonly M[], clientes: readonly (ClienteDoMomento & { cliente_id: string; ultimo_giro: string | null })[], comQueda = false,
 ): Map<string, M> {
   const porId = new Map(clientes.map(c => [c.cliente_id, c]))
   const out = new Map<string, M>()
-  for (const m of marcas) if (perdidoValido(m, porId.get(m.cliente_id))) out.set(m.cliente_id, m)
+  for (const m of marcas) if (perdidoValido(m, porId.get(m.cliente_id), comQueda)) out.set(m.cliente_id, m)
   return out
 }
 
@@ -247,6 +273,9 @@ export type ExtrasDaLista = {
   deFora?: ReadonlyMap<string, readonly ContatoDeFora[]>      // cliente_id → contatos na outra corretora e pelo lead
   resultados?: ReadonlyMap<string, readonly ContatoComResultado[]>   // cliente_id → os contatos daqui com o resultado (S69); sem ela, não vem
   etapas?: ReadonlyMap<string, readonly MarcaDeEtapa[]>       // cliente_id → as marcas nas etapas de entrada (S70); sem ela, não vem
+  // S73: quem está em queda entra na lista, com a rodada no mês de referência (`mes`, o dia 1º). Sem a S73, fica de fora.
+  comQueda?: boolean
+  mes?: string | null
 }
 
 // A lista inteira de uma corretora: "Para chamar" = quem está na lista menos as marcas que valem (na ordem
@@ -255,28 +284,31 @@ export function montarParaChamar(
   clientes: readonly ClienteDaAtivacao[], contatos: ReadonlyMap<string, readonly string[]>, marcas: readonly MarcaPerdido[] = [], extras: ExtrasDaLista = {},
 ): { paraChamar: LinhaParaChamar[]; perdidos: LinhaPerdido[] } {
   const marcaDe = new Map(marcas.map(m => [m.cliente_id, m]))
+  const comQueda = extras.comQueda ?? false, mes = extras.mes ?? null
   const paraChamar: LinhaParaChamar[] = [], perdidos: LinhaPerdido[] = []
   for (const c of clientes) {
-    const tipo = tipoNaLista(c)
+    const tipo = tipoNaLista(c, comQueda)
     if (!tipo) continue
     const datas = contatos.get(c.cliente_id) ?? []
     const comum = {
       cliente_id: c.cliente_id, nome: c.nome, telefone: c.telefone, tipo, data_migracao: c.data_migracao, ultimo_giro: c.ultimo_giro, dias_sem_giro: c.dias_sem_giro,
-      ...contatosDaRodada(tipo, c.ultimo_giro, datas),
+      ...contatosDaRodada(tipo, c.ultimo_giro, datas, mes),
     }
     const marca = marcaDe.get(c.cliente_id)
-    if (marca && perdidoValido(marca, c)) {
+    if (marca && perdidoValido(marca, c, comQueda)) {
       perdidos.push({ ...comum, responsavel: limpo(marca.responsavel), motivo: limpo(marca.motivo), marcado_em: marca.marcado_em.slice(0, 10), marcado_por_nome: limpo(marca.marcado_por_nome) })
     } else {
-      const fora = ultimoDeFora(comum, extras.deFora?.get(c.cliente_id) ?? [])
-      // o retorno combinado numa rodada que já acabou (marcado antes de o cliente operar pela última vez) não
-      // vale para a rodada nova: nada o apaga no banco quando o cliente opera
+      const fora = ultimoDeFora(comum, extras.deFora?.get(c.cliente_id) ?? [], mes)
+      // o retorno combinado numa rodada que já acabou (marcado antes de o cliente operar pela última vez, ou
+      // num mês anterior para quem está em queda) não vale para a rodada nova: nada o apaga no banco quando o
+      // cliente opera
       const retorno = extras.retornos?.get(c.cliente_id)?.slice(0, 10) ?? null
-      const deOutraRodada = retorno != null && tipo === 'parou' && c.ultimo_giro != null && retorno <= c.ultimo_giro.slice(0, 10)
+      const corte = corteDaRodada(tipo, c.ultimo_giro, mes)
+      const deOutraRodada = retorno != null && corte != null && retorno <= corte
       paraChamar.push({
-        ...comum, ativador: limpo(c.ativador), primeiroContato: primeiroContatoDaRodada(tipo, c.ultimo_giro, datas),
+        ...comum, ativador: limpo(c.ativador), primeiroContato: primeiroContatoDaRodada(tipo, c.ultimo_giro, datas, mes),
         proximo: deOutraRodada ? null : retorno, foraUltimo: fora?.data ?? null, foraOnde: fora?.onde ?? null, foraContatos: fora?.contatos ?? 0,
-        ...resultadoDaRodada(tipo, c.ultimo_giro, extras.resultados?.get(c.cliente_id) ?? []),
+        ...resultadoDaRodada(tipo, c.ultimo_giro, extras.resultados?.get(c.cliente_id) ?? [], mes),
         etapasMarcadas: tipo === 'nunca' ? [...(extras.etapas?.get(c.cliente_id) ?? [])] : [],
       })
     }
@@ -693,6 +725,8 @@ export function situacaoDaLinha(l: Pick<LinhaParaChamar, 'tipo' | 'data_migracao
     const dias = diasEntre(l.data_migracao.slice(0, 10), hoje)
     return { texto: 'Nunca operou', apoio: dias <= 0 ? 'migrou hoje' : `migrou há ${tantos(dias, 'dia', 'dias')}` }
   }
+  // S73: ainda gira, abaixo da média dos 3 meses (o mesmo "Em queda" da tela Clientes)
+  if (l.tipo === 'queda') return { texto: 'Em queda', apoio: l.ultimo_giro ? `último giro ${ddmmaa(l.ultimo_giro)}` : '' }
   return {
     texto: l.dias_sem_giro ? `Parou há ${tantos(l.dias_sem_giro, 'dia', 'dias')}` : 'Parou',
     apoio: l.ultimo_giro ? `último giro ${ddmmaa(l.ultimo_giro)}` : '',

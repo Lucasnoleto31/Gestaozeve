@@ -9,7 +9,7 @@ import { revalidatePath } from 'next/cache'
 import { CORRETORA_SLUG, type Corretora } from '@/lib/corretoras'
 import { fmtDate, hojeBrasil } from '@/lib/periodo'
 import { atribuirAtivador } from './acoes'
-import { RECUSA_FORA_DA_LISTA, decidirTroca, naListaDeAtivacao, quemConferirNaTroca, relacaoAusente, type EventoDeComissao } from './ativacao'
+import { RECUSA_FORA_DA_LISTA, decidirTroca, giroRefDaMarca, naListaDeAtivacao, quemConferirNaTroca, relacaoAusente, tipoNaLista, type EventoDeComissao } from './ativacao'
 import { clienteDaAtivacao, entradaDoResponsavel, eventosDeComissaoDe, pessoasDaComissao } from './consultasAtivacao'
 import { corretoraValida, equipe, falha } from './guard'
 import type { Resultado } from './tipos'
@@ -39,6 +39,8 @@ function idDoCliente(v: string): string {
 // O cliente é relido no servidor: o último giro e o responsável gravados na marca são os de agora, não os
 // que o navegador tinha. O giro_ref é o que faz a marca cair sozinha quando ele operar depois ("Se um
 // cliente marcado como Perdido girar, ele conta como ativado e sai de Perdidos"). Marcar de novo troca a marca.
+// Quem está em queda (S73) também pode ser marcado: ele continua operando, então a marca leva o último dia do
+// mês (giroRefDaMarca) e vale até ele operar no mês seguinte. Sem a S73 ele nem aparece na lista.
 export async function marcarPerdido(corretoraIn: string, clienteId: string, motivo: string | null) {
   return tentar(async () => {
     const corretora = await corretoraValida(corretoraIn)
@@ -46,11 +48,13 @@ export async function marcarPerdido(corretoraIn: string, clienteId: string, moti
     const id = idDoCliente(clienteId)
     const c = await clienteDaAtivacao(corretora, id)
     if (!c) throw new Error(FORA_DA_CORRETORA)
-    if (!naListaDeAtivacao(c)) throw new Error(RECUSA_FORA_DA_LISTA)
+    const tipo = tipoNaLista(c, true)
+    if (!tipo) throw new Error(RECUSA_FORA_DA_LISTA)
+    const hoje = fmtDate(hojeBrasil())
     const marca = {
-      cliente_id: id, corretora, marcado_em: fmtDate(hojeBrasil()), motivo: (typeof motivo === 'string' ? motivo.trim() : '') || null,
+      cliente_id: id, corretora, marcado_em: hoje, motivo: (typeof motivo === 'string' ? motivo.trim() : '') || null,
       marcado_por: profile.user_id, marcado_por_nome: profile.nome,
-      responsavel: c.ativador?.trim() || null, giro_ref: c.ultimo_giro?.slice(0, 10) ?? null,
+      responsavel: c.ativador?.trim() || null, giro_ref: giroRefDaMarca(tipo, c.ultimo_giro, hoje),
       created_at: new Date().toISOString(),   // na marca refeita vale a hora de agora, não a da primeira vez
     }
     const { error } = await db.from('ativacao_perdidos').upsert(marca, { onConflict: 'cliente_id,corretora' })
@@ -93,7 +97,7 @@ export async function trocarResponsavelAtivacao(corretoraIn: string, clienteId: 
     if (!novo) throw new Error('Escolha o responsável pela ativação')
     const c = await clienteDaAtivacao(corretora, id)
     if (!c) throw new Error(FORA_DA_CORRETORA)   // a atribuição criaria uma ficha vazia para quem não é da corretora
-    const naLista = naListaDeAtivacao(c)
+    const naLista = naListaDeAtivacao(c, true)
     const atual = c.ativador?.trim() || null
     const ultimoGiro = c.ultimo_giro?.slice(0, 10) ?? null
     // sem ninguém no campo (ou com o cliente fora da lista, que já é recusa) não há nada de quem sai a conferir

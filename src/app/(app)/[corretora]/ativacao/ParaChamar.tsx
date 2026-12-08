@@ -84,9 +84,9 @@ import { marcarWhatsAberto, useWhatsAbertos } from './whatsAberto'
 const DICA_LISTA = 'Como a lista se divide. Chamar hoje: quem ainda não teve contato, quem tem retorno combinado vencido e quem já passou do dia de chamar de novo (3 dias úteis depois de cada contato até o terceiro; 5 do quarto em diante), com a conta mais nova em cima. Já chamados: cada linha diz o dia de chamar de novo. Para decidir: 5 contatos ou mais e mais de 30 dias sem operar. Com a tela aberta, ninguém muda de lugar: quem recebe contato fica marcado onde estava, e quem opera aparece como "saiu da lista", até você atualizar a lista.'
 const DICA_RESPONSAVEL = 'É o campo Campanha de ativação da ficha (a coluna Ativação em Clientes): quem chama o cliente e de quem é a comissão da ativação quando ele operar. Não é o Assessor nem o Responsável do cliente.'
 // a regra dos contatos da rodada (contatosDaRodada): quem nunca operou está na primeira rodada e leva todos
-const DICA_CONTATOS = 'Os contatos da rodada atual: para quem nunca operou, todos os já feitos com o cliente nesta corretora; para quem parou, só os de depois do último giro. Embaixo, o dia de chamar de novo. O total de contatos do cliente continua na ficha.'
+const DICA_CONTATOS = 'Os contatos da rodada atual: para quem nunca operou, todos os já feitos com o cliente nesta corretora; para quem parou, só os de depois do último giro; para quem está em queda, os do mês. Embaixo, o dia de chamar de novo. O total de contatos do cliente continua na ficha.'
 const DICA_ATIVADOS_NO_MES = `Clientes que operaram pela primeira vez ou voltaram a operar depois de parados, no mês, contados por quem era o responsável pela ativação no dia do giro. ${NAO_E_O_FUNIL}`
-const ROTULO_SITUACAO: Record<TipoNaLista, string> = { nunca: 'Nunca operaram', parou: 'Pararam de operar' }
+const ROTULO_SITUACAO: Record<TipoNaLista, string> = { nunca: 'Nunca operaram', parou: 'Pararam de operar', queda: 'Em queda' }
 // a segunda linha de cada cartão e a regra que aparece ao passar o mouse
 const NOTA_DO_CARTAO: Record<'chamados' | 'decidir', string> = { chamados: 'têm dia de chamar de novo', decidir: 'encerrar ou combinar retorno' }
 const DICA_DO_CARTAO: Record<'hoje' | 'chamados' | 'decidir', string> = {
@@ -384,7 +384,11 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
   // A frase e os cartões seguem o responsável do filtro, não a situação, a busca nem o grupo, e acompanham o que foi feito aqui
   const numeros = useMemo(() => numerosDaLista(atuais, filtro, hoje), [atuais, filtro, hoje])
   const total = numeros.total
-  const nunca = atuais.reduce((n, l) => (l.tipo === 'nunca' ? n + 1 : n), 0)
+  const porTipo = useMemo(() => {
+    const n: Record<TipoNaLista, number> = { nunca: 0, parou: 0, queda: 0 }
+    for (const l of atuais) n[l.tipo]++
+    return n
+  }, [atuais])
   const resumo = fraseDaLista({ numeros, filtro, corretora })
   // o que mudou na lista do servidor desde que a ordem foi guardada
   const entraram = fixo ? atuais.reduce((n, l) => (fixo.linhas.has(l.cliente_id) ? n : n + 1), 0) : 0
@@ -842,8 +846,10 @@ export function ParaChamar({ linhas: compacto, ativadosNoMes, corretora, base, h
                 <span className="label whitespace-nowrap">Situação</span>
                 <select className="field-sm" value={situacao} onChange={e => escolherSituacao(situacaoAtivacao(e.target.value))}>
                   <option value="">Todas</option>
-                  <option value="nunca">{ROTULO_SITUACAO.nunca} · {fmtNum(nunca)}</option>
-                  <option value="parou">{ROTULO_SITUACAO.parou} · {fmtNum(total - nunca)}</option>
+                  <option value="nunca">{ROTULO_SITUACAO.nunca} · {fmtNum(porTipo.nunca)}</option>
+                  <option value="parou">{ROTULO_SITUACAO.parou} · {fmtNum(porTipo.parou)}</option>
+                  {/* S73: quem está em queda (sem a S73 não há nenhum) */}
+                  {(porTipo.queda > 0 || situacao === 'queda') && <option value="queda">{ROTULO_SITUACAO.queda} · {fmtNum(porTipo.queda)}</option>}
                 </select>
               </label>
               {/* S70: a etapa de quem nunca operou (as manuais na ordem, Primeiro giro e etapa não informada) */}

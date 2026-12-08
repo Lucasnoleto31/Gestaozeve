@@ -74,19 +74,22 @@ export function PeriodoPicker({ inicio, fim, className }: { inicio: string; fim:
   )
 }
 
-export function SelectParam({ param, valor, opcoes, label, todos = 'Todos', className }: {
+// `junto` = outros parâmetros gravados no endereço com a escolha (a Ativação grava a aba junto com o responsável:
+// sem ela, o endereço com ?ativacao= abriria em outra aba)
+export function SelectParam({ param, valor, opcoes, label, todos = 'Todos', className, junto }: {
   param: string
   valor: string
   opcoes: { valor: string; label: string }[]
   label?: string
   todos?: string | null
   className?: string
+  junto?: Record<string, string | null>
 }) {
   const { set, pending } = useParamNav()
   return (
     <label className={cn('flex flex-wrap items-center gap-2', className)}>
       {label && <span className="label whitespace-nowrap">{label}</span>}
-      <select className="field-sm max-w-[240px]" value={valor} onChange={e => set({ [param]: e.target.value })}>
+      <select className="field-sm max-w-[240px]" value={valor} onChange={e => set({ ...junto, [param]: e.target.value })}>
         {todos != null && <option value="">{todos}</option>}
         {opcoes.map(o => <option key={o.valor} value={o.valor}>{o.label}</option>)}
       </select>

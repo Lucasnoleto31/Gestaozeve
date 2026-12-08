@@ -3,7 +3,7 @@ import type { LinhaParaChamar } from './ativacao'
 import { aposContatoNaLista } from './chamarHoje'
 import {
   CANDIDATOS_DA_FILA, abaQueAbre, agendaDeRetornos, candidatosDaFila, chaveDaPessoa, estadoNaFila, grauDeCriticidade, lerFilaGravada, resultadoNaFila, temFiltroNoEndereco,
-  textoDaTentativa, textoDoFeito, type Criticidade,
+  textoDaTentativa, textoDeQuemSaiu, textoDoFeito, textoDoPerdido, type Criticidade,
 } from './filaDoDia'
 import { somarDias } from './meses'
 import type { ResultadoDoContato } from './origens'
@@ -136,6 +136,8 @@ describe('o cartão da fila', () => {
     expect(textoDaTentativa(r3, HOJE, HOJE)).toBe('Tentativa 1 · última: qua 02/12 às 10:14, respondeu · próximo contato: hoje')
     const automacao = linha({ contatos: 1, ultimoContato: '2026-12-02', primeiroContato: '2026-12-02' })
     expect(textoDaTentativa(automacao, '2026-12-07', HOJE)).toBe('Tentativa 1 · último contato: qua 02/12, sem resultado · próximo contato: hoje (era seg 07/12)')
+    // um retorno combinado depois de a fila ser montada: o cartão diz o dia dele
+    expect(textoDaTentativa(r1, '2026-12-14', HOJE)).toBe('Tentativa 2 · última: ter 01/12 às 10:14, não respondeu · próximo contato: seg 14/12')
   })
   it('depois da tentativa: o resultado, a hora e o próximo contato', () => {
     expect(textoDoFeito(aposContatoNaLista(r1, HOJE, 'sem_resposta', EM), HOJE, false)).toBe('✓ não respondeu às 10:32 · próximo contato: ter 15/12')
@@ -145,6 +147,14 @@ describe('o cartão da fila', () => {
     expect(textoDoFeito(aposContatoNaLista(r1, HOJE, 'nao_quer', EM), HOJE, true)).toBe('✓ sem interesse às 10:32 · marcado como Perdido')
     expect(textoDoFeito(aposContatoNaLista(r1, HOJE, 'numero_incorreto', EM), HOJE, false)).toBe('✓ número errado às 10:32 · agora em Para decidir')
     expect(textoDoFeito(r1, HOJE, false)).toBe('')
+  })
+  it('as marcas de quem saiu da lista com o cartão na fila', () => {
+    expect(textoDoPerdido({ motivo: 'Sem interesse', marcado_em: HOJE, marcado_por_nome: 'Milena' }, HOJE)).toBe('Marcado como Perdido hoje por Milena: sem interesse.')
+    expect(textoDoPerdido({ motivo: null, marcado_em: '2026-12-07', marcado_por_nome: null }, HOJE)).toBe('Marcado como Perdido seg 07/12.')
+    expect(textoDeQuemSaiu('2026-12-07', HOJE)).toBe('Operou e saiu da lista · último giro seg 07/12.')
+    expect(textoDeQuemSaiu('2026-12-01', HOJE)).toBe('Operou e saiu da lista · último giro ter 01/12.')
+    expect(textoDeQuemSaiu('2026-11-20', HOJE)).toBe('Saiu da lista: não precisa mais ser chamado.')
+    expect(textoDeQuemSaiu(null, HOJE)).toBe('Saiu da lista: não precisa mais ser chamado.')
   })
   it('os nomes do resultado seguem os botões da fila', () => {
     expect((['sem_resposta', 'respondeu', 'nao_quer', 'numero_incorreto', 'duvida'] as const).map(resultadoNaFila))

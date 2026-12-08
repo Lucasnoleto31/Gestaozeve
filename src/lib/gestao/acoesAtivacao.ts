@@ -39,39 +39,52 @@ function idDoCliente(v: string): string {
 }
 
 // ── Fila do dia (S73) ───────────────────────────────────────────────────────
-// Os três botões de cada cliente da fila: "Chamou e não respondeu", "Respondeu" e "Sem interesse / número
-// errado" (este pergunta qual). Cada clique registra o contato de hoje no nome de quem está logado, com o
-// resultado e a nota, se houver (a data e a hora ficam no registro): é o registrarContato de sempre.
-// "Sem interesse / número errado" marca também o Perdido, com o motivo da lista de motivos de cliente
-// ("Sem interesse" ou "Número incorreto"); desfaz na aba Perdidos. Uma tentativa por dia: o segundo clique no
-// mesmo cartão troca o resultado do contato que o primeiro registrou (`contatoDeHoje`), sem registrar outro.
-// Devolve o id e o instante do contato (a função do banco devolve só a contagem: o contato é relido) e se o
-// Perdido foi marcado; se o contato entrou e o Perdido não, o erro dele vai em `erroPerdido`.
-export type BotaoDaLigacao = 'nao_respondeu' | 'respondeu' | 'sem_interesse' | 'numero_errado'
-const RESULTADO_DO_BOTAO: Record<BotaoDaLigacao, ResultadoDoContato> = { nao_respondeu: 'sem_resposta', respondeu: 'respondeu', sem_interesse: 'nao_quer', numero_errado: 'numero_incorreto' }
+// Os botões de cada cliente da fila: "Chamou e não respondeu", "Respondeu" e "Sem interesse / número errado"
+// (este pergunta qual) e, depois do "Respondeu", o detalhe opcional (vai operar, dúvida, sem margem, prejuízo).
+// O primeiro clique do dia registra o contato de hoje no nome de quem está logado, com o resultado e a nota, se
+// houver (a data e a hora ficam no registro): é o registrarContato de sempre. Uma tentativa por dia: se o
+// cliente já tem tentativa hoje nesta corretora (contato de hoje com resultado, feito pela fila, por Para chamar
+// ou em outro aparelho), o clique troca o resultado dela (definirResultadoContato) em vez de registrar outro
+// contato; a nota, aí, não vai (a tela só a oferece antes da primeira tentativa do dia).
+// "Sem interesse / número errado" marca também o Perdido, com o motivo da lista de motivos de cliente ("Sem
+// interesse" ou "Número incorreto"); desfaz na aba Perdidos. Se o contato entrou e o Perdido não, o erro dele
+// vem em `erroPerdido` (o contato fica; a tela diz o que faltou).
+// Devolve o contato (o id e o instante: a função do banco devolve só a contagem, então ele é relido), se ele é
+// novo ou foi trocado, e se o Perdido foi marcado.
+export type BotaoDaLigacao = 'nao_respondeu' | 'respondeu' | 'sem_interesse' | 'numero_errado' | 'vai_operar' | 'duvida' | 'sem_margem' | 'prejuizo'
+const RESULTADO_DO_BOTAO: Record<BotaoDaLigacao, ResultadoDoContato> = {
+  nao_respondeu: 'sem_resposta', respondeu: 'respondeu', sem_interesse: 'nao_quer', numero_errado: 'numero_incorreto',
+  vai_operar: 'vai_operar', duvida: 'duvida', sem_margem: 'sem_margem', prejuizo: 'prejuizo',
+}
 const PERDIDO_DO_BOTAO: Partial<Record<BotaoDaLigacao, string>> = { sem_interesse: 'Sem interesse', numero_errado: 'Número incorreto' }
 
-export async function registrarLigacao(corretoraIn: string, clienteId: string, botao: BotaoDaLigacao, nota: string | null, contatoDeHoje: string | null) {
+export async function registrarLigacao(corretoraIn: string, clienteId: string, botao: BotaoDaLigacao, nota: string | null) {
   return tentar(async () => {
     const corretora = await corretoraValida(corretoraIn)
     const { db, profile } = await equipe()
     const id = idDoCliente(clienteId)
     const resultado = Object.hasOwn(RESULTADO_DO_BOTAO, botao) ? RESULTADO_DO_BOTAO[botao] : null
     if (!resultado) throw new Error('Botão desconhecido')
-    let contatoId: string | null = null, em: string | null = null
-    if (contatoDeHoje) {
-      const r = await definirResultadoContato(corretora, id, contatoDeHoje, resultado)
+    const hoje = fmtDate(hojeBrasil())
+    type Lido = { id: string; created_at: string | null }
+    // a tentativa de hoje (o contato de hoje com resultado, o gravado por último), se houver
+    const { data: deHoje, error } = await db.from('cliente_contatos').select('id, created_at')
+      .eq('cliente_id', id).eq('corretora', corretora).eq('data', hoje).not('resultado', 'is', null)
+      .order('created_at', { ascending: false }).limit(1)
+    if (error) falha(error, 'cliente_contatos')
+    const tentativa = ((deHoje ?? [])[0] ?? null) as Lido | null
+    let contato: Lido | null, novo: boolean
+    if (tentativa) {
+      const r = await definirResultadoContato(corretora, id, tentativa.id, resultado)
       if (!r.ok) throw new Error(r.erro)
-      contatoId = contatoDeHoje
+      contato = tentativa; novo = false
     } else {
       const r = await registrarContato({ tipo: 'cliente', id, corretora }, { resultado, nota: typeof nota === 'string' ? nota : null })
       if (!r.ok) throw new Error(r.erro)
       const { data } = await db.from('cliente_contatos').select('id, created_at')
-        .eq('cliente_id', id).eq('corretora', corretora).eq('criado_por', profile.user_id).eq('data', fmtDate(hojeBrasil()))
+        .eq('cliente_id', id).eq('corretora', corretora).eq('criado_por', profile.user_id).eq('data', hoje)
         .order('created_at', { ascending: false }).limit(1)
-      const novo = (data ?? [])[0] as { id?: string; created_at?: string } | undefined
-      contatoId = novo?.id ?? null
-      em = novo?.created_at ?? null
+      contato = ((data ?? [])[0] ?? null) as Lido | null; novo = true
     }
     const motivo = PERDIDO_DO_BOTAO[botao]
     let perdido = false, erroPerdido: string | null = null
@@ -79,7 +92,7 @@ export async function registrarLigacao(corretoraIn: string, clienteId: string, b
       const r = await marcarPerdido(corretora, id, motivo)
       if (r.ok) perdido = true; else erroPerdido = r.erro
     }
-    return { contatoId, em, resultado, perdido, erroPerdido }
+    return { contatoId: contato?.id ?? null, em: contato?.created_at ?? null, resultado, novo, perdido, erroPerdido }
   })
 }
 

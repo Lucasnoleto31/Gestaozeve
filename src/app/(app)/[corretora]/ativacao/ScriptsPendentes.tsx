@@ -12,6 +12,7 @@ export const SCRIPTS_DA_ATIVACAO = {
   s69: { nome: 'S69', arquivo: 'supabase-s69-resultado-do-contato.sql', liga: 'o resultado do contato (o campo Resultado, o que ele muda na lista e o quadro de respostas em Ativados)' },
   s70: { nome: 'S70', arquivo: 'supabase-s70-etapas-de-entrada.sql', liga: 'as etapas de entrada (a coluna Etapa e o filtro por etapa em Para chamar, as etapas na ficha do cliente, o cartão em Parâmetros e o quadro Onde estão parados em Ativados)' },
   s71: { nome: 'S71', arquivo: 'supabase-s71-primeiros-giros.sql', liga: 'os primeiros giros (o bloco Por safra de migração e a comparação da mediana com o mês anterior em Ativados, e a conferência do lote de antes da migração nos dias até o giro)' },
+  s73: { nome: 'S73', arquivo: 'supabase-s73-fila-do-dia.sql', liga: 'a Fila do dia e os Retornos agendados, a cadência de não resposta, o resultado “Respondeu” e os clientes em queda na lista' },
 } as const satisfies Record<string, ScriptDaAtivacao>
 
 export function ScriptsPendentes({ faltam }: { faltam: readonly ScriptDaAtivacao[] }) {

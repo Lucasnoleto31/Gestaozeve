@@ -19,7 +19,7 @@ import { ABA_PADRAO, type AbaAtivacao, type LinhaParaChamar } from './ativacao'
 import { DIAS_CONTA_NOVA, ehPessoa, quandoChamar, somarDiasUteis, type QuandoChamar } from './chamarHoje'
 import { diaComSemana } from './contatos'
 import { horaBrasil } from './mensagens'
-import { diasEntre } from './meses'
+import { diasEntre, somarDias } from './meses'
 import { resultadoCurto, type ResultadoDoContato } from './origens'
 import type { Tentativa } from './cadencia'
 import { normTexto } from '@/lib/texto'
@@ -151,12 +151,14 @@ const hora = (t: Pick<Tentativa, 'em'>) => (t.em ? ` às ${horaBrasil(new Date(t
 
 // Antes da tentativa de hoje: "Tentativa 3 · última: qui 03/12 às 10:14, não respondeu · próximo contato:
 // hoje". Quem ainda não teve tentativa diz o último contato sem resultado, ou que não teve contato nenhum; o
-// retorno atrasado diz desde quando ("próximo contato: hoje (era sex 04/12)").
+// retorno atrasado diz desde quando ("próximo contato: hoje (era sex 04/12)"). `chamarEm` = o dia de chamar de
+// agora (quandoChamar): se alguém combinou um retorno depois de a fila ser montada, o cartão diz o dia dele.
 export function textoDaTentativa(l: Pick<LinhaParaChamar, 'semResposta' | 'ultimaTentativa' | 'ultimoContato'>, chamarEm: string | null, hoje: string): string {
   const t = l.ultimaTentativa
   const ultima = t ? `última: ${diaComSemana(t.dia)}${hora(t)}, ${resultadoNaFila(t.resultado)}`
     : l.ultimoContato ? `último contato: ${diaComSemana(l.ultimoContato)}, sem resultado` : 'nenhum contato ainda'
-  const proximo = chamarEm && chamarEm < hoje ? `próximo contato: hoje (era ${diaComSemana(chamarEm)})` : 'próximo contato: hoje'
+  const proximo = !chamarEm || chamarEm === hoje ? 'próximo contato: hoje'
+    : chamarEm < hoje ? `próximo contato: hoje (era ${diaComSemana(chamarEm)})` : `próximo contato: ${diaComSemana(chamarEm)}`
   return `Tentativa ${l.semResposta + 1} · ${ultima} · ${proximo}`
 }
 
@@ -170,6 +172,20 @@ export function textoDoFeito(l: LinhaParaChamar, hoje: string, perdido: boolean)
     : q.grupo === 'decidir' ? 'agora em Para decidir'
     : q.chamarEm && q.chamarEm > hoje ? `próximo contato: ${diaComSemana(q.chamarEm)}${q.retorno ? ' (combinado)' : ''}` : ''
   return `✓ ${resultadoNaFila(t.resultado)}${hora(t)}${depois ? ` · ${depois}` : ''}`
+}
+
+// A marca de quem foi tirado da lista com o cartão na fila: "Marcado como Perdido hoje por Milena: sem
+// interesse." (pela fila ou por qualquer outro caminho; o mesmo texto antes e depois de o servidor confirmar)
+export function textoDoPerdido(p: { motivo: string | null; marcado_em: string; marcado_por_nome: string | null }, hoje: string): string {
+  const dia = p.marcado_em.slice(0, 10)
+  const motivo = p.motivo?.trim()
+  return `Marcado como Perdido ${dia === hoje ? 'hoje' : diaComSemana(dia)}${p.marcado_por_nome ? ` por ${p.marcado_por_nome}` : ''}${motivo ? `: ${motivo.toLowerCase()}` : ''}.`
+}
+// Quem saiu da lista sem a marca de Perdido. Com giro nos 7 dias antes da fila, operou (o lote de ontem pode
+// chegar depois de a fila ser montada); sem isso, a conta deixou a lista por outro motivo (a situação dela mudou)
+export function textoDeQuemSaiu(ultimoGiro: string | null, dia: string): string {
+  const giro = ultimoGiro?.slice(0, 10) ?? null
+  return giro && giro >= somarDias(dia, -7) ? `Operou e saiu da lista · último giro ${diaComSemana(giro)}.` : 'Saiu da lista: não precisa mais ser chamado.'
 }
 
 // ── Retornos agendados ──────────────────────────────────────────────────────

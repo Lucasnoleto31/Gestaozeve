@@ -2,7 +2,7 @@
 // Só funções puras (testes em giro.test.ts); quem lê o banco são as abas em [corretora]/lotes.
 import { diasUteis } from './btg'
 import { inicioSemana, somarDias, somarMeses } from './meses'
-import { fimDoMes } from './projecao'
+import { fimDoMes, mesmoPontoDoAnterior } from './projecao'
 import type { DiarioRow } from './tipos'
 
 const somaDe = (xs: DiarioRow[], k: 'lotes' | 'zerados' | 'receita' | 'operacoes') => xs.reduce((s, d) => s + d[k], 0)
@@ -116,7 +116,7 @@ export function situacaoAtual(dias: DiarioRow[], ultima: string): SituacaoAtual 
 
   const mesAnt = somarMeses(mes, -1)
   const doAnterior = dias.filter(d => d.dia >= mesAnt && d.dia < mes)
-  const noPonto = doAnterior.slice(0, doMes.length)
+  const noPonto = mesmoPontoDoAnterior(doMes, doAnterior)
 
   return {
     ultima,

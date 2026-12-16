@@ -6,7 +6,7 @@ import { contexto, type Params, type SearchParams } from '@/lib/gestao/pagina'
 import { clientesLista, giroDiario, painelMensal, ultimaData } from '@/lib/gestao/consultas'
 import { ativoNoMes, mediana, porResponsavel, valorDoCliente, valorPorGrupo, valorPorSafra, SEM_RESP } from '@/lib/gestao/derivados'
 import { MOMENTO_GRUPO, MOMENTO_RESUMO, somarPorMomento } from '@/lib/gestao/momentoCliente'
-import { projetarMes, variacaoDe } from '@/lib/gestao/projecao'
+import { explicaComparacao, projetarMes, variacaoDe } from '@/lib/gestao/projecao'
 import { apoioDaReceita, doPrimeiroComDado, fraseDaReceita, fraseSoBovespa, maiores } from '@/lib/gestao/receitaTela'
 import { bovespaDaCorretora } from '@/lib/gestao/consultasBovespa'
 import { bovespaPorCliente, bovespaPorMes, comBovespa, projecaoComBovespa, textoRegraBovespa } from '@/lib/gestao/receitaBovespa'
@@ -166,7 +166,7 @@ export default async function ReceitaPage({ params, searchParams }: { params: Pa
         <KpiRow cols={4} principalLargo={temBovespaCli}>
           <KpiCard destaque label={`Receita em ${mesCurto(mesRef)}`} value={rCurto(receitaMes)} delta={variacaoDe(proj, proj.receita, rCurto)}
             sub={temBovespaCli ? `BMF ${rCurto(receitaMes - bovespaMes)} · Bovespa ${rCurto(bovespaMes)}` : undefined}
-            dica={`Corretagem mais zeragem dos clientes no mês. Recusados ficam de fora; o incentivo da corretora não entra.${dicaBovespa}`} />
+            dica={[`Corretagem mais zeragem dos clientes no mês. Recusados ficam de fora; o incentivo da corretora não entra.${dicaBovespa}`, explicaComparacao(proj)].filter(Boolean).join(' ')} />
           {proj.parcial ? (
             <KpiCard label="Fecha em" value={rCurto(proj.receita.projetado)}
               delta={{ atual: proj.receita.projetado, anterior: proj.receita.anteriorTotal, rotulo: `vs ${mesCurto(mesAnt)} inteiro`, fmt: rCurto }}

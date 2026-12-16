@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { curvasMensais, faixaDe, fimDoMes, fracaoEm, mediana, projetarIncentivo, projetarMes, quantil, variacaoDe, variacaoMensal } from './projecao'
+import { curvasMensais, explicaComparacao, faixaDe, fimDoMes, fracaoEm, mediana, mesmoPontoDoAnterior, noMesmoPonto, projetarIncentivo, projetarMes, quantil, variacaoDe, variacaoMensal } from './projecao'
 import { diasUteis } from './btg'
 import type { GiroDiaRow, IncentivoRow } from './tipos'
 
@@ -93,7 +93,8 @@ describe('projeção do mês', () => {
     expect(p.lotes.alto).toBeCloseTo(220, 6)
     expect(p.receita.projetado).toBeCloseTo(440, 6)
     expect(p.fator.lotes).toBeCloseTo(2.2, 6)
-    // mês anterior (set/26, 22 dias úteis) no mesmo ponto: 10 dias × 10 lotes
+    // mês anterior (set/26) no mesmo ponto: os 10 primeiros dias com giro × 10 lotes
+    expect(p).toMatchObject({ diasComGiro: 10, diasComGiroAnterior: 22 })
     expect(p.lotes.anteriorMesmoPonto).toBe(100)
     expect(p.lotes.anteriorTotal).toBe(220)
   })
@@ -135,8 +136,8 @@ describe('projeção do mês', () => {
     expect(vazio.lotes.realizado).toBe(0)
     expect(variacaoDe(vazio, vazio.lotes).anterior).toBeNull() // sem "−100 %" em vermelho
   })
-  it('mesmo ponto do mês anterior respeita a quantidade de dias úteis de cada mês', () => {
-    // nov/26 tem 21 dias úteis, out/26 tem 22: 7 de 21 (1/3) corresponde a 7 de 22 (arredondado)
+  it('mesmo ponto do mês anterior: o mesmo número de dias com giro, com meses de tamanhos diferentes', () => {
+    // nov/26 tem 21 dias úteis e out/26 tem 22: 7 dias com giro contra os 7 primeiros
     const dias = [...HIST, ...mesUniforme('2026-10-01', 10), ...parcial('2026-11-01', 7, 10)]
     const p = projetarMes(dias, '2026-11-01', diasUteisDoMes('2026-11-01')[6], '2026-11-12')
     expect(p).toMatchObject({ diasDecorridos: 7, diasTotal: 21, parcial: true })
@@ -166,6 +167,65 @@ describe('projeção do mês', () => {
     expect(variacaoDe(f, f.lotes)).toMatchObject({ atual: 220, anterior: 210, rotulo: 'vs ago/26' })
     expect(variacaoMensal(50, 80, '2026-09-01', true)).toMatchObject({ atual: 50, anterior: 80, rotulo: 'vs set/26 (mês parcial)', neutro: true })
     expect(variacaoMensal(50, undefined, '2026-09-01', false)).toMatchObject({ anterior: null, neutro: false })
+  })
+})
+
+// O caso que o Lucas pegou em 16/12/2026: dezembro até 15/12 tem 11 dias com giro. Novembro teve 19 (02/11 e 20/11
+// são feriado): no mesmo ponto são os 11 primeiros, até 17/11. A fração dos dias úteis parava em 13/11, com 9 dias.
+describe('mesmo ponto do mês anterior', () => {
+  const FERIADOS = ['2026-11-02', '2026-11-20']
+  const novembro = mesUniforme('2026-11-01', 100).filter(d => !FERIADOS.includes(d.dia))
+  const ate = (dia: string) => mesUniforme('2026-12-01', 95).filter(d => d.dia <= dia)
+
+  it('11 dias com giro contra os 11 primeiros do mês anterior, e o feriado não tira dias da conta', () => {
+    const p = projetarMes([...novembro, ...ate('2026-12-15')], '2026-12-01', '2026-12-15', '2026-12-16')
+    expect(p).toMatchObject({ parcial: true, diasDecorridos: 11, diasTotal: 23, diasComGiro: 11, diasComGiroAnterior: 19 })
+    expect(mesmoPontoDoAnterior(ate('2026-12-15'), novembro).at(-1)?.dia).toBe('2026-11-17')
+    expect(p.lotes.anteriorMesmoPonto).toBe(1100)     // com a conta antiga, 900: daria +16 % num mês que gira 5 % menos por dia
+    expect(p.receita.anteriorMesmoPonto).toBe(2200)
+    expect(p.lotes.anteriorTotal).toBe(1900)
+    expect(variacaoDe(p, p.lotes)).toMatchObject({ atual: 1045, anterior: 1100, rotulo: 'vs mesmo ponto de nov/26' })
+    expect(noMesmoPonto(p)).toBe(true)
+    expect(explicaComparacao(p)).toBe('A comparação é com os 11 primeiros dias com giro de nov/26, o mesmo número deste mês.')
+  })
+  it('a previsão do mês continua pelos dias úteis: não muda com a comparação', () => {
+    const p = projetarMes([...novembro, ...ate('2026-12-15')], '2026-12-01', '2026-12-15', '2026-12-16')
+    expect(p.metodo).toBe('linear')
+    expect(p.lotes.projetado).toBeCloseTo(1045 * 23 / 11, 6)
+  })
+  it('no 1º dia com giro, compara com o 1º do mês anterior', () => {
+    const p = projetarMes([...novembro, ...ate('2026-12-01')], '2026-12-01', '2026-12-01', '2026-12-01')
+    expect(p.lotes.anteriorMesmoPonto).toBe(100)
+    expect(explicaComparacao(p)).toBe('A comparação é com o primeiro dia com giro de nov/26, o mesmo número deste mês.')
+  })
+  it('com o mesmo total de dias com giro ainda é o mesmo ponto; com mais, é o mês anterior inteiro e o texto diz isso', () => {
+    // dezembro sem giro em 24/12, 25/12 e 31/12: em 29/12 são 19 dias com giro e em 30/12, 20
+    const dezembro = (dia: string) => ate(dia).filter(d => !['2026-12-24', '2026-12-25', '2026-12-31'].includes(d.dia))
+    const igual = projetarMes([...novembro, ...dezembro('2026-12-29')], '2026-12-01', '2026-12-29', '2026-12-29')
+    expect(igual).toMatchObject({ parcial: true, diasComGiro: 19 })
+    expect(variacaoDe(igual, igual.lotes)).toMatchObject({ anterior: 1900, rotulo: 'vs mesmo ponto de nov/26' })
+    const mais = projetarMes([...novembro, ...dezembro('2026-12-30')], '2026-12-01', '2026-12-30', '2026-12-30')
+    expect(mais).toMatchObject({ parcial: true, diasComGiro: 20 })
+    expect(noMesmoPonto(mais)).toBe(false)
+    expect(variacaoDe(mais, mais.lotes)).toMatchObject({ atual: 1900, anterior: 1900, rotulo: 'vs nov/26 inteiro' })
+    expect(explicaComparacao(mais)).toBe('Este mês já tem mais dias com giro (20) do que nov/26 teve (19): a comparação é com nov/26 inteiro.')
+  })
+  it('dia sem lotes não conta como dia com giro, e a receita dele dentro do período entra', () => {
+    const dia = (d: string, lotes: number, receita = lotes * 2) => ({ dia: d, lotes, receita })
+    const ant = [dia('2026-11-03', 10), dia('2026-11-04', 0, 7), dia('2026-11-05', 30), dia('2026-11-06', 40)]
+    const doMes = [dia('2026-12-01', 5), dia('2026-12-02', 0), dia('2026-12-03', 5)]
+    expect(mesmoPontoDoAnterior(doMes, ant).map(d => d.dia)).toEqual(['2026-11-03', '2026-11-04', '2026-11-05'])
+    // a ordem em que os dias chegam não muda o resultado
+    expect(mesmoPontoDoAnterior(doMes, [...ant].reverse()).map(d => d.dia).sort()).toEqual(['2026-11-03', '2026-11-04', '2026-11-05'])
+    expect(mesmoPontoDoAnterior([], ant)).toEqual([])
+    expect(mesmoPontoDoAnterior(doMes, [])).toEqual([])
+  })
+  it('mês fechado, sem lotes ou sem mês anterior: não há o que explicar', () => {
+    expect(explicaComparacao(projetarMes(HIST, '2026-09-01', '2026-09-30', '2026-10-15'))).toBe('')
+    expect(explicaComparacao(projetarMes(HIST, '2026-10-01', '2026-09-30', '2026-10-15'))).toBe('')
+    const sozinho = projetarMes(ate('2026-12-15'), '2026-12-01', '2026-12-15', '2026-12-16')
+    expect(sozinho.lotes.anteriorMesmoPonto).toBeNull()
+    expect(explicaComparacao(sozinho)).toBe('')
   })
 })
 

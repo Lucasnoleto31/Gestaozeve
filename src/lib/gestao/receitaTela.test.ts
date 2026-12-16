@@ -5,13 +5,16 @@ import type { ProjecaoMes } from './projecao'
 const medida = (realizado: number, x: Partial<ProjecaoMes['receita']> = {}): ProjecaoMes['receita'] =>
   ({ realizado, projetado: realizado, baixo: realizado, alto: realizado, linear: realizado, anteriorMesmoPonto: null, anteriorTotal: null, ...x })
 const proj = (x: Partial<ProjecaoMes> = {}): ProjecaoMes => ({
-  mesRef: '2026-11-01', mesAnterior: '2026-10-01', ultimaData: '2026-11-13', parcial: true, metodo: 'historico', diasDecorridos: 9, diasTotal: 21, fracao: 9 / 21, fracaoEsperada: 0.44,
+  mesRef: '2026-11-01', mesAnterior: '2026-10-01', ultimaData: '2026-11-13', parcial: true, metodo: 'historico', diasDecorridos: 10, diasTotal: 21, diasComGiro: 9, diasComGiroAnterior: 21, fracao: 10 / 21, fracaoEsperada: 0.44,
   mesesHistorico: 10, lotes: medida(261318), receita: medida(47190, { projetado: 107191, anteriorMesmoPonto: 85097, anteriorTotal: 156881 }), fator: { lotes: 2.2, receita: 2.27 }, ...x,
 })
 
 describe('fraseDaReceita', () => {
   it('mês em andamento: quanto entrou, contra o mesmo ponto do mês anterior, e em quanto fecha', () => {
     expect(fraseDaReceita(proj(), 47190)).toBe('Novembro tem R$ 47 mil de receita até 13/11, 45 % abaixo de outubro no mesmo ponto do mês. No ritmo atual fecha perto de R$ 107 mil, contra R$ 157 mil em outubro.')
+  })
+  it('com mais dias com giro que o mês anterior teve, a comparação é com ele inteiro e a frase diz', () => {
+    expect(fraseDaReceita(proj({ diasComGiro: 22, receita: medida(147190, { projetado: 150100, anteriorMesmoPonto: 156881, anteriorTotal: 156881 }) }), 147190)).toBe('Novembro tem R$ 147 mil de receita até 13/11, 6 % abaixo de outubro inteiro. No ritmo atual fecha perto de R$ 150 mil, contra R$ 157 mil em outubro.')
   })
   it('sem mês anterior para comparar, fica só o quanto entrou e a previsão', () => {
     expect(fraseDaReceita(proj({ receita: medida(884, { projetado: 2100 }) }), 884)).toBe('Novembro tem R$ 884 de receita até 13/11. No ritmo atual fecha perto de R$ 2.100.')

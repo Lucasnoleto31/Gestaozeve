@@ -6,7 +6,7 @@
 // app/(app)/[corretora]/receita/celular.ts: entram na lista que roda no navegador, e este arquivo puxa a projeção.
 import { MESES_LONGOS } from '@/lib/format'
 import { arredondado, variacaoPct } from './inicio'
-import type { ProjecaoMes } from './projecao'
+import { noMesmoPonto, type ProjecaoMes } from './projecao'
 
 const nomeDoMes = (mes: string) => MESES_LONGOS[parseInt(mes.slice(5, 7), 10) - 1] ?? mes.slice(0, 7)
 const maiuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
@@ -31,7 +31,7 @@ export function fraseDaReceita(p: ProjecaoMes, receita: number, bovespaAte?: str
   }
   const v = variacaoPct(r.realizado, r.anteriorMesmoPonto)
   const ate = p.ultimaData ? ` até ${ddmm(p.ultimaData)}${bovespaAte && bovespaAte !== p.ultimaData ? ` (Bovespa até ${ddmm(bovespaAte)})` : ''}` : ''
-  const compara = v == null ? '' : `, ${posicao(v, anterior)} no mesmo ponto do mês`
+  const compara = v == null ? '' : `, ${posicao(v, anterior)}${noMesmoPonto(p) ? ' no mesmo ponto do mês' : ' inteiro'}`
   const fecha = `No ritmo atual fecha perto de ${reais(r.projetado)}${r.anteriorTotal ? `, contra ${reais(r.anteriorTotal)} em ${anterior}` : ''}.`
   return `${maiuscula(atual)} tem ${reais(receita)} de receita${ate}${compara}. ${fecha}`
 }

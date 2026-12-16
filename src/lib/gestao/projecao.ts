@@ -5,6 +5,7 @@
 //   realizado ÷ mediana(fração que os meses do histórico tinham atingido em k/n)
 // e a faixa vem dos quartis dessas frações. O ritmo linear (realizado ÷ k/n) fica como referência.
 // Com menos de 3 meses de histórico a projeção é só o ritmo linear.
+// Já a comparação com o mês anterior "no mesmo ponto" conta dias com giro, não dias úteis (mesmoPontoDoAnterior).
 // Só funções puras (testes em projecao.test.ts). Dias úteis = segunda a sexta, sem feriados.
 import { diasUteis } from './btg'
 import { mesCurto, somarMeses, type MesRef } from './meses'
@@ -78,7 +79,7 @@ export type ProjecaoMedida = {
   baixo: number                       // faixa: quartis das frações do histórico
   alto: number
   linear: number                      // ritmo linear: realizado ÷ (dias úteis lançados ÷ dias úteis do mês)
-  anteriorMesmoPonto: number | null   // mês anterior até a mesma fração de dias úteis (null sem mês anterior)
+  anteriorMesmoPonto: number | null   // mês anterior no mesmo número de dias com giro (null sem mês anterior)
   anteriorTotal: number | null        // mês anterior inteiro
 }
 export type MetodoProjecao = 'historico' | 'linear' | 'fechado' | 'sem-lotes'
@@ -90,6 +91,8 @@ export type ProjecaoMes = {
   metodo: MetodoProjecao
   diasDecorridos: number              // dias úteis lançados (0 sem lotes no mês)
   diasTotal: number                   // dias úteis do mês
+  diasComGiro: number                 // dias com giro do mês, até o último lançado
+  diasComGiroAnterior: number         // dias com giro do mês anterior inteiro
   fracao: number                      // diasDecorridos ÷ diasTotal
   fracaoEsperada: number              // mediana da fração dos lotes que o histórico tinha neste ponto
   mesesHistorico: number
@@ -98,13 +101,23 @@ export type ProjecaoMes = {
   fator: { lotes: number; receita: number }   // multiplicador realizado → projetado (1 fora do mês parcial)
 }
 
-const somaAte = (dias: GiroDiaRow[], mes: MesRef, ateIndice: number | null) => {
+const somar = (dias: GiroDiaRow[]) => {
   let lotes = 0, receita = 0
-  for (const d of dias) {
-    if (ateIndice != null && diasUteis(mes, d.dia) > ateIndice) continue
-    lotes += d.lotes; receita += d.receita
-  }
+  for (const d of dias) { lotes += d.lotes; receita += d.receita }
   return { lotes, receita }
+}
+const contarGiro = (dias: { lotes: number }[]) => dias.filter(d => d.lotes > 0).length
+
+// Os dias do mês anterior que entram no "mesmo ponto": até o dia com giro de mesma ordem (11 dias com giro neste
+// mês = até o 11º do anterior), ou todos, quando este mês já tem mais dias com giro do que o anterior teve.
+// Conta dia com giro porque feriado não tem giro: pela fração de dias úteis, em 15/12/2026 as telas comparavam 11
+// dias de dezembro com 9 de novembro e mostravam alta onde havia queda (Lucas, 16/12/2026). É a única regra do
+// sistema para isso: Receita, Painel, Início e Assessores vêm de projetarMes; o Giro diário e a mensagem, de giro.ts.
+export function mesmoPontoDoAnterior<T extends { dia: string; lotes: number }>(doMes: T[], doAnterior: T[]): T[] {
+  const n = contarGiro(doMes)
+  if (n === 0) return []
+  const ate = doAnterior.filter(d => d.lotes > 0).map(d => d.dia).sort()[n - 1]
+  return ate ? doAnterior.filter(d => d.dia <= ate) : doAnterior
 }
 
 // Projeção do mês de referência. `hoje` e `ultimaData` em 'YYYY-MM-DD'. Só projeta quando o mês de
@@ -115,8 +128,9 @@ export function projetarMes(dias: GiroDiaRow[], mesRef: MesRef, ultimaData: stri
   const mesAnterior = somarMeses(mesRef, -1)
   const doMes = dias.filter(d => mesDoDia(d.dia) === mesRef)
   const doAnterior = dias.filter(d => mesDoDia(d.dia) === mesAnterior)
-  const realizado = somaAte(doMes, mesRef, null)
-  const anteriorTotal = doAnterior.length ? somaAte(doAnterior, mesAnterior, null) : null
+  const diasComGiro = contarGiro(doMes), diasComGiroAnterior = contarGiro(doAnterior)
+  const realizado = somar(doMes)
+  const anteriorTotal = doAnterior.length ? somar(doAnterior) : null
   const n = diasUteis(mesRef, fimDoMes(mesRef))
   const temLotes = realizado.lotes > 0
   const noMes = !!ultimaData && mesDoDia(ultimaData) === mesRef
@@ -133,7 +147,7 @@ export function projetarMes(dias: GiroDiaRow[], mesRef: MesRef, ultimaData: stri
   if (!parcial) {
     return {
       mesRef, mesAnterior, ultimaData, parcial: false, metodo: temLotes ? 'fechado' : 'sem-lotes',
-      diasDecorridos: k, diasTotal: n, fracao: temLotes ? 1 : 0, fracaoEsperada: 1, mesesHistorico: 0,
+      diasDecorridos: k, diasTotal: n, diasComGiro, diasComGiroAnterior, fracao: temLotes ? 1 : 0, fracaoEsperada: 1, mesesHistorico: 0,
       lotes: fechada(realizado, anteriorTotal, 'lotes'), receita: fechada(realizado, anteriorTotal, 'receita'),
       fator: { lotes: 1, receita: 1 },
     }
@@ -141,8 +155,7 @@ export function projetarMes(dias: GiroDiaRow[], mesRef: MesRef, ultimaData: stri
 
   const x = k / n
   const curvas = curvasMensais(dias, mesRef, maxMeses)
-  const nAnt = diasUteis(mesAnterior, fimDoMes(mesAnterior))
-  const anteriorMesmoPonto = doAnterior.length ? somaAte(doAnterior, mesAnterior, Math.max(1, Math.round(x * nAnt))) : null
+  const anteriorMesmoPonto = doAnterior.length ? somar(mesmoPontoDoAnterior(doMes, doAnterior)) : null
   const historico = curvas.length >= minMeses
   const medida = (chave: 'lotes' | 'receita'): { m: ProjecaoMedida; esperada: number; usouHistorico: boolean } => {
     const real = realizado[chave]
@@ -162,19 +175,33 @@ export function projetarMes(dias: GiroDiaRow[], mesRef: MesRef, ultimaData: stri
   const lotes = medida('lotes'), receita = medida('receita')
   return {
     mesRef, mesAnterior, ultimaData, parcial: true, metodo: lotes.usouHistorico ? 'historico' : 'linear',
-    diasDecorridos: k, diasTotal: n, fracao, fracaoEsperada: lotes.esperada, mesesHistorico: curvas.length,
+    diasDecorridos: k, diasTotal: n, diasComGiro, diasComGiroAnterior, fracao, fracaoEsperada: lotes.esperada, mesesHistorico: curvas.length,
     lotes: lotes.m, receita: receita.m,
     fator: { lotes: realizado.lotes > 0 ? lotes.m.projetado / realizado.lotes : 1, receita: realizado.receita > 0 ? receita.m.projetado / realizado.receita : 1 },
   }
 }
 
-// Variação para o KpiCard: no mês parcial compara com o mesmo ponto do mês anterior (mesma fração
-// de dias úteis); no mês fechado, com o mês anterior inteiro; sem lotes no mês não há comparação.
+// O mês em andamento é comparado com o anterior no mesmo ponto? Não quando ele já tem mais dias com giro do que o
+// anterior teve (fim de dezembro/26: 20 contra 19): aí a base é o anterior inteiro, e os textos dizem isso.
+export const noMesmoPonto = (p: ProjecaoMes) => p.parcial && p.diasComGiro <= p.diasComGiroAnterior
+
+// Variação para o KpiCard: no mês parcial compara com o mesmo ponto do mês anterior (mesmo número de dias
+// com giro); no mês fechado, com o mês anterior inteiro; sem lotes no mês não há comparação.
 export function variacaoDe(p: ProjecaoMes, m: ProjecaoMedida, fmt?: (n: number) => string): { atual: number; anterior: number | null; rotulo: string; fmt?: (n: number) => string } {
-  if (p.metodo === 'sem-lotes') return { atual: m.realizado, anterior: null, rotulo: `vs ${mesCurto(p.mesAnterior)}`, fmt }
+  const ant = mesCurto(p.mesAnterior)
+  if (p.metodo === 'sem-lotes') return { atual: m.realizado, anterior: null, rotulo: `vs ${ant}`, fmt }
   return p.parcial
-    ? { atual: m.realizado, anterior: m.anteriorMesmoPonto, rotulo: `vs mesmo ponto de ${mesCurto(p.mesAnterior)}`, fmt }
-    : { atual: m.realizado, anterior: m.anteriorTotal, rotulo: `vs ${mesCurto(p.mesAnterior)}`, fmt }
+    ? { atual: m.realizado, anterior: m.anteriorMesmoPonto, rotulo: noMesmoPonto(p) ? `vs mesmo ponto de ${ant}` : `vs ${ant} inteiro`, fmt }
+    : { atual: m.realizado, anterior: m.anteriorTotal, rotulo: `vs ${ant}`, fmt }
+}
+
+// O que está sendo comparado, para o "i" dos cartões (vazio quando não há o que explicar)
+export function explicaComparacao(p: ProjecaoMes): string {
+  if (!p.parcial || !p.diasComGiroAnterior) return ''
+  const ant = mesCurto(p.mesAnterior), n = p.diasComGiro
+  return noMesmoPonto(p)
+    ? `A comparação é com ${n === 1 ? 'o primeiro dia' : `os ${n} primeiros dias`} com giro de ${ant}, o mesmo número deste mês.`
+    : `Este mês já tem mais dias com giro (${n}) do que ${ant} teve (${p.diasComGiroAnterior}): a comparação é com ${ant} inteiro.`
 }
 
 // Variação sem giro diário (incentivo, ficha): mês parcial contra mês inteiro fica sem cor (neutro)

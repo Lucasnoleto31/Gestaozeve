@@ -7,7 +7,7 @@ import Link from 'next/link'
 import { ChevronRight } from 'lucide-react'
 import type { Contexto } from '@/lib/gestao/pagina'
 import { comissaoMensal, giroDiario, incentivoMes, lotesNaoCadastrados, painelResumo, ultimaData } from '@/lib/gestao/consultas'
-import { projetarIncentivo, projetarMes, variacaoDe, variacaoMensal } from '@/lib/gestao/projecao'
+import { noMesmoPonto, projetarIncentivo, projetarMes, variacaoDe, variacaoMensal } from '@/lib/gestao/projecao'
 import { contaComRepasse, contaDaReceita } from '@/lib/gestao/contaDoMes'
 import { limitesDoMes, mesAtual as mesDeHoje, mesCurto, mesLongo, somarMeses } from '@/lib/gestao/meses'
 import { fmtDate, hojeBrasil } from '@/lib/periodo'
@@ -163,7 +163,7 @@ export async function AbaResumo({ ctx }: { ctx: Contexto }) {
   const frases = frasesDoResumo({
     corretora: `${corretora === 'BTG' ? 'O' : 'A'} ${ctx.label}`,
     mes: mesRef, parcial: proj.parcial, lotes: r.lotes_mes, lotesComparavel: proj.lotes.realizado,
-    lotesBase: proj.metodo === 'sem-lotes' ? null : proj.lotes.anteriorMesmoPonto,
+    lotesBase: proj.metodo === 'sem-lotes' ? null : proj.lotes.anteriorMesmoPonto, mesmoPonto: noMesmoPonto(proj),
     lotesPrevistos: proj.parcial ? proj.lotes.projetado : null,
     ...(comRepasse
       // a previsão do BTG é do giro (sem fora do giro e Banking, que chegam depois do mês), mais o consórcio e o

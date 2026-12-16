@@ -23,6 +23,7 @@ export type DadosDoResumo = {
   lotes: number                     // lotes do mês (o número do cartão)
   lotesComparavel: number           // os lotes na base da comparação (giro por dia)
   lotesBase: number | null          // mês anterior no mesmo ponto (em andamento) ou inteiro (fechado)
+  mesmoPonto: boolean               // em andamento: a base é o mesmo ponto (false: o mês anterior inteiro)
   medida: string                    // o nome do cartão em destaque: receita total · comissão líquida · receita
   medidaNaFrase: boolean            // a frase diz o nome da medida ("de comissão líquida"); na receita, "gerou R$" basta
   valor: number                     // o número do cartão em destaque
@@ -41,7 +42,7 @@ export function frasesDoResumo(d: DadosDoResumo): Frases {
   const quanto = d.valor > 0 ? `gerou ${fmtBRL(d.valor)}${d.medidaNaFrase ? ` de ${d.medida}` : ''} em ${atual}` : `teve ${fmtNum(d.lotes)} lotes em ${atual}`
   const lotes = d.valor > 0 ? `, com ${fmtNum(d.lotes)} lotes` : ''
   if (d.parcial) {
-    const contra = vLotes == null ? '' : `: ${posicao(vLotes, anterior)} no mesmo ponto do mês`
+    const contra = vLotes == null ? '' : `: ${posicao(vLotes, anterior)}${d.mesmoPonto ? ' no mesmo ponto do mês' : ' inteiro'}`
     const reais = d.previsto ? `${fmtBRL(d.previsto)}${d.medidaPrevista ? ` de ${d.medidaPrevista}` : ''}` : null
     const emLotes = d.lotesPrevistos ? `${fmtNum(Math.round(d.lotesPrevistos))} lotes` : null
     const fecha = [reais, emLotes].filter(Boolean).join(' e ')

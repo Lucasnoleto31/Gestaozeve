@@ -3,7 +3,7 @@ import { fraseDosMeses, frasesDaBase, frasesDoResumo, type DadosDoResumo } from 
 
 // Genial em 17/11/2026: os números da tela no dia em que as frases foram escritas
 const genial: DadosDoResumo = {
-  corretora: 'A Genial', mes: '2026-11-01', parcial: true, lotes: 332964, lotesComparavel: 332964, lotesBase: 349752,
+  corretora: 'A Genial', mes: '2026-11-01', parcial: true, lotes: 332964, lotesComparavel: 332964, lotesBase: 349752, mesmoPonto: true,
   medida: 'receita total', medidaNaFrase: false, valor: 87719, valorAnterior: 196481, medidaPrevista: null, previsto: 150780, lotesPrevistos: 590491.4,
 }
 // o formatador de reais põe um espaço que não quebra entre o R$ e o número
@@ -15,6 +15,9 @@ describe('frasesDoResumo', () => {
       frase: 'A Genial gerou R$ 87.719 em novembro até agora, com 332.964 lotes: 4,8% abaixo de outubro no mesmo ponto do mês.',
       apoio: 'No ritmo atual o mês fecha perto de R$ 150.780 e 590.491 lotes.',
     })
+  })
+  it('com mais dias com giro que o mês anterior teve, a comparação é com ele inteiro', () => {
+    expect(simples(frasesDoResumo({ ...genial, mesmoPonto: false })).frase).toBe('A Genial gerou R$ 87.719 em novembro até agora, com 332.964 lotes: 4,8% abaixo de outubro inteiro.')
   })
   it('no BTG a frase diz a medida, e a previsão diz que é só o giro', () => {
     const btg = simples(frasesDoResumo({ ...genial, corretora: 'O BTG', lotes: 88444, lotesComparavel: 88444, lotesBase: 29679, medida: 'comissão líquida', medidaNaFrase: true, valor: 9978, valorAnterior: 10742, medidaPrevista: 'comissão líquida do giro', previsto: 16118, lotesPrevistos: 142871 }))

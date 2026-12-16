@@ -81,7 +81,7 @@ export function porFamilia(porAtivo: Pick<PorAtivoRow, 'ativo' | 'lotes'>[], lot
 
 // ── Ritmo de 30 e 90 dias ───────────────────────────────────────────────────
 // Lucas, 29/11/2026: lotes por dia útil em 30 e 90 dias e os dias com giro de cada janela, até o último dia
-// lançado; para cliente novo a janela começa na migração. Dias úteis = segunda a sexta, como o Painel (feriado
+// lançado; para cliente novo a janela começa na migração. Dias úteis = segunda a sexta (feriado
 // conta: resposta dele). Dia com giro = dia com lançamento do cliente, a conta que a ficha já faz no "N dias com
 // giro", para não haver dois números. Só informação: o risco e o nível continuam com a régua deles.
 export const JANELA_CURTA = 30
@@ -139,7 +139,7 @@ export function ritmoDoCliente(lotes: LoteDaFicha[], ultimoDia: string | null, m
 // ── Previsão do mês seguinte ────────────────────────────────────────────────
 // Lucas, 30/11/2026: "na aba giro, não tem a previsão que ele pode gerar em dezembro de acordo com a média dele".
 // Em cada janela do ritmo (30 e 90 dias, ou desde a migração), a receita média por dia útil × os dias úteis do mês
-// seguinte (segunda a sexta, feriado conta: a régua do sistema inteiro), e os lotes por dia útil × os mesmos dias.
+// seguinte (segunda a sexta, feriado conta: a régua do ritmo), e os lotes por dia útil × os mesmos dias.
 // A receita é a do Mês a mês: a dos lançamentos que contam para a receita (corretagem e zeragem; no BTG também a das
 // ações, que já está nos lotes) e, onde o Bovespa soma por cima dos lotes (a Genial), o Bovespa pela regra de
 // Parâmetros (receitaDoVolume), com a média só nos dias úteis em que há arquivo BOVESPA lançado: antes do primeiro

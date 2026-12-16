@@ -19,7 +19,7 @@ export type Frases = { frase: string; apoio: string | null }
 export type DadosDoResumo = {
   corretora: string                 // "A Genial", "O BTG": o nome com o artigo
   mes: string
-  parcial: boolean                  // mês em andamento, com dias úteis pela frente: vale a previsão
+  parcial: boolean                  // mês em andamento, com pregões pela frente: vale a previsão
   lotes: number                     // lotes do mês (o número do cartão)
   lotesComparavel: number           // os lotes na base da comparação (giro por dia)
   lotesBase: number | null          // mês anterior no mesmo ponto (em andamento) ou inteiro (fechado)

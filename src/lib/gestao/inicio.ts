@@ -15,7 +15,7 @@ export type LinhaInicio = {
   ultimaData: string | null        // último dia lançado
   lotesDia: number                 // lotes do último dia lançado (0 quando ele não é do mês)
   mediaDia: number                 // média por dia com giro no mês
-  parcial: boolean                 // mês em andamento, com dias úteis pela frente: vale a previsão
+  parcial: boolean                 // mês em andamento, com pregões pela frente: vale a previsão
   mesmoPonto: boolean              // a comparação é com o mês anterior no mesmo ponto (false: com ele inteiro)
   lotes: number
   // o giro por dia só enxerga clientes cadastrados: a comparação com o mês anterior usa esta base nos dois lados

@@ -1,4 +1,5 @@
 import { somarDias } from './meses'
+import { pregoesAte, pregoesDoMes } from './pregoes'
 // Economia do BTG, na ordem do fechamento mensal que o BTG manda (planilha "Artur Fonseca"):
 //   receita (lotes × tarifa + zeragem)
 //   → receita bruta BTG: o preço cobrado do cliente embute 9,65 % de impostos (÷ (1 − 9,65 %))
@@ -286,7 +287,8 @@ export function avaliarMetas(metas: MetaAtp[], assinatura: string, serie: { mes_
 }
 
 // ── Previsão das metas (ATP) ──────────────────────────────────────────────────
-// Dias úteis (segunda a sexta) entre duas datas ISO, inclusive. Feriados não entram.
+// Dias úteis (segunda a sexta, feriado também conta) entre duas datas ISO, inclusive: a régua dos contatos e do ritmo
+// da ficha do cliente. A previsão do mês conta pregões (pregoes.ts).
 export function diasUteis(inicio: string, fim: string): number {
   if (!inicio || !fim || fim < inicio) return 0
   let n = 0
@@ -298,10 +300,6 @@ export function diasUteis(inicio: string, fim: string): number {
     d.setUTCDate(d.getUTCDate() + 1)
   }
   return n
-}
-const fimDoMes = (mes: string) => {
-  const y = +mes.slice(0, 4), m = +mes.slice(5, 7)
-  return `${mes.slice(0, 7)}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`
 }
 
 export type RitmoBase = 'atual' | '3m' | 'ultimo' | 'tudo'
@@ -317,12 +315,12 @@ export type Ritmo = {
   meses: number              // meses completos usados na média (0 no mês atual projetado)
   disponivel: boolean
   receitaParcial?: number    // mês atual: receita já lançada
-  diasDecorridos?: number    // mês atual: dias úteis já lançados
-  diasTotal?: number         // mês atual: dias úteis do mês
+  diasDecorridos?: number    // mês atual: pregões até o último dia lançado
+  diasTotal?: number         // mês atual: pregões do mês
 }
 
 // Ritmos de receita (R$/mês) para projetar as metas, só com o que já aconteceu desde a assinatura:
-// mês atual projetado pelos dias úteis já lançados, média dos últimos 3 meses completos,
+// mês atual projetado pelos pregões já lançados, média dos últimos 3 meses completos,
 // último mês completo e média de todos os meses completos.
 export function ritmosReceita(serie: { mes_ref: string; receita: number }[], assinatura: string, ultimaData: string | null, hoje: string): Record<RitmoBase, Ritmo> {
   const mesHoje = `${hoje.slice(0, 7)}-01`
@@ -332,8 +330,8 @@ export function ritmosReceita(serie: { mes_ref: string; receita: number }[], ass
     ({ base, valor: xs.length ? xs.reduce((s, m) => s + m.receita, 0) / xs.length : 0, meses: xs.length, disponivel: xs.length > 0 })
   const mesAtual = desde.find(m => m.mes_ref === mesHoje)
   const noMes = !!ultimaData && ultimaData.slice(0, 7) === hoje.slice(0, 7)
-  const decorridos = mesAtual && ultimaData && noMes ? diasUteis(mesHoje, ultimaData) : 0
-  const total = diasUteis(mesHoje, fimDoMes(mesHoje))
+  const decorridos = mesAtual && ultimaData && noMes ? pregoesAte(ultimaData) : 0
+  const total = pregoesDoMes(mesHoje).length
   const receitaAtual = mesAtual?.receita ?? 0
   return {
     atual: {

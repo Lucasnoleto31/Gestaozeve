@@ -160,7 +160,7 @@ describe('previsão das metas (ATP)', () => {
   const serie = [{ mes_ref: '2026-08-01', receita: 1000 }, { mes_ref: '2026-09-01', receita: 1390 }, { mes_ref: '2026-10-01', receita: 2357 }]
   it('conta dias úteis', () => {
     expect(diasUteis('2026-10-01', '2026-10-06')).toBe(4)   // qui, sex, seg, ter
-    expect(diasUteis('2026-10-01', '2026-10-31')).toBe(22)
+    expect(diasUteis('2026-10-01', '2026-10-31')).toBe(22)  // com o feriado de 12/10
     expect(diasUteis('2026-10-06', '2026-10-01')).toBe(0)
   })
   it('calcula os ritmos só com meses desde a assinatura', () => {
@@ -168,8 +168,9 @@ describe('previsão das metas (ATP)', () => {
     expect(r.ultimo).toMatchObject({ valor: 1390, meses: 1, disponivel: true })
     expect(r['3m'].valor).toBe(1390)
     expect(r.tudo.valor).toBe(1390)
-    expect(r.atual.valor).toBeCloseTo((2357 / 4) * 22, 2)
-    expect(r.atual).toMatchObject({ disponivel: true, diasDecorridos: 4, diasTotal: 22, receitaParcial: 2357 })
+    // o mês atual vai aos pregões dele: outubro/26 tem 21 (12/10 é feriado)
+    expect(r.atual.valor).toBeCloseTo((2357 / 4) * 21, 2)
+    expect(r.atual).toMatchObject({ disponivel: true, diasDecorridos: 4, diasTotal: 21, receitaParcial: 2357 })
     // sem lotes no mês corrente, o mês atual não serve de base
     expect(ritmosReceita(serie, '2026-09-01', '2026-09-30', '2026-10-07').atual.disponivel).toBe(false)
   })

@@ -115,10 +115,14 @@ describe('receitaDoMesAnterior', () => {
   it('feriado não tira dias da conta: o 1º dia com giro já tem com o que comparar', () => {
     expect(em([...out, d('2026-11-03', 500)], '2026-11-03')).toEqual({ mes: '2026-10-01', receita: 10, inteiro: false })
   })
-  it('no último dia útil do mês, compara com o mês anterior inteiro', () => {
+  it('no último pregão do mês, compara com o mês anterior inteiro', () => {
     // 30/11/26 é segunda, o último dia do mês; 30/10/26 é sexta e o mês acaba no sábado
     expect(em([...out, d('2026-11-03', 500), d('2026-11-30', 300)], '2026-11-30')).toEqual({ mes: '2026-10-01', receita: 150, inteiro: true })
     expect(em([d('2026-09-29', 100), d('2026-09-30', 900), d('2026-10-30', 300)], '2026-10-30')).toEqual({ mes: '2026-09-01', receita: 100, inteiro: true })
+    // 30/12/26 é o último pregão do ano: 31/12 é dia útil, mas a bolsa não abre. Na véspera ainda são os mesmos dias
+    const nov = [d('2026-11-03', 100), d('2026-11-04', 200), d('2026-11-05', 400)]
+    expect(em([...nov, d('2026-12-01', 500), d('2026-12-30', 300)], '2026-12-30')).toEqual({ mes: '2026-11-01', receita: 70, inteiro: true })
+    expect(em([...nov, d('2026-12-01', 500), d('2026-12-29', 300)], '2026-12-29')).toEqual({ mes: '2026-11-01', receita: 30, inteiro: false })
   })
   it('com mais dias com giro que o mês anterior teve, compara com ele inteiro', () => {
     expect(em([d('2026-10-28', 800), d('2026-11-03', 500), d('2026-11-04', 300)], '2026-11-04')).toEqual({ mes: '2026-10-01', receita: 80, inteiro: true })

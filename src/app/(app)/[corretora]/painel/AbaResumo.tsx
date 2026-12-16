@@ -235,12 +235,12 @@ export async function AbaResumo({ ctx }: { ctx: Contexto }) {
       }]
     })() : []),
   ]
-  const diasLancados = `${fmtNum(proj.diasDecorridos)} de ${fmtNum(proj.diasTotal)} dias úteis lançados (até ${dataCurta(proj.ultimaData)})`
+  const diasLancados = `${fmtNum(proj.diasDecorridos)} de ${fmtNum(proj.diasTotal)} pregões lançados (até ${dataCurta(proj.ultimaData)})`
   const metodoDaPrevisao = historico
     ? `perfil de ${fmtNum(proj.mesesHistorico)} meses de histórico: neste ponto o mês costuma estar em ${fmtPct(proj.fracaoEsperada * 100, 0)} dos lotes`
-    : 'menos de 3 meses de histórico: projeção pelo ritmo linear dos dias úteis'
-  const explicaPrevisto = 'Previsto = realizado ÷ fração que o mês costuma ter atingido neste dia útil (mediana dos meses do histórico); a faixa usa os quartis.'
-  const explicaLinear = 'Ritmo linear = realizado ÷ fração dos dias úteis. Dias úteis contam segunda a sexta, sem feriados.'
+    : 'menos de 3 meses de histórico: projeção pelo ritmo linear dos pregões'
+  const explicaPrevisto = 'Previsto = realizado ÷ fração que o mês costuma ter atingido neste ponto (mediana dos meses do histórico); a faixa usa os quartis.'
+  const explicaLinear = 'Ritmo linear = realizado ÷ fração dos pregões do mês. Pregão é o dia em que a B3 negocia: não contam fim de semana, feriado, 24/12 e o último dia útil do ano.'
   const explicaRepasse = repasseProj ? ` A comissão líquida prevista passa pela cadeia de repasse do ${ctx.label} (faixas, impostos e Delta) sobre a receita prevista.` : ''
 
   // O que pede atenção: as mesmas linhas nos dois aparelhos; no celular a primeira que pede ação vai para o título
@@ -259,7 +259,7 @@ export async function AbaResumo({ ctx }: { ctx: Contexto }) {
     <div className="flex flex-col gap-6 md:gap-8">
       <div className="md:hidden">
         <Resumo frase={frases.frase} apoio={fraseCustos ? (frases.apoio ? `${frases.apoio} ${fraseCustosCurta}` : fraseCustos) : frases.apoio}
-          nota={proj.parcial ? `Lotes lançados até ${dataCurta(proj.ultimaData)}: ${fmtNum(proj.diasDecorridos)} de ${fmtNum(proj.diasTotal)} dias úteis.` : undefined} />
+          nota={proj.parcial ? `Lotes lançados até ${dataCurta(proj.ultimaData)}: ${fmtNum(proj.diasDecorridos)} de ${fmtNum(proj.diasTotal)} pregões.` : undefined} />
         {/* logo abaixo da frase que fala dos custos: um toque mostra a aba sem eles */}
         {chaveCustos('mt-3')}
       </div>

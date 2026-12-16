@@ -1,23 +1,18 @@
 // Projeção de fechamento do mês a partir do giro por dia de todo o histórico (S44).
 //
 // Cada mês completo do histórico vira uma curva: a fração do total do mês atingida ao fim de cada
-// dia útil. No mês corrente, com k dos n dias úteis lançados, a projeção é
+// pregão. No mês corrente, com k dos n pregões lançados, a projeção é
 //   realizado ÷ mediana(fração que os meses do histórico tinham atingido em k/n)
 // e a faixa vem dos quartis dessas frações. O ritmo linear (realizado ÷ k/n) fica como referência.
 // Com menos de 3 meses de histórico a projeção é só o ritmo linear.
-// Já a comparação com o mês anterior "no mesmo ponto" conta dias com giro, não dias úteis (mesmoPontoDoAnterior).
-// Só funções puras (testes em projecao.test.ts). Dias úteis = segunda a sexta, sem feriados.
-import { diasUteis } from './btg'
+// Pregão = dia em que a B3 negocia (pregoes.ts): com o feriado na conta, dezembro/26 ia a 23 dias, e tem 20.
+// Já a comparação com o mês anterior "no mesmo ponto" conta os dias com giro (mesmoPontoDoAnterior).
+// Só funções puras (testes em projecao.test.ts).
 import { mesCurto, somarMeses, type MesRef } from './meses'
+import { pregoesAte, pregoesDoMes } from './pregoes'
 import type { Faixa, GiroDiaRow, IncentivoRow } from './tipos'
 
 export const mesDoDia = (dia: string): MesRef => `${dia.slice(0, 7)}-01`
-
-// Último dia do mês ('YYYY-MM-DD')
-export function fimDoMes(mes: MesRef): string {
-  const y = +mes.slice(0, 4), m = +mes.slice(5, 7)
-  return `${mes.slice(0, 7)}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`
-}
 
 // Quantil com interpolação linear (q em 0..1); 0 quando não há valores
 export function quantil(valores: number[], q: number): number {
@@ -29,12 +24,12 @@ export function quantil(valores: number[], q: number): number {
 }
 export const mediana = (valores: number[]) => quantil(valores, 0.5)
 
-// Curva de um mês completo: fração do total atingida ao fim de cada dia útil (índice 0 = 0, índice n = 1)
+// Curva de um mês completo: fração do total atingida ao fim de cada pregão (índice 0 = 0, índice n = 1)
 export type CurvaMes = { mes: MesRef; n: number; lotes: number[]; receita: number[] }
 
 // Curvas dos meses completos anteriores a `ateMes` (os `maxMeses` mais recentes com lotes).
 // O primeiro mês com lotes costuma estar pela metade (a importação começou no meio dele):
-// se os 3 primeiros dias úteis dele estão vazios, fica de fora.
+// se os 3 primeiros pregões dele estão vazios, fica de fora.
 export function curvasMensais(dias: GiroDiaRow[], ateMes: MesRef, maxMeses = 24): CurvaMes[] {
   const porMes = new Map<MesRef, GiroDiaRow[]>()
   for (const d of dias) {
@@ -46,13 +41,12 @@ export function curvasMensais(dias: GiroDiaRow[], ateMes: MesRef, maxMeses = 24)
   const meses = [...porMes.keys()].sort()
   const out: CurvaMes[] = []
   for (const mes of meses) {
-    const n = diasUteis(mes, fimDoMes(mes))
-    if (n === 0) continue
+    const n = pregoesDoMes(mes).length
     const lotes = new Array<number>(n + 1).fill(0), receita = new Array<number>(n + 1).fill(0)
     let totL = 0, totR = 0
     for (const d of porMes.get(mes)!) {
-      // fim de semana cai no dia útil anterior (mínimo o primeiro)
-      const k = Math.min(n, Math.max(1, diasUteis(mes, d.dia)))
+      // fim de semana e feriado caem no pregão anterior (mínimo o primeiro)
+      const k = Math.max(1, pregoesAte(d.dia))
       lotes[k] += d.lotes; receita[k] += d.receita; totL += d.lotes; totR += d.receita
     }
     if (totL <= 0) continue
@@ -63,7 +57,7 @@ export function curvasMensais(dias: GiroDiaRow[], ateMes: MesRef, maxMeses = 24)
   return out.slice(-maxMeses)
 }
 
-// Fração da curva numa fração x (0..1) do mês, interpolando entre dias úteis
+// Fração da curva numa fração x (0..1) do mês, interpolando entre pregões
 export function fracaoEm(curva: number[], x: number): number {
   const n = curva.length - 1
   if (n <= 0) return 1
@@ -78,7 +72,7 @@ export type ProjecaoMedida = {
   projetado: number                   // = realizado quando o mês está fechado ou sem lotes
   baixo: number                       // faixa: quartis das frações do histórico
   alto: number
-  linear: number                      // ritmo linear: realizado ÷ (dias úteis lançados ÷ dias úteis do mês)
+  linear: number                      // ritmo linear: realizado ÷ (pregões lançados ÷ pregões do mês)
   anteriorMesmoPonto: number | null   // mês anterior no mesmo número de dias com giro (null sem mês anterior)
   anteriorTotal: number | null        // mês anterior inteiro
 }
@@ -87,10 +81,10 @@ export type ProjecaoMes = {
   mesRef: MesRef
   mesAnterior: MesRef
   ultimaData: string | null
-  parcial: boolean                    // mês corrente, com dias úteis pela frente: a projeção vale
+  parcial: boolean                    // mês corrente, com pregões pela frente: a projeção vale
   metodo: MetodoProjecao
-  diasDecorridos: number              // dias úteis lançados (0 sem lotes no mês)
-  diasTotal: number                   // dias úteis do mês
+  diasDecorridos: number              // pregões até o último dia lançado (0 sem lotes no mês)
+  diasTotal: number                   // pregões do mês
   diasComGiro: number                 // dias com giro do mês, até o último lançado
   diasComGiroAnterior: number         // dias com giro do mês anterior inteiro
   fracao: number                      // diasDecorridos ÷ diasTotal
@@ -121,7 +115,7 @@ export function mesmoPontoDoAnterior<T extends { dia: string; lotes: number }>(d
 }
 
 // Projeção do mês de referência. `hoje` e `ultimaData` em 'YYYY-MM-DD'. Só projeta quando o mês de
-// referência é o mês corrente, tem lotes e ainda tem dias úteis pela frente; fora disso devolve o
+// referência é o mês corrente, tem lotes e ainda tem pregão pela frente; fora disso devolve o
 // realizado como projetado (metodo 'fechado' ou 'sem-lotes').
 export function projetarMes(dias: GiroDiaRow[], mesRef: MesRef, ultimaData: string | null, hoje: string, opts: { minMeses?: number; maxMeses?: number } = {}): ProjecaoMes {
   const minMeses = opts.minMeses ?? 3, maxMeses = opts.maxMeses ?? 24
@@ -131,10 +125,10 @@ export function projetarMes(dias: GiroDiaRow[], mesRef: MesRef, ultimaData: stri
   const diasComGiro = contarGiro(doMes), diasComGiroAnterior = contarGiro(doAnterior)
   const realizado = somar(doMes)
   const anteriorTotal = doAnterior.length ? somar(doAnterior) : null
-  const n = diasUteis(mesRef, fimDoMes(mesRef))
+  const n = pregoesDoMes(mesRef).length
   const temLotes = realizado.lotes > 0
   const noMes = !!ultimaData && mesDoDia(ultimaData) === mesRef
-  const k = temLotes && noMes ? Math.min(n, Math.max(1, diasUteis(mesRef, ultimaData!))) : 0
+  const k = temLotes && noMes ? Math.max(1, pregoesAte(ultimaData!)) : 0
   const mesCorrente = mesRef === mesDoDia(hoje)
   const parcial = mesCorrente && k > 0 && k < n
   const fracao = n > 0 ? k / n : 0
@@ -182,7 +176,7 @@ export function projetarMes(dias: GiroDiaRow[], mesRef: MesRef, ultimaData: stri
 }
 
 // O mês em andamento é comparado com o anterior no mesmo ponto? Não quando ele já tem mais dias com giro do que o
-// anterior teve (fim de dezembro/26: 20 contra 19): aí a base é o anterior inteiro, e os textos dizem isso.
+// anterior teve (fim de março/26: 19 contra 18): aí a base é o anterior inteiro, e os textos dizem isso.
 export const noMesmoPonto = (p: ProjecaoMes) => p.parcial && p.diasComGiro <= p.diasComGiroAnterior
 
 // Variação para o KpiCard: no mês parcial compara com o mesmo ponto do mês anterior (mesmo número de dias

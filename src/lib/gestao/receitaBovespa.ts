@@ -10,8 +10,9 @@
 // O banco (S67, bovespa_mensal) dá uma linha por mês, cliente e conta: o volume do arquivo BOVESPA e, no BTG, a
 // receita das linhas de ação dos lotes que são papel de bolsa. A regra é aplicada uma vez em cada linha
 // (medirBovespa): é o único arredondamento, e Receita, ficha, Painel, Início e comissões somam essas mesmas linhas.
-import { diasUteis, numeroParam } from './btg'
-import { somarDias, somarMeses } from './meses'
+import { numeroParam } from './btg'
+import { somarMeses } from './meses'
+import { pregoesAte } from './pregoes'
 import type { ProjecaoMes } from './projecao'
 import type { CamposBovespa, ClienteRow } from './tipos'
 
@@ -130,20 +131,19 @@ export function comBovespa<T extends ClienteRow>(clientes: T[], porCliente: Map<
 // corresponde a este ponto (não há série do Bovespa por dia). Os lotes não mudam. Sem Bovespa no mês nem no
 // anterior, a projeção sai igual.
 // diaBov = até que dia o Bovespa do mês foi lançado. No mesmo dia dos lotes (ou sem saber), o Bovespa segue o
-// ritmo do giro; em outro dia, segue o ritmo linear dos dias úteis até ele: no começo do mês o fator do giro passa
+// ritmo do giro; em outro dia, segue o ritmo linear dos pregões até ele: no começo do mês o fator do giro passa
 // de 10, e um dia de diferença entre o arquivo de lotes e o BOVESPA dobraria ou cortaria o Bovespa previsto.
 // O fator que leva o Bovespa do mês ao fim do mês (1 fora do mês parcial) e a fração do mês anterior que fica no
 // "mesmo ponto": pelo ritmo do giro quando o BOVESPA foi lançado até o dia dos lotes (ou não se sabe). Quando é
-// outro dia, o fator é o ritmo linear dos dias úteis até ele, e a fração conta dias com giro, como a dos lotes: os
+// outro dia, o fator é o ritmo linear dos pregões até ele, e a fração conta dias com giro, como a dos lotes: os
 // do mês até o último dia do BOVESPA sobre os do mês anterior inteiro
 export function fatorDoBovespa(p: ProjecaoMes, diaBov?: string | null): { fator: number; fracao: number | null } {
   const outroDia = p.parcial && !!diaBov && !!p.ultimaData && diaBov !== p.ultimaData && `${diaBov.slice(0, 7)}-01` === p.mesRef
   if (!outroDia) return { fator: p.fator.receita, fracao: null }
-  const ultima = p.ultimaData!
-  const k = Math.min(p.diasTotal, Math.max(1, diasUteis(p.mesRef, diaBov!)))
-  // os dias úteis entre um arquivo e o outro: um ou dois, quase sempre
-  const d = diaBov! > ultima ? p.diasComGiro + diasUteis(somarDias(ultima, 1), diaBov!) : p.diasComGiro - diasUteis(somarDias(diaBov!, 1), ultima)
-  return { fator: p.diasTotal / k, fracao: p.diasComGiroAnterior ? Math.min(1, Math.max(1, d) / p.diasComGiroAnterior) : null }
+  const k = pregoesAte(diaBov!)
+  // a mais ou a menos, os pregões entre um arquivo e o outro: um ou dois, quase sempre
+  const d = p.diasComGiro + k - pregoesAte(p.ultimaData!)
+  return { fator: p.diasTotal / Math.max(1, k), fracao: p.diasComGiroAnterior ? Math.min(1, Math.max(1, d) / p.diasComGiroAnterior) : null }
 }
 
 export function projecaoComBovespa(p: ProjecaoMes, bovMes: number, bovAnterior: number, diaBov?: string | null): ProjecaoMes {

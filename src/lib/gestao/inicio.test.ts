@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { arredondado, fraseDoFechamento, fraseDoMes, fraseDoRendimento, giroPorDia, linhaDaCorretora, rotuloCorretoras, totaisDoEscritorio, type LinhaInicio, type TotaisInicio } from './inicio'
+import { pregoesDoMes } from './pregoes'
 import type { GiroDiaRow, PainelKpis, PainelMensalRow } from './tipos'
 
 const kpis = (x: Partial<PainelKpis>): PainelKpis => ({
@@ -11,48 +12,41 @@ const mensal = (mes: string, x: Partial<PainelMensalRow>): PainelMensalRow => ({
   mes_ref: mes, migrados_acumulados: 0, novas_migracoes: 0, entradas: 0, clientes_ativos: 0, lotes: 0, zerados: 0, receita_corretagem: 0, receita_zeragem: 0, receita: 0, incentivo: 0,
   clientes_pontuando: 0, clientes_com_faixa: 0, posicao: 0, acoes_operacoes: 0, receita_acoes: 0, ...x,
 })
-// dias úteis de um mês com o mesmo giro por dia
-const uteis = (mes: string, ateDia: number, lotes: number, receita: number): GiroDiaRow[] => {
-  const out: GiroDiaRow[] = []
-  for (let d = 1; d <= ateDia; d++) {
-    const dia = `${mes}-${String(d).padStart(2, '0')}`
-    const w = new Date(`${dia}T12:00:00Z`).getUTCDay()
-    if (w !== 0 && w !== 6) out.push({ dia, lotes, receita })
-  }
-  return out
-}
-// outubro inteiro a 1.000 lotes por dia útil (22 dias) e novembro até 13/11 a 1.500 (10 dias úteis)
-const GIRO = [...uteis('2026-10', 31, 1000, 250), ...uteis('2026-11', 13, 1500, 375)]
+// os pregões de um mês até um dia, com o mesmo giro por dia
+const ateODia = (mes: string, dia: number, lotes: number, receita: number): GiroDiaRow[] =>
+  pregoesDoMes(`${mes}-01`).filter(d => +d.slice(8) <= dia).map(d => ({ dia: d, lotes, receita }))
+// outubro inteiro a 1.000 lotes por dia (21 pregões) e novembro até 13/11 a 1.500 (9 pregões)
+const GIRO = [...ateODia('2026-10', 31, 1000, 250), ...ateODia('2026-11', 13, 1500, 375)]
 
 describe('linhaDaCorretora', () => {
   const l = linhaDaCorretora({
-    corretora: 'GENIAL', mes: '2026-11-01', hoje: '2026-11-16', kpis: kpis({ lotes_mes: 15000, receita_mes: 3750, incentivo_mes: 800 }), giro: GIRO,
+    corretora: 'GENIAL', mes: '2026-11-01', hoje: '2026-11-16', kpis: kpis({ lotes_mes: 13500, receita_mes: 3375, incentivo_mes: 800 }), giro: GIRO,
     mensal: [mensal('2026-10-01', { clientes_ativos: 50 }), mensal('2026-11-01', { clientes_ativos: 40, novas_migracoes: 4 })],
   })
   it('traz o mês, o último dia e a média por dia com giro', () => {
-    expect(l).toMatchObject({ corretora: 'GENIAL', semDados: false, ultimaData: '2026-11-13', lotesDia: 1500, mediaDia: 1500, parcial: true, lotes: 15000, lotesComparavel: 15000, receita: 3750, receitaComparavel: 3750, incentivo: 800 })
+    expect(l).toMatchObject({ corretora: 'GENIAL', semDados: false, ultimaData: '2026-11-13', lotesDia: 1500, mediaDia: 1500, parcial: true, lotes: 13500, lotesComparavel: 13500, receita: 3375, receitaComparavel: 3375, incentivo: 800 })
   })
   it('compara com o mês anterior no mesmo ponto e projeta o fechamento na mesma proporção', () => {
-    // 10 dias com giro em novembro contra os 10 primeiros de outubro
+    // 9 dias com giro em novembro contra os 9 primeiros de outubro
     expect(l.mesmoPonto).toBe(true)
-    expect(l.lotesMesmoPonto).toBe(10000)
-    expect(l.receitaMesmoPonto).toBe(2500)
-    expect(l.lotesAnterior).toBe(22000)
-    expect(l.receitaAnterior).toBe(5500)
-    expect(l.lotesPrevisto).toBeCloseTo(15000 * (21 / 10), -2)     // sem histórico suficiente: ritmo linear dos dias úteis
-    expect(l.receitaPrevista).toBeCloseTo(3750 * (21 / 10), -2)
+    expect(l.lotesMesmoPonto).toBe(9000)
+    expect(l.receitaMesmoPonto).toBe(2250)
+    expect(l.lotesAnterior).toBe(21000)
+    expect(l.receitaAnterior).toBe(5250)
+    expect(l.lotesPrevisto).toBeCloseTo(13500 * (19 / 9), 6)     // sem histórico suficiente: ritmo linear dos 19 pregões de novembro
+    expect(l.receitaPrevista).toBeCloseTo(3375 * (19 / 9), 6)
   })
   it('traz a base: ativos contra o mês anterior, contas novas, risco e pendências', () => {
     expect(l).toMatchObject({ ativos: 40, ativosAnterior: 50, contasNovas: 4, emRisco: 6, nuncaGiraram: 20, pendencias: 7, liquido: null })
   })
   it('mês fechado: sem previsão, compara com o mês anterior inteiro', () => {
-    const f = linhaDaCorretora({ corretora: 'BTG', mes: '2026-10-01', hoje: '2026-11-16', kpis: kpis({ mes_ref: '2026-10-01', lotes_mes: 22000, receita_mes: 5500, ultima_data: '2026-11-13' }), giro: [...uteis('2026-09', 30, 500, 100), ...GIRO], mensal: [], liquido: 2600 })
-    expect(f).toMatchObject({ parcial: false, mesmoPonto: false, lotes: 22000, lotesPrevisto: 22000, lotesMesmoPonto: 11000, lotesAnterior: 11000, liquido: 2600, lotesDia: 0 })
+    const f = linhaDaCorretora({ corretora: 'BTG', mes: '2026-10-01', hoje: '2026-11-16', kpis: kpis({ mes_ref: '2026-10-01', lotes_mes: 21000, receita_mes: 5250, ultima_data: '2026-11-13' }), giro: [...ateODia('2026-09', 30, 500, 100), ...GIRO], mensal: [], liquido: 2600 })
+    expect(f).toMatchObject({ parcial: false, mesmoPonto: false, lotes: 21000, lotesPrevisto: 21000, lotesMesmoPonto: 10500, lotesAnterior: 10500, liquido: 2600, lotesDia: 0 })
   })
   it('mês em andamento com mais dias com giro que o anterior: compara com ele inteiro', () => {
-    // outubro com 9 dias com giro e novembro já com 10
-    const m = linhaDaCorretora({ corretora: 'BTG', mes: '2026-11-01', hoje: '2026-11-16', kpis: kpis({ lotes_mes: 15000, receita_mes: 3750 }), giro: [...uteis('2026-10', 13, 1000, 250), ...uteis('2026-11', 13, 1500, 375)], mensal: [] })
-    expect(m).toMatchObject({ parcial: true, mesmoPonto: false, lotesMesmoPonto: 9000, lotesAnterior: 9000 })
+    // outubro com 8 dias com giro e novembro já com 9
+    const m = linhaDaCorretora({ corretora: 'BTG', mes: '2026-11-01', hoje: '2026-11-16', kpis: kpis({ lotes_mes: 13500, receita_mes: 3375 }), giro: [...ateODia('2026-10', 13, 1000, 250), ...ateODia('2026-11', 13, 1500, 375)], mensal: [] })
+    expect(m).toMatchObject({ parcial: true, mesmoPonto: false, lotesMesmoPonto: 8000, lotesAnterior: 8000 })
   })
   it('corretora sem cadastro nem lotes fica marcada como sem dados', () => {
     const v = linhaDaCorretora({ corretora: 'XP', mes: '2026-11-01', hoje: '2026-11-16', kpis: kpis({ clientes_levados: 0, ultima_data: null, ativos_mes: 0, em_risco: 0, migrados_sem_giro: 0, linhas_nao_cadastradas: 0 }), giro: [], mensal: [] })

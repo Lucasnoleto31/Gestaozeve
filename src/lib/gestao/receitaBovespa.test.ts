@@ -82,8 +82,8 @@ describe('clientes com o Bovespa', () => {
 
 describe('projeção com o Bovespa', () => {
   const p: ProjecaoMes = {
-    mesRef: '2026-12-01', mesAnterior: '2026-11-01', ultimaData: '2026-12-10', parcial: true, metodo: 'historico', diasDecorridos: 8, diasTotal: 21, diasComGiro: 8, diasComGiroAnterior: 19,
-    fracao: 8 / 21, fracaoEsperada: 0.4, mesesHistorico: 6,
+    mesRef: '2026-12-01', mesAnterior: '2026-11-01', ultimaData: '2026-12-10', parcial: true, metodo: 'historico', diasDecorridos: 8, diasTotal: 20, diasComGiro: 8, diasComGiroAnterior: 19,
+    fracao: 8 / 20, fracaoEsperada: 0.4, mesesHistorico: 6,
     lotes: { realizado: 1000, projetado: 2500, baixo: 2300, alto: 2700, linear: 2600, anteriorMesmoPonto: 900, anteriorTotal: 2200 },
     receita: { realizado: 1000, projetado: 2500, baixo: 2300, alto: 2700, linear: 2600, anteriorMesmoPonto: 800, anteriorTotal: 2000 },
     fator: { lotes: 2.5, receita: 2.5 },
@@ -99,16 +99,22 @@ describe('projeção com o Bovespa', () => {
     // BOVESPA lançado até o mesmo dia dos lotes: igual a não saber o dia
     expect(projecaoComBovespa(p, 100, 300, '2026-12-10')).toEqual(q)
   })
-  it('BOVESPA lançado até outro dia: o previsto vai pelos dias úteis até ele, e o mesmo ponto, pelos dias com giro', () => {
-    // 01 a 04/12/2026 = 4 dias úteis de 21 (os do exemplo): o Bovespa vai × 21/4. Com os lotes até 10/12 (8 dias com
+  it('BOVESPA lançado até outro dia: o previsto vai pelos pregões até ele, e o mesmo ponto, pelos dias com giro', () => {
+    // 01 a 04/12/2026 = 4 dos 20 pregões de dezembro: o Bovespa vai × 20/4. Com os lotes até 10/12 (8 dias com
     // giro), até 04/12 são 4, e o mês anterior leva 4 dos 19 dele no mesmo ponto
     const q = projecaoComBovespa(p, 100, 300, '2026-12-04')
-    expect([q.receita.realizado, q.receita.projetado, q.receita.baixo, q.receita.alto, q.receita.linear, q.receita.anteriorTotal]).toEqual([1100, 3025, 2825, 3225, 3125, 2300])
+    expect([q.receita.realizado, q.receita.projetado, q.receita.baixo, q.receita.alto, q.receita.linear, q.receita.anteriorTotal]).toEqual([1100, 3000, 2800, 3200, 3100, 2300])
     expect(q.receita.anteriorMesmoPonto).toBeCloseTo(800 + 300 * 4 / 19, 6)
-    expect(q.fator.receita).toBeCloseTo(3025 / 1100, 9)
+    expect(q.fator.receita).toBeCloseTo(3000 / 1100, 9)
     // BOVESPA um dia à frente dos lotes: 9 dias; e nunca mais que o mês anterior inteiro
     expect(projecaoComBovespa(p, 100, 300, '2026-12-11').receita.anteriorMesmoPonto).toBeCloseTo(800 + 300 * 9 / 19, 6)
     expect(projecaoComBovespa({ ...p, diasComGiro: 19 }, 100, 300, '2026-12-11').receita.anteriorMesmoPonto).toBeCloseTo(800 + 300, 6)
+  })
+  it('entre um arquivo e o outro só contam os pregões: de 23 para 28/12 passa um dia, e não três', () => {
+    const natal: ProjecaoMes = { ...p, ultimaData: '2026-12-23', diasDecorridos: 17, diasComGiro: 17 }
+    const q = projecaoComBovespa(natal, 100, 300, '2026-12-28')
+    expect(q.receita.projetado).toBeCloseTo(2500 + 100 * 20 / 18, 6)
+    expect(q.receita.anteriorMesmoPonto).toBeCloseTo(800 + 300 * 18 / 19, 6)
   })
   it('mês fechado: o Bovespa soma inteiro no realizado e no previsto', () => {
     const fechado: ProjecaoMes = { ...p, parcial: false, metodo: 'fechado', fator: { lotes: 1, receita: 1 },

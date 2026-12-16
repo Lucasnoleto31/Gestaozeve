@@ -5,7 +5,7 @@ import type { ProjecaoMes } from './projecao'
 const medida = (realizado: number, x: Partial<ProjecaoMes['receita']> = {}): ProjecaoMes['receita'] =>
   ({ realizado, projetado: realizado, baixo: realizado, alto: realizado, linear: realizado, anteriorMesmoPonto: null, anteriorTotal: null, ...x })
 const proj = (x: Partial<ProjecaoMes> = {}): ProjecaoMes => ({
-  mesRef: '2026-11-01', mesAnterior: '2026-10-01', ultimaData: '2026-11-13', parcial: true, metodo: 'historico', diasDecorridos: 10, diasTotal: 21, diasComGiro: 9, diasComGiroAnterior: 21, fracao: 10 / 21, fracaoEsperada: 0.44,
+  mesRef: '2026-11-01', mesAnterior: '2026-10-01', ultimaData: '2026-11-13', parcial: true, metodo: 'historico', diasDecorridos: 9, diasTotal: 19, diasComGiro: 9, diasComGiroAnterior: 21, fracao: 9 / 19, fracaoEsperada: 0.44,
   mesesHistorico: 10, lotes: medida(261318), receita: medida(47190, { projetado: 107191, anteriorMesmoPonto: 85097, anteriorTotal: 156881 }), fator: { lotes: 2.2, receita: 2.27 }, ...x,
 })
 

@@ -126,8 +126,8 @@ export function Importador({ corretora, label, modoZeragem }: { corretora: Corre
     if (!fim.ok) { setEstado({ fase: 'erro', erro: fim.erro }); return }
     const faltando = fim.dados.diasFaltando
     const diasNovos = [...new Set(envio.map(l => l.data))].sort()
-    // resumo do último dia do arquivo para o grupo do WhatsApp (lotes, receita, dia anterior e mês)
-    const msg = await resumoGiroDoDia(corretora, resumo.dataMax, nome)
+    // resumo do último dia do arquivo para o grupo do WhatsApp (o dia, o mês e o mês anterior no mesmo ponto)
+    const msg = await resumoGiroDoDia(corretora, resumo.dataMax)
     setEstado({ fase: 'pronto', mensagem: msg.ok ? msg.dados.texto : undefined, texto: `Lotes importados: ${fmtNum(inseridas)} linhas de ${dataPt(parcial.dataMin)} a ${dataPt(parcial.dataMax)}.`, detalhes: [
       `${fmtNum(parcial.operados)} lotes operados · ${fmtNum(parcial.zerados)} contratos zerados`,
       modo === 'completar'

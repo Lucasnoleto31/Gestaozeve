@@ -1,6 +1,8 @@
 // Giro diário: as contas da página sobre a série por dia com giro (função `diario` do banco).
 // Só funções puras (testes em giro.test.ts); quem lê o banco são as abas em [corretora]/lotes.
+import { diasUteis } from './btg'
 import { inicioSemana, somarDias, somarMeses } from './meses'
+import { fimDoMes } from './projecao'
 import type { DiarioRow } from './tipos'
 
 const somaDe = (xs: DiarioRow[], k: 'lotes' | 'zerados' | 'receita' | 'operacoes') => xs.reduce((s, d) => s + d[k], 0)
@@ -96,7 +98,10 @@ export type SituacaoAtual = {
     clientesMax: number
   }
   // o mês anterior inteiro e o ponto dele com o mesmo número de dias com giro (null = sem giro nele)
-  mesAnterior: { mes: string; dias: number; lotes: number; media: number; noMesmoPonto: number; diasNoPonto: number } | null
+  mesAnterior: {
+    mes: string; dias: number; lotes: number; receita: number; media: number
+    noMesmoPonto: number; receitaNoMesmoPonto: number; diasNoPonto: number
+  } | null
 }
 
 // `dias` = a série desde o primeiro dia do mês anterior ao de `ultima`, em ordem de data
@@ -122,8 +127,22 @@ export function situacaoAtual(dias: DiarioRow[], ultima: string): SituacaoAtual 
       media: doMes.length ? lotesMes / doMes.length : 0, melhor: maior(doMes), clientesMax: Math.max(0, ...doMes.map(d => d.clientes)),
     },
     mesAnterior: doAnterior.length ? {
-      mes: mesAnt, dias: doAnterior.length, lotes: somaDe(doAnterior, 'lotes'), media: somaDe(doAnterior, 'lotes') / doAnterior.length,
-      noMesmoPonto: somaDe(noPonto, 'lotes'), diasNoPonto: noPonto.length,
+      mes: mesAnt, dias: doAnterior.length, lotes: somaDe(doAnterior, 'lotes'), receita: somaDe(doAnterior, 'receita'),
+      media: somaDe(doAnterior, 'lotes') / doAnterior.length,
+      noMesmoPonto: somaDe(noPonto, 'lotes'), receitaNoMesmoPonto: somaDe(noPonto, 'receita'), diasNoPonto: noPonto.length,
     } : null,
   }
+}
+
+// A receita do mês anterior para comparar com a do mês até o último dia: os mesmos dias com giro (feriado não
+// distorce). No fim do mês (sem dia útil pela frente, ou já com mais dias com giro que o anterior) vale o mês
+// anterior inteiro. null = não há com o que comparar.
+export type ReceitaAnterior = { mes: string; receita: number; inteiro: boolean }
+export function receitaDoMesAnterior(s: SituacaoAtual): ReceitaAnterior | null {
+  const ant = s.mesAnterior
+  if (!ant) return null
+  const acabou = diasUteis(somarDias(s.ultima, 1), fimDoMes(s.mes.mes)) === 0
+  const inteiro = acabou || s.mes.dias.length > ant.dias
+  const receita = inteiro ? ant.receita : ant.receitaNoMesmoPonto
+  return receita > 0 ? { mes: ant.mes, receita, inteiro } : null
 }

@@ -1,7 +1,7 @@
 // Mensagem do giro do dia para o WhatsApp, montada depois de cada subida da planilha de lotes
 // (e sob demanda no Giro diário). Só funções puras: quem lê o banco é acoesGiro.ts.
-import { fmtBRL, fmtNum } from '@/lib/format'
-import { somarDias } from './meses'
+import { MESES_LONGOS, deltaPct, fmtBRL, fmtDelta, fmtNum } from '@/lib/format'
+import type { ReceitaAnterior } from './giro'
 
 const DIAS_SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb']
 export const diaSemanaCurto = (iso: string) => DIAS_SEMANA[new Date(iso + 'T12:00:00').getDay()]
@@ -35,27 +35,30 @@ export function momentoDaSubida(nomeArquivo: string | null | undefined, dia: str
 export type GiroParaMensagem = {
   corretora: string                 // 'BTG'
   dia: string                       // 'YYYY-MM-DD'
-  momento: string | null            // momentoDaSubida
   lotes: number
-  zerados: number
-  clientes: number                  // contas que operaram
-  receita: number                   // lotes × tarifa + zeragem (a receita do controle)
-  ontem: { dia: string; lotes: number; receita: number } | null    // último dia com giro antes deste
-  mes: { lotes: number; receita: number; ate: string } | null      // acumulado do mês até o último dia lançado
+  clientes: number                  // contas que operaram no dia
+  receita: number                   // do dia: lotes × tarifa + zeragem (a receita do controle)
+  receitaMes: number                // do dia 1º até o dia da mensagem
+  anterior: ReceitaAnterior | null  // o mês anterior no mesmo ponto (null: a linha não sai)
 }
 
-// O texto da mensagem (formatação do WhatsApp: *negrito*)
+// O texto da mensagem (formatação do WhatsApp: *negrito*). Lucas, 16/12/2026: só a data, os lotes, as contas
+// ativas e a receita do dia, a receita do mês e a comparação com o mesmo ponto do mês anterior. O percentual fica
+// na linha do mês (é ele que subiu ou caiu) e cada linha cabe inteira na tela do celular.
 export function mensagemGiro(g: GiroParaMensagem): string {
+  const variacao = deltaPct(g.receitaMes, g.anterior?.receita)
   const linhas = [
-    `*Giro ${g.corretora} · ${diaSemanaCurto(g.dia)} ${ddmm(g.dia)}*${g.momento ? ` · ${g.momento}` : ''}`,
-    `Lotes: ${fmtNum(g.lotes)}${g.zerados ? ` (${fmtNum(g.zerados)} zerados)` : ''} · ${fmtNum(g.clientes)} ${g.clientes === 1 ? 'conta' : 'contas'}`,
-    `Receita: ${fmtBRL(g.receita)}`,
+    `*Giro ${g.corretora} · ${diaSemanaCurto(g.dia)} ${ddmm(g.dia)}*`,
+    `Lotes: ${fmtNum(g.lotes)}`,
+    `Contas ativas: ${fmtNum(g.clientes)}`,
+    `Receita do dia: ${fmtBRL(g.receita)}`,
+    `Receita do mês: ${fmtBRL(g.receitaMes)}${variacao == null ? '' : ` (${fmtDelta(variacao)})`}`,
   ]
-  if (g.ontem) {
-    const rotulo = g.ontem.dia === somarDias(g.dia, -1) ? 'Ontem' : 'Último giro'
-    linhas.push(`${rotulo} (${diaSemanaCurto(g.ontem.dia)} ${ddmm(g.ontem.dia)}): ${fmtNum(g.ontem.lotes)} lotes · ${fmtBRL(g.ontem.receita)}`)
+  if (g.anterior) {
+    const mes = MESES_LONGOS[Number(g.anterior.mes.slice(5, 7)) - 1]
+    const rotulo = g.anterior.inteiro ? `${mes[0].toUpperCase()}${mes.slice(1)} inteiro` : `Mesmo ponto de ${mes}`
+    linhas.push(`${rotulo}: ${fmtBRL(g.anterior.receita)}`)
   }
-  if (g.mes) linhas.push(`Mês até ${ddmm(g.mes.ate)}: ${fmtNum(g.mes.lotes)} lotes · ${fmtBRL(g.mes.receita)}`)
   return linhas.join('\n')
 }
 

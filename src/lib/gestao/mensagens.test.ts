@@ -34,25 +34,29 @@ describe('momentoDaSubida', () => {
 
 describe('mensagemGiro', () => {
   const base = {
-    corretora: 'BTG', dia: '2026-11-10', momento: 'parcial 13h40', lotes: 1234, zerados: 12, clientes: 57, receita: 2345.4,
-    ontem: { dia: '2026-11-09', lotes: 1500, receita: 2900 }, mes: { lotes: 12345, receita: 23456, ate: '2026-11-10' },
+    corretora: 'BTG', dia: '2026-12-15', lotes: 7531, clientes: 55, receita: 1376.9, receitaMes: 16131.25,
+    anterior: { mes: '2026-11-01', receita: 16866.74, inteiro: false },
   }
-  it('monta as linhas do giro, do dia anterior e do mês', () => {
+  it('traz só a data, os lotes, as contas, as receitas e o mesmo ponto do mês anterior', () => {
     expect(semNbsp(mensagemGiro(base))).toBe([
-      '*Giro BTG · ter 10/11* · parcial 13h40',
-      'Lotes: 1.234 (12 zerados) · 57 contas',
-      'Receita: R$ 2.345',
-      'Ontem (seg 09/11): 1.500 lotes · R$ 2.900',
-      'Mês até 10/11: 12.345 lotes · R$ 23.456',
+      '*Giro BTG · ter 15/12*',
+      'Lotes: 7.531',
+      'Contas ativas: 55',
+      'Receita do dia: R$ 1.377',
+      'Receita do mês: R$ 16.131 (−4,4%)',
+      'Mesmo ponto de novembro: R$ 16.867',
     ].join('\n'))
   })
-  it('chama de "último giro" quando o dia anterior com lotes não é a véspera (segunda-feira)', () => {
-    const m = mensagemGiro({ ...base, dia: '2026-11-09', ontem: { dia: '2026-11-06', lotes: 900, receita: 1000 } })
-    expect(semNbsp(m)).toContain('Último giro (sex 06/11): 900 lotes · R$ 1.000')
+  it('acima do mês anterior leva o sinal de mais', () => {
+    expect(semNbsp(mensagemGiro({ ...base, anterior: { ...base.anterior, receita: 8000 } }))).toContain('Receita do mês: R$ 16.131 (+101,6%)\nMesmo ponto de novembro: R$ 8.000')
   })
-  it('sem momento, sem zerados e sem comparações fica só o essencial', () => {
-    expect(semNbsp(mensagemGiro({ ...base, momento: null, zerados: 0, clientes: 1, ontem: null, mes: null }))).toBe(
-      '*Giro BTG · ter 10/11*\nLotes: 1.234 · 1 conta\nReceita: R$ 2.345',
+  it('no fim do mês a comparação diz que é com o mês inteiro', () => {
+    const m = mensagemGiro({ ...base, dia: '2026-12-30', receitaMes: 30000, anterior: { mes: '2026-11-01', receita: 34925.28, inteiro: true } })
+    expect(semNbsp(m)).toContain('Receita do mês: R$ 30.000 (−14,1%)\nNovembro inteiro: R$ 34.925')
+  })
+  it('sem mês anterior a linha da comparação não sai', () => {
+    expect(semNbsp(mensagemGiro({ ...base, anterior: null }))).toBe(
+      '*Giro BTG · ter 15/12*\nLotes: 7.531\nContas ativas: 55\nReceita do dia: R$ 1.377\nReceita do mês: R$ 16.131',
     )
   })
 })

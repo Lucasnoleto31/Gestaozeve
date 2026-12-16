@@ -23,7 +23,7 @@ export function BotaoWhatsApp({ corretora, dia, className }: { corretora: Corret
     setAberto(true)
     if (texto) return
     setCarregando(true); setErro(null)
-    const r = await resumoGiroDoDia(corretora, dia, null)
+    const r = await resumoGiroDoDia(corretora, dia)
     setCarregando(false)
     if (r.ok) setTexto(r.dados.texto)
     else setErro(r.erro)

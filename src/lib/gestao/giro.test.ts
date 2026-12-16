@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inclinacao, resumoPeriodo, serieDoPeriodo, situacaoAtual } from './giro'
+import { inclinacao, receitaDoMesAnterior, resumoPeriodo, serieDoPeriodo, situacaoAtual } from './giro'
 import type { DiarioRow } from './tipos'
 
 const d = (dia: string, lotes: number, p: Partial<DiarioRow> = {}): DiarioRow => ({ dia, lotes, zerados: 0, clientes: 1, operacoes: 1, receita: lotes / 10, ...p })
@@ -78,7 +78,7 @@ describe('situacaoAtual', () => {
   it('compara com o mês anterior no mesmo número de dias com giro', () => {
     const s = situacaoAtual(dias, '2026-11-10')
     // 3 dias com giro em novembro contra os 3 primeiros de outubro
-    expect(s.mesAnterior).toEqual({ mes: '2026-10-01', dias: 4, lotes: 1500, media: 375, noMesmoPonto: 700, diasNoPonto: 3 })
+    expect(s.mesAnterior).toEqual({ mes: '2026-10-01', dias: 4, lotes: 1500, receita: 150, media: 375, noMesmoPonto: 700, receitaNoMesmoPonto: 70, diasNoPonto: 3 })
   })
 
   it('a semana passada conta só os mesmos dias da semana', () => {
@@ -101,5 +101,30 @@ describe('situacaoAtual', () => {
     expect(s.dia).toBeNull()
     expect(s.mes).toMatchObject({ lotes: 0, media: 0, melhor: null, clientesMax: 0 })
     expect(s.mesAnterior).toMatchObject({ dias: 1, noMesmoPonto: 0, diasNoPonto: 0 })
+  })
+})
+
+describe('receitaDoMesAnterior', () => {
+  // a receita de cada dia é um décimo dos lotes (ver `d`)
+  const out = [d('2026-10-01', 100), d('2026-10-02', 200), d('2026-10-05', 400), d('2026-10-28', 800)]
+  const em = (dias: DiarioRow[], ultima: string) => receitaDoMesAnterior(situacaoAtual(dias, ultima))
+
+  it('no meio do mês, soma os mesmos dias com giro', () => {
+    expect(em([...out, d('2026-11-03', 500), d('2026-11-04', 300)], '2026-11-04')).toEqual({ mes: '2026-10-01', receita: 30, inteiro: false })
+  })
+  it('feriado não tira dias da conta: o 1º dia com giro já tem com o que comparar', () => {
+    expect(em([...out, d('2026-11-03', 500)], '2026-11-03')).toEqual({ mes: '2026-10-01', receita: 10, inteiro: false })
+  })
+  it('no último dia útil do mês, compara com o mês anterior inteiro', () => {
+    // 30/11/26 é segunda, o último dia do mês; 30/10/26 é sexta e o mês acaba no sábado
+    expect(em([...out, d('2026-11-03', 500), d('2026-11-30', 300)], '2026-11-30')).toEqual({ mes: '2026-10-01', receita: 150, inteiro: true })
+    expect(em([d('2026-09-29', 100), d('2026-09-30', 900), d('2026-10-30', 300)], '2026-10-30')).toEqual({ mes: '2026-09-01', receita: 100, inteiro: true })
+  })
+  it('com mais dias com giro que o mês anterior teve, compara com ele inteiro', () => {
+    expect(em([d('2026-10-28', 800), d('2026-11-03', 500), d('2026-11-04', 300)], '2026-11-04')).toEqual({ mes: '2026-10-01', receita: 80, inteiro: true })
+  })
+  it('sem giro ou sem receita no mês anterior não há comparação', () => {
+    expect(em([d('2026-11-03', 500)], '2026-11-03')).toBeNull()
+    expect(em([d('2026-10-28', 800, { receita: 0 }), d('2026-11-03', 500)], '2026-11-03')).toBeNull()
   })
 })

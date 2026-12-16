@@ -92,7 +92,8 @@ export function nomeDeFrase(nome: string): string {
 // código com R$ 10 no mês passado não é notícia. O corte é exportado porque o celular o escreve no "i" da
 // lista, que mostra também quem ficou fora da frase (e, sem isso, a frase parece contradizer a lista).
 export const PESO_NA_FRASE = 0.03
-export function fraseDoTime(pessoas: PessoaDoTime[], mesRef: string, parcial: boolean): string {
+// `mesmoPonto` = a base é o mês anterior no mesmo ponto (false: ele inteiro, e a frase não fala em ponto)
+export function fraseDoTime(pessoas: PessoaDoTime[], mesRef: string, mesmoPonto: boolean): string {
   const atual = nomeDoMes(mesRef), anterior = nomeDoMes(somarMeses(mesRef, -1))
   const comReceita = pessoas.filter(p => p.receita > 0)
   if (!comReceita.length) return `Ainda não há receita lançada em ${atual}.`
@@ -103,7 +104,7 @@ export function fraseDoTime(pessoas: PessoaDoTime[], mesRef: string, parcial: bo
   const baseDoTime = pessoas.reduce((s, p) => s + (p.base ?? 0), 0)
   const comparaveis = pessoas.filter(p => p.variacao != null && p.base != null && baseDoTime > 0 && p.base >= baseDoTime * PESO_NA_FRASE)
   if (!comparaveis.length) return abre
-  const ponto = parcial ? ' no mesmo ponto do mês' : ''
+  const ponto = mesmoPonto ? ' no mesmo ponto do mês' : ''
   const abaixo = comparaveis.filter(p => (p.variacao ?? 0) <= -10).sort((a, b) => (a.variacao ?? 0) - (b.variacao ?? 0))
   if (!abaixo.length) return `${abre} Ninguém está abaixo de ${anterior}${ponto}.`
   const quem = e(abaixo.slice(0, 2).map(p => `${nomeDeFrase(p.nome)} (${pct0(p.variacao ?? 0)})`))

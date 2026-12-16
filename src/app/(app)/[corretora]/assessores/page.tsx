@@ -6,7 +6,7 @@ import { X } from 'lucide-react'
 import { contexto, type Params, type SearchParams } from '@/lib/gestao/pagina'
 import { termosDaCorretora } from '@/lib/corretoras'
 import { assessoresMensal, assessoresResumo, clientesPorAssessor, giroDiario, parametrosDaCorretora, topClientes, ultimaData } from '@/lib/gestao/consultas'
-import { projetarMes, variacaoDe, variacaoMensal } from '@/lib/gestao/projecao'
+import { explicaComparacao, noMesmoPonto, projetarMes, variacaoDe, variacaoMensal } from '@/lib/gestao/projecao'
 import { doPrimeiroComDado } from '@/lib/gestao/receitaTela'
 import { evolucaoDoTime, fraseDoTime, montarPessoas, nomeDeFrase, PESO_NA_FRASE, pessoasAVista, type PessoaDoTime } from '@/lib/gestao/responsaveisTela'
 import { janelaMeses, limitesDoMes, mesCurto, somarMeses } from '@/lib/gestao/meses'
@@ -105,8 +105,9 @@ export default async function ResponsaveisPage({ params, searchParams }: { param
   const porCodigo = termosDaCorretora(corretora).assessor !== 'Responsável'
   const unidade = porCodigo ? 'códigos de assessor' : 'responsáveis'
   const emCartoes = pessoas.filter(p => p.receita > 0 || p.lotes > 0).length <= ATE_QUANTAS_EM_CARTOES
-  const comparadoCom = proj.parcial ? `mesmo ponto de ${mesCurto(mesAnt)}` : mesCurto(mesAnt)
-  const dicaDaVariacao = proj.parcial
+  const mesmoPonto = noMesmoPonto(proj)
+  const comparadoCom = mesmoPonto ? `mesmo ponto de ${mesCurto(mesAnt)}` : proj.parcial ? `${mesCurto(mesAnt)} inteiro` : mesCurto(mesAnt)
+  const dicaDaVariacao = mesmoPonto
     ? `Receita da pessoa contra ${mesCurto(mesAnt)} até o mesmo ponto do mês. Não há lotes por dia por pessoa: a base é o mês anterior dela vezes a parte que a corretora já tinha feito neste ponto (uma estimativa).`
     : `Receita da pessoa contra ${mesCurto(mesAnt)} inteiro.`
   // celular: a lista fica logo abaixo da frase e mostra também quem a frase não compara; o "i" diz o corte
@@ -124,7 +125,7 @@ export default async function ResponsaveisPage({ params, searchParams }: { param
   const daCorretora = `${ctx.label === 'BTG' ? 'do' : 'da'} ${ctx.label}`
   const detalhe = escolhida ? (
     <DetalhePessoa p={escolhida} top={topSel} base={base} mesRef={mesRef} mesAnt={mesAnt} fechar={hrefDe(null)}
-      daCorretora={daCorretora} parcial={proj.parcial} meses={meses} lotesPorMes={evolucao.pessoas.find(x => x.nome === escolhida.nome)?.lotes ?? []} />
+      daCorretora={daCorretora} parcial={proj.parcial} mesmoPonto={mesmoPonto} meses={meses} lotesPorMes={evolucao.pessoas.find(x => x.nome === escolhida.nome)?.lotes ?? []} />
   ) : null
 
   // Celular: quem fica à vista na lista e quem vai para trás de "ver os outros"
@@ -215,12 +216,12 @@ export default async function ResponsaveisPage({ params, searchParams }: { param
     <>
       <PageHeader eyebrow={ctx.eyebrow} title="Responsáveis" actions={<MesPicker valor={mesRef} />} />
       <PageBody>
-        <Resumo frase={fraseDoTime(pessoas, mesRef, proj.parcial)}
+        <Resumo frase={fraseDoTime(pessoas, mesRef, mesmoPonto)}
           apoio={resumo.length ? `${fmtNum(comLotes)} ${unidade} com lotes no mês, ${fmtNum(clientesAtivos)} clientes ativos e ${contasNovas === 1 ? '1 conta nova' : `${fmtNum(contasNovas)} contas novas`}.` : null} />
 
         <KpiRow cols={4}>
           <KpiCard destaque label={`Receita em ${mesCurto(mesRef)}`} value={rCurto(totalReceita)} delta={variacaoDe(proj, proj.receita, rCurto)}
-            dica="Corretagem mais zeragem dos lotes de todas as pessoas no mês." />
+            dica={['Corretagem mais zeragem dos lotes de todas as pessoas no mês.', explicaComparacao(proj)].filter(Boolean).join(' ')} />
           <KpiCard label={`Lotes em ${mesCurto(mesRef)}`} value={fmtNum(totalLotes)} delta={variacaoDe(proj, proj.lotes, fmtNum)} />
           {cartaoClientesAtivos('max-md:!hidden')}
           {cartaoComLotes('max-md:!hidden')}
@@ -230,7 +231,7 @@ export default async function ResponsaveisPage({ params, searchParams }: { param
           subtitle={<>
             <span className="max-md:hidden">{emCartoes ? 'Um clique na pessoa mostra os 5 maiores clientes dela.' : `${fmtNum(pessoas.length)} ${unidade}, do que mais rendeu para o que menos rendeu. Um clique no nome mostra os 5 maiores clientes.`}</span>
             {/* celular: a base da variação é dita uma vez aqui, com a conta atrás do "i" (o cabeçalho da tabela, que a explica no computador, não existe na lista) */}
-            {algumaVariacao && <span className="md:hidden">Variação contra {proj.parcial ? 'o ' : ''}{comparadoCom}<Dica className="ml-1.5" texto={dicaDaVariacaoNoCelular} /></span>}
+            {algumaVariacao && <span className="md:hidden">Variação contra {mesmoPonto ? 'o ' : ''}{comparadoCom}<Dica className="ml-1.5" texto={dicaDaVariacaoNoCelular} /></span>}
           </>}>
           {/* computador, até 6 pessoas: um cartão por pessoa. No celular vale a lista de baixo. */}
           {emCartoes && <div className="max-md:hidden">
@@ -295,10 +296,11 @@ export default async function ResponsaveisPage({ params, searchParams }: { param
 // nada): primeiro como ela está no mês (a fatia da receita, as contas novas e o mês anterior em palavras,
 // que é a base da variação), depois os 5 clientes em lista, os dois botões no tamanho do dedo e, recolhidos,
 // "Mais números" (os 8 números do computador) e "Mês a mês" (a coluna Tendência, com os valores escritos).
-function DetalhePessoa({ p, top, base, mesRef, mesAnt, fechar, daCorretora, parcial, meses, lotesPorMes }: {
+function DetalhePessoa({ p, top, base, mesRef, mesAnt, fechar, daCorretora, parcial, mesmoPonto, meses, lotesPorMes }: {
   p: PessoaDoTime; top: TopClienteRow[]; base: string; mesRef: string; mesAnt: string; fechar: string
   daCorretora: string        // "da Genial", "do BTG"
   parcial: boolean
+  mesmoPonto: boolean        // p.base é o mês anterior no mesmo ponto (false: ele inteiro)
   meses: string[]            // os meses de p.tendencia
   lotesPorMes: number[]      // lotes da pessoa nos mesmos meses
 }) {
@@ -315,7 +317,7 @@ function DetalhePessoa({ p, top, base, mesRef, mesAnt, fechar, daCorretora, parc
         <p className="text-dense text-fg">{p.receita > 0 ? `${fmtPct(p.pctReceita, 0)} da receita ${daCorretora}` : 'Sem receita no mês'} · {contasNovas} no mês</p>
         <p className="text-label text-fg-muted">
           {p.receitaAnterior <= 0 ? `Sem receita em ${anterior}.`
-            : parcial && p.base != null ? `Neste ponto de ${anterior}: cerca de ${rCurto(p.base)}. O mês de ${anterior} inteiro: ${rCurto(p.receitaAnterior)}.`
+            : mesmoPonto && p.base != null ? `Neste ponto de ${anterior}: cerca de ${rCurto(p.base)}. O mês de ${anterior} inteiro: ${rCurto(p.receitaAnterior)}.`
             : `Em ${anterior}: ${rCurto(p.receitaAnterior)}.`}
         </p>
       </div>

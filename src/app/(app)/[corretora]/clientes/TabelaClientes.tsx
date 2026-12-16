@@ -138,7 +138,7 @@ const COLUNAS: Record<ColunaCliente, Coluna> = {
     campo: 'grupo_corretagem', titulo: () => 'Grupo corr.', dica: 'Situação no grupo de corretagem',
     td: (c, cls) => (
       <td className={cn('whitespace-nowrap', cls, c.grupo_corretagem === 'Vinculado' ? 'text-gain' : c.grupo_corretagem === 'Bloqueado' ? 'text-loss' : c.grupo_corretagem === 'Não vinculado' ? 'text-warn' : 'subtle')}
-        title={c.grupo_corretagem === 'Bloqueado' ? 'Alteração do grupo bloqueada pelo banco: pedir o desbloqueio' : 'Situação no grupo de corretagem'}>
+        title={c.grupo_corretagem === 'Bloqueado' ? 'Alteração do grupo bloqueada pelo banco: pedir o desbloqueio. Até lá, a receita dele não conta' : 'Situação no grupo de corretagem'}>
         {c.grupo_corretagem ?? TRACO}
       </td>
     ),

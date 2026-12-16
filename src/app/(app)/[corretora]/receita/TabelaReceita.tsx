@@ -191,7 +191,7 @@ export function TabelaReceita({ clientes: compacto, base, totalMes, resumoCelula
                             )}
                             <Item rotulo="Corretagem no mês">{r0(c.receita_corretagem_mes)}</Item>
                             <Item rotulo="Zeragem no mês" apoio={c.zerados_mes ? `${fmtNum(c.zerados_mes)} contratos zerados` : 'nenhum contrato zerado'}>{r0(c.receita_zeragem_mes)}</Item>
-                            <Item rotulo="Tarifa" apoio="R$ por lote">{n2(c.tarifa)}</Item>
+                            <Item rotulo="Tarifa" apoio={c.grupo_corretagem === 'Bloqueado' ? 'grupo bloqueado: não conta até o desbloqueio' : 'R$ por lote'}>{n2(c.tarifa)}</Item>
                             <Item rotulo="Lotes em 12 meses" apoio={c.meses_ativos ? `em ${fmtNum(c.meses_ativos)} ${c.meses_ativos === 1 ? 'mês' : 'meses'} com operação` : undefined}>{n0(c.lotes_12m)}</Item>
                             <Item rotulo="Último mês com operação">{c.ultimo_mes_giro ? mesCurto(c.ultimo_mes_giro) : TRACO}</Item>
                             <Item rotulo="Migrou em">{dataCurta(c.data_migracao)}</Item>

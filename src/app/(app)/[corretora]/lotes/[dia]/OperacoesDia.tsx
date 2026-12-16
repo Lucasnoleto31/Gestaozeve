@@ -210,10 +210,12 @@ export function OperacoesDia({ corretora, dia, linhas, admin }: {
                       <div className={cn('text-micro text-fg-subtle', !expandida && !variasContas && 'max-md:hidden')}>{o.conta ?? TRACO}{o.assessor_nome ? ` · ${o.assessor_nome}` : ''}{modo && expandida && <span className="md:hidden"> · {modo}</span>}</div>
                     </td>
                     <td className="num cel-sub">{o.ativo ?? TRACO}</td>
-                    {/* celular: o tipo vai embaixo da quantidade; aqui sobra só o aviso "antes da migração" */}
-                    <td className={cn('cel-sub', o.conta_para_receita && 'vazio')}>
+                    {/* celular: o tipo vai embaixo da quantidade; aqui sobra só o aviso "antes da migração" ou, com a
+                        receita fora por bloqueio do grupo de corretagem (S74), "grupo bloqueado" */}
+                    <td className={cn('cel-sub', o.conta_para_receita && !o.bloqueado && 'vazio')}>
                       <Badge variant={t.variant} className="max-md:hidden!">{t.label}</Badge>
                       {!o.conta_para_receita && <Badge variant="neutral" className="ml-1 max-md:ml-0">antes da migração</Badge>}
+                      {o.conta_para_receita && o.bloqueado && <Badge variant="neutral" className="ml-1 max-md:ml-0">grupo bloqueado</Badge>}
                     </td>
                     <td className="num cel-valor" data-rotulo={t.label.toLowerCase()}>{fmtNum(o.qtd)}</td>
                     <td className={cn('num', comCampo ? 'cel-bloco' : 'cel-sub')}>
@@ -231,22 +233,22 @@ export function OperacoesDia({ corretora, dia, linhas, admin }: {
                             />
                             <span className="w-10 text-left text-micro text-fg-subtle max-md:w-auto"><Unidade t={t} /></span>
                             <IconButton
-                              aria-label={`Voltar ao cadastro (${fmtEntrada(o.tarifa_padrao)})`}
-                              title={`Voltar ao cadastro: ${fmtEntrada(o.tarifa_padrao)}${t.unidade}`}
+                              aria-label={o.bloqueado ? 'Tirar o ajuste (grupo bloqueado: sem receita)' : `Voltar ao cadastro (${fmtEntrada(o.tarifa_padrao)})`}
+                              title={o.bloqueado ? 'Tirar o ajuste: com o grupo bloqueado, fica sem receita' : `Voltar ao cadastro: ${fmtEntrada(o.tarifa_padrao)}${t.unidade}`}
                               onClick={() => restaurar(o)}
                               disabled={!foraDoPadrao}
                               className="h-8 w-8 max-md:w-auto max-md:gap-1.5 max-md:px-2.5 max-md:text-label"
                             >
                               <RotateCcw className="h-3.5 w-3.5" aria-hidden />
                               {/* celular: o valor do cadastro, que no computador aparece ao passar o mouse */}
-                              <span className="md:hidden">cadastro {fmtEntrada(o.tarifa_padrao)}</span>
+                              <span className="md:hidden">{o.bloqueado ? 'tirar o ajuste' : `cadastro ${fmtEntrada(o.tarifa_padrao)}`}</span>
                             </IconButton>
                           </div>
                         </>
                       ) : (
                         <span>{n2(o.tipo === 'zeragem' ? o.zeragem_rs : o.tarifa)} <span className="text-micro text-fg-subtle"><Unidade t={t} /></span></span>
                       )}
-                      {o.tarifa_manual != null && !mudou && <div className="text-micro text-warn max-md:ml-1 max-md:inline">manual · cadastro {fmtEntrada(o.tarifa_padrao)}</div>}
+                      {o.tarifa_manual != null && !mudou && <div className="text-micro text-warn max-md:ml-1 max-md:inline">manual · {o.bloqueado ? 'grupo bloqueado' : `cadastro ${fmtEntrada(o.tarifa_padrao)}`}</div>}
                     </td>
                     {/* celular: com o campo aberto a receita vai para a linha de baixo dele, e muda enquanto se digita */}
                     <td className={cn('num', comCampo ? 'cel-bloco' : 'cel-sub', mudou && 'font-semibold')}>

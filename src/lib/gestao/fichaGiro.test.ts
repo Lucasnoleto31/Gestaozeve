@@ -249,6 +249,15 @@ describe('diasSemCorretagem', () => {
     expect([...dias]).toEqual([['2026-11-03', 'tarifa'], ['2026-11-04', 'ajuste'], ['2026-11-05', 'tarifa']])
   })
 
+  it('dia com o grupo de corretagem bloqueado (S74) diz o motivo; o que foi pago nele não marca', () => {
+    const lotes = [
+      lote('2026-12-14', 'WIN', 10, zero), lote('2026-12-15', 'WIN', 10, zero), lote('2026-12-15', 'WDO', 4, { tarifa: 0, tarifa_manual: 0 }),
+      lote('2026-12-16', 'WIN', 10, zero), lote('2026-12-17', 'WIN', 10, { tarifa: 0.33, tarifa_manual: 0.33 }),
+    ]
+    expect([...diasSemCorretagem(lotes, FIXA, [{ desde: '2026-12-14', volta_em: '2026-12-16' }])]).toEqual([['2026-12-14', 'bloqueio'], ['2026-12-15', 'bloqueio'], ['2026-12-16', 'tarifa']])
+    expect([...diasSemCorretagem(lotes, FIXA, [{ desde: '2026-12-15', volta_em: null }])]).toEqual([['2026-12-14', 'tarifa'], ['2026-12-15', 'bloqueio'], ['2026-12-16', 'bloqueio']])
+  })
+
   it('lote a zero de assessor com zeragem fixa não marca; zeragem, ação e posição não são lote', () => {
     const dias = diasSemCorretagem([
       lote('2026-11-03', 'WIN', 10, { ...zero, assessor_norm: 'ASSESSOR FIXO' }),

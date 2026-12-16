@@ -9,6 +9,7 @@ import { equipe, equipeLeads, falha, linhas, num, str, type Admin } from './guar
 import { porAssessor, porResponsavel, resumoClientes, type GrupoClientes } from './derivados'
 import { grupoCorretagem, nivel as nivelDe, nivelPelaMedia, risco as riscoDe } from './tipos'
 import { contarPorMomento, type ClienteDoMomento, type ContagemDaBase } from './momentoCliente'
+import { bloqueadosNoDia, bloqueiosDoCliente } from './consultasBloqueio'
 import { casaBusca, contaCasa, digitosTelefone, indexarBusca, lerBusca, regexDoTexto } from '@/lib/busca'
 import { mesmaPessoa, normTexto } from '@/lib/texto'
 import type { ClienteEncontrado, GanhoDia } from './tipos'
@@ -131,7 +132,7 @@ async function contasDoCliente(db: Admin, corretora: Corretora, clienteId: strin
 
 export async function clienteFicha(corretora: Corretora, clienteId: string, mesRef: string | null) {
   const { db } = await equipe()
-  const [lista, cad, contas, mensal, tarifas, extrato, porAtivo, manualRes] = await Promise.all([
+  const [lista, cad, contas, mensal, tarifas, extrato, porAtivo, manualRes, bloqueios] = await Promise.all([
     rpc(db, 'clientes_lista', { p_corretora: corretora, p_mes_ref: mesRef, p_cliente_id: clienteId }),
     db.from('clientes').select('*').eq('id', clienteId).maybeSingle(),
     contasDoCliente(db, corretora, clienteId, mesRef),
@@ -141,6 +142,8 @@ export async function clienteFicha(corretora: Corretora, clienteId: string, mesR
     rpc(db, 'cliente_por_ativo', { p_corretora: corretora, p_cliente_id: clienteId }),
     // campos manuais que a ficha edita (status manual, responsável, data de migração)
     db.from('cliente_corretora').select('*').eq('cliente_id', clienteId).eq('corretora', corretora).maybeSingle(),
+    // os dias sem receita por bloqueio do grupo de corretagem (S74; null = o script ainda não rodou)
+    bloqueiosDoCliente(corretora, clienteId),
   ])
   if (cad.error) falha(cad.error, 'clientes')
   if (tarifas.error) falha(tarifas.error, 'tarifas_cliente')
@@ -158,6 +161,7 @@ export async function clienteFicha(corretora: Corretora, clienteId: string, mesR
     resumo: lista.length ? mapCliente(lista[0]) : null,
     cadastro,
     manual: { status: str(manualRow?.status), responsavel: str(manualRow?.responsavel), assessor: str(manualRow?.assessor), data_migracao: str(manualRow?.data_migracao), ativador: str(manualRow?.ativador), proximo_contato: str(manualRow?.proximo_contato) },
+    bloqueios,
     contas: linhas<ContaRow>(contas, r => ({
       conta_id: String(r.conta_id), conta: String(r.conta ?? ''), conta_digito: str(r.conta_digito), situacao_conta: str(r.situacao_conta),
       status: (str(r.status) ?? 'Em processamento') as ContaRow['status'], assessor_nome: str(r.assessor_nome), filial: str(r.filial),
@@ -852,12 +856,15 @@ export async function funilAtivacoesPorAtendente(mesRef: string | null, mesesIna
 // Todas as linhas do relatório no dia, inclusive as que não contam para a receita (antes da migração).
 export async function operacoesDoDia(corretora: Corretora, dia: string): Promise<OperacaoDia[]> {
   const { db } = await equipe()
-  return linhas(await rpc(db, 'operacoes_dia', { p_corretora: corretora, p_data: dia }), r => ({
+  const [operacoes, bloqueados] = await Promise.all([rpc(db, 'operacoes_dia', { p_corretora: corretora, p_data: dia }), bloqueadosNoDia(corretora, dia)])
+  // com o grupo bloqueado no dia, o que vale sem ajuste à mão é zero, e não a tarifa do cadastro (S74)
+  const bloqueado = (r: Row) => r.cliente_id != null && bloqueados.has(String(r.cliente_id))
+  return linhas(operacoes, r => ({
     id: String(r.id), conta: str(r.conta), cliente_id: str(r.cliente_id), cliente_nome: String(r.cliente_nome ?? 'Não cadastrado'),
     nao_cadastrado: bool(r.nao_cadastrado), assessor_nome: str(r.assessor_nome), ativo: str(r.ativo), produto: str(r.produto), modo: str(r.modo),
     plataforma: str(r.plataforma), tipo: (str(r.tipo) ?? 'lote') as OperacaoDia['tipo'], qtd: num(r.qtd), tarifa: num(r.tarifa),
-    tarifa_manual: r.tarifa_manual == null ? null : num(r.tarifa_manual), tarifa_padrao: num(r.tarifa_padrao), zeragem_rs: num(r.zeragem_rs),
-    conta_para_receita: bool(r.conta_para_receita), receita: num(r.receita),
+    tarifa_manual: r.tarifa_manual == null ? null : num(r.tarifa_manual), tarifa_padrao: bloqueado(r) ? 0 : num(r.tarifa_padrao), zeragem_rs: num(r.zeragem_rs),
+    conta_para_receita: bool(r.conta_para_receita), bloqueado: bloqueado(r), receita: num(r.receita),
   }))
 }
 

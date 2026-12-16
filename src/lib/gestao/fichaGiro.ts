@@ -7,6 +7,7 @@
 // com a conta de sempre. Só funções puras (testes em fichaGiro.test.ts).
 import { temListaPropria, type Corretora } from '@/lib/corretoras'
 import { FAMILIAS, familiaDoAtivo, produtoDoAtivo, type Familia } from './ativos'
+import { bloqueadoNoDia, type Bloqueio } from './bloqueio'
 import { diasUteis } from './btg'
 import type { FechamentoDoCliente } from './fechamento'
 import { somarDias, somarMeses } from './meses'
@@ -311,21 +312,23 @@ export function diasSemLote(lotes: LoteDaFicha[]): Map<string, DiaSemLote> {
 //  - 'tarifa': pelo cadastro (a tarifa do cliente é zero ou não existe, e o assessor não cobre): é o que se
 //    resolve em Contas e tarifas;
 //  - 'ajuste': a corretagem foi zerada por ajuste manual da operação (no fechamento do mês ou à mão, no Giro
-//    diário): não há o que corrigir no cadastro.
+//    diário): não há o que corrigir no cadastro;
+//  - 'bloqueio': o grupo de corretagem do cliente estava bloqueado no dia (S74): a receita não conta.
 // O lote a zero de assessor com zeragem fixa não marca: nele a corretagem zero é a regra (a receita vem da
 // zeragem). Zeragem, ação e posição não são lote e não entram.
-export type SemCorretagem = 'tarifa' | 'ajuste'
+export type SemCorretagem = 'tarifa' | 'ajuste' | 'bloqueio'
 
 // `zeragemFixa` = os assessores com zeragem fixa, pelo nome normalizado que os lançamentos trazem
-export function diasSemCorretagem(lotes: LoteDaFicha[], zeragemFixa: ReadonlySet<string>): Map<string, SemCorretagem> {
-  const porDia = new Map<string, { paga: boolean; tarifa: boolean; ajuste: boolean }>()
+export function diasSemCorretagem(lotes: LoteDaFicha[], zeragemFixa: ReadonlySet<string>, bloqueios: readonly Bloqueio[] = []): Map<string, SemCorretagem> {
+  const porDia = new Map<string, { paga: boolean; tarifa: boolean; ajuste: boolean; bloqueio: boolean }>()
   for (const l of lotes) {
     if (!(lotesOperados(l) > 0)) continue
     let d = porDia.get(l.data)
-    if (!d) { d = { paga: false, tarifa: false, ajuste: false }; porDia.set(l.data, d) }
+    if (!d) { d = { paga: false, tarifa: false, ajuste: false, bloqueio: false }; porDia.set(l.data, d) }
     if (l.tarifa > 0) d.paga = true
     else if (l.assessor_norm != null && zeragemFixa.has(l.assessor_norm)) continue
     else if (l.tarifa_manual != null) d.ajuste = true
+    else if (bloqueadoNoDia(bloqueios, l.data)) d.bloqueio = true
     else d.tarifa = true
   }
   const out = new Map<string, SemCorretagem>()
@@ -333,6 +336,7 @@ export function diasSemCorretagem(lotes: LoteDaFicha[], zeragemFixa: ReadonlySet
     if (d.paga) continue
     // com os dois motivos no mesmo dia, vale o que tem conserto no cadastro
     if (d.tarifa) out.set(dia, 'tarifa')
+    else if (d.bloqueio) out.set(dia, 'bloqueio')
     else if (d.ajuste) out.set(dia, 'ajuste')
   }
   return out

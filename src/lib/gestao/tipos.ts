@@ -100,7 +100,7 @@ export type ClienteComBovespa = ClienteRow & CamposBovespa
 export const CAMPOS_RECEITA_LINHA = [
   'cliente_id', 'nome', 'situacao', 'responsavel', 'tarifa', 'data_migracao', 'lotes_mes', 'zerados_mes', 'receita_mes',
   'receita_corretagem_mes', 'receita_zeragem_mes', 'lotes_12m', 'receita_12m', 'ultimo_mes_giro', 'meses_sem_giro',
-  'receita_total', 'meses_ativos', 'risco', 'dias_sem_giro', 'nivel', 'lotes_media_3m', 'bovespa_mes', 'volume_bovespa_mes',
+  'receita_total', 'meses_ativos', 'risco', 'dias_sem_giro', 'nivel', 'lotes_media_3m', 'bovespa_mes', 'volume_bovespa_mes', 'grupo_corretagem',
 ] as const satisfies readonly (keyof ClienteComBovespa)[]
 export type ReceitaLinha = Pick<ClienteComBovespa, (typeof CAMPOS_RECEITA_LINHA)[number]>
 
@@ -368,6 +368,7 @@ export type OperacaoDia = {
   tarifa_padrao: number        // o que o cadastro daria (tarifa do cliente/assessor, ou corretagem fixa de ações)
   zeragem_rs: number
   conta_para_receita: boolean  // false antes da migração (receita_desde_migracao)
+  bloqueado: boolean           // o grupo de corretagem do cliente estava bloqueado no dia: sem receita, salvo ajuste à mão (S74)
   receita: number
 }
 

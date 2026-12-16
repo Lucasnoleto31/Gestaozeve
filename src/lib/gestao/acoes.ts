@@ -13,6 +13,9 @@ import { esquecerMesReferencia } from './pagina'
 import { ehIso, parseMes } from './meses'
 import { faixasValidas } from './comissao'
 import { relacaoAusente } from './ativacao'
+import { BLOQUEADO, bloqueioAberto, diaParaGravar, primeiroDiaAberto } from './bloqueio'
+import { bloqueiosDoCliente } from './consultasBloqueio'
+import { fechamentoDoCliente } from './consultasFechamento'
 import { fmtDate, hojeBrasil } from '@/lib/periodo'
 import { GRUPOS_CORRETAGEM, NIVEL_ALTO_PADRAO, NIVEL_MEDIO_PADRAO, type ClienteDuplicado, type LeadCampos, type NovoClienteCampos, type Resultado } from './tipos'
 
@@ -210,12 +213,27 @@ export async function importarLeads(nomeArquivo: string, linhas: LeadImport[]) {
 }
 
 // ── Cliente: campos manuais, tarifas, cadastro ─────────────────────────────
+// Os dias do bloqueio do grupo de corretagem mudam com o que a ficha mandou? null = não (ou a S74 ainda não rodou): o
+// grupo é gravado só na ficha, como sempre foi. Quem não está nem fica bloqueado sai logo, sem depender da leitura dos
+// fechamentos. Data que não serve (mês já fechado, depois de hoje) vira erro na tela.
+async function diasDoBloqueio(corretora: Corretora, clienteId: string, novo: { grupo: string | null; dia: string | null; migracao: string | null }): Promise<{ grupo: string | null; dia: string } | null> {
+  const bloqueios = await bloqueiosDoCliente(corretora, clienteId)
+  if (!bloqueios) return null
+  const aberto = bloqueioAberto(bloqueios)
+  if (novo.grupo !== BLOQUEADO && !aberto) return null
+  const fechamento = await fechamentoDoCliente(corretora, clienteId)
+  if (!fechamento) throw new Error('Não foi possível conferir os meses já fechados; tente de novo')
+  const dia = diaParaGravar({ ...novo, aberto, limite: primeiroDiaAberto(fechamento.fechados), hoje: hojeIso(), corretora: CORRETORA_LABEL[corretora] })
+  return dia ? { grupo: novo.grupo, dia } : null
+}
+
 // Campos manuais do cliente na corretora. Status manual vale sobre o status da conta
 // (vazio = automático); responsável muda também o "assessor" dos lotes que herdaram o anterior.
 export async function salvarCamposCliente(corretoraIn: string, clienteId: string, campos: {
   data_entrada: string | null; parceiro: string | null; observacoes: string | null; motivo_recusa: string | null
   status?: string | null; responsavel?: string | null; data_migracao?: string | null; assessor?: string | null
   grupo_corretagem?: string | null    // Vinculado / Não vinculado / Bloqueado (vazio = não informado)
+  grupo_dia?: string | null           // Bloqueado: o primeiro dia sem receita; saindo dele: o primeiro em que ela volta (S74)
   ativador?: string | null            // atendente da campanha de ativação (S52); vazio = fora da campanha
 }) {
   return tentar(async () => {
@@ -244,6 +262,11 @@ export async function salvarCamposCliente(corretoraIn: string, clienteId: string
       registro.grupo_corretagem = g
     }
     if (campos.ativador !== undefined) registro.ativador = limpo(campos.ativador)
+    // Com o grupo bloqueado o cliente não conta receita (S74): quando os dias do bloqueio mudam, o grupo é gravado pela
+    // função do banco, junto com os dias e o recálculo dos lotes, depois dos outros campos (a migração entra na conta)
+    const bloqueio = campos.grupo_corretagem === undefined ? null
+      : await diasDoBloqueio(corretora, clienteId, { grupo: registro.grupo_corretagem as string | null, dia: campos.grupo_dia ?? null, migracao: dataMigracao })
+    if (bloqueio) delete registro.grupo_corretagem
     let { error } = await db.from('cliente_corretora').upsert(registro, { onConflict: 'cliente_id,corretora' })
     // antes da S25 (assessor), da S33 (grupo_corretagem) e da S52 (ativador) a coluna não existe: grava o resto mesmo assim
     for (const col of ['assessor', 'grupo_corretagem', 'ativador'] as const) {
@@ -253,6 +276,10 @@ export async function salvarCamposCliente(corretoraIn: string, clienteId: string
       }
     }
     if (error) falha(error, 'cliente_corretora')
+    if (bloqueio) {
+      const { error: eGrupo } = await db.rpc('definir_grupo_corretagem', { p_corretora: corretora, p_cliente_id: clienteId, p_grupo: bloqueio.grupo, p_data: bloqueio.dia })
+      if (eGrupo) falha(eGrupo, 'definir_grupo_corretagem')
+    }
 
     // Lotes sem assessor da corretora (BTG) seguem o responsável: troca quem herdou o antigo
     if (responsavel && responsavel !== responsavelAntigo) {
@@ -393,6 +420,9 @@ export async function excluirClienteDaCorretora(corretoraIn: string, clienteId: 
     await passo(db.from('contas').delete().eq('corretora', corretora).eq('cliente_id', clienteId), 'contas')
     await passo(db.from('tarifas_cliente').delete().eq('corretora', corretora).eq('cliente_id', clienteId), 'tarifas_cliente')
     await passo(db.from('cliente_corretora').delete().eq('corretora', corretora).eq('cliente_id', clienteId), 'cliente_corretora')
+    // os dias de bloqueio do grupo de corretagem saem junto (S74; sem ela a tabela não existe)
+    const { error: eBloqueio } = await db.from('corretagem_bloqueios').delete().eq('corretora', corretora).eq('cliente_id', clienteId)
+    if (eBloqueio && !relacaoAusente(eBloqueio)) falha(eBloqueio, 'corretagem_bloqueios')
 
     // Ainda existe em outra corretora, ou tem consórcio ou seguro (S65: são do cliente, não da corretora, e
     // sairiam junto com o cadastro)? Senão, sai do cadastro básico também

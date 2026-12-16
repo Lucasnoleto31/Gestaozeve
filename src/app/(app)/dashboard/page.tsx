@@ -114,7 +114,7 @@ export default async function DashboardPage() {
   const momentoDe = new Map(porCorretora.map(x => [x.linha.corretora, x.momento]))
   const t = totaisDoEscritorio(comDados)
   const vs = `vs ${mesCurto(mesAnt)}`
-  const rotuloComparacao = t.parcial ? `vs mesmo ponto de ${mesCurto(mesAnt)}` : vs
+  const rotuloComparacao = t.mesmoPonto ? `vs mesmo ponto de ${mesCurto(mesAnt)}` : t.parcial ? `${vs} inteiro` : vs
   // a frase de abertura e, abaixo dela, onde o mês deve fechar e, quando a receita não acompanha os lotes, o rendimento por lote
   const frase = fraseDoMes(t, mes), fechamento = fraseDoFechamento(t, mes), rendimento = fraseDoRendimento(t, mes)
   const apoio = [fechamento, rendimento].filter(Boolean).join(' ')
@@ -212,9 +212,9 @@ export default async function DashboardPage() {
 
         <Panel className="max-md:order-2" title="Por corretora" subtitle={<>
           <span className="max-md:hidden">{t.parcial
-            ? <>{mesLongo(mes)} lado a lado: a comparação é com {mesCurto(mesAnt)} no mesmo ponto do mês<span className="hidden xl:inline">, e “fecha em” é a previsão no ritmo atual</span>.</>
+            ? <>{mesLongo(mes)} lado a lado: a comparação é com {mesCurto(mesAnt)} {t.mesmoPonto ? 'no mesmo número de dias com giro' : 'inteiro'}<span className="hidden xl:inline">, e “fecha em” é a previsão no ritmo atual</span>.</>
             : `${mesLongo(mes)} lado a lado, contra ${mesCurto(mesAnt)}.`}</span>
-          <span className="md:hidden">Contra {mesCurto(mesAnt)}{t.parcial && ', no mesmo ponto do mês'}.</span>
+          <span className="md:hidden">Contra {mesCurto(mesAnt)}{t.mesmoPonto ? ', no mesmo ponto do mês' : t.parcial && ' inteiro'}.</span>
         </>}>
           {/* No celular a tabela vira lista (DESIGN.md §8.6) e a linha abre o Painel da corretora: o nome, os lotes
               do mês com a variação, o incentivo ou o líquido e, à direita, a receita do giro com a variação.

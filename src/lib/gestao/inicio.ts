@@ -5,7 +5,7 @@
 // atenção. Aqui ficam as contas, em funções puras (testes em inicio.test.ts); quem lê o banco é a página.
 import { CORRETORA_LABEL, type Corretora } from '@/lib/corretoras'
 import { MESES_LONGOS } from '@/lib/format'
-import { projetarMes } from './projecao'
+import { noMesmoPonto, projetarMes } from './projecao'
 import { somarDias, somarMeses } from './meses'
 import type { GiroDiaRow, PainelKpis, PainelMensalRow } from './tipos'
 
@@ -16,10 +16,11 @@ export type LinhaInicio = {
   lotesDia: number                 // lotes do último dia lançado (0 quando ele não é do mês)
   mediaDia: number                 // média por dia com giro no mês
   parcial: boolean                 // mês em andamento, com dias úteis pela frente: vale a previsão
+  mesmoPonto: boolean              // a comparação é com o mês anterior no mesmo ponto (false: com ele inteiro)
   lotes: number
   // o giro por dia só enxerga clientes cadastrados: a comparação com o mês anterior usa esta base nos dois lados
   lotesComparavel: number
-  lotesMesmoPonto: number | null   // mês anterior até o mesmo ponto (o mês inteiro, quando este já fechou)
+  lotesMesmoPonto: number | null   // mês anterior no mesmo número de dias com giro (o mês inteiro, quando este já fechou)
   lotesPrevisto: number            // onde o mês deve fechar (= lotes fora do mês em andamento)
   lotesAnterior: number | null     // mês anterior inteiro
   receita: number                  // receita do giro: lotes × tarifa + zeragem
@@ -56,6 +57,7 @@ export function linhaDaCorretora(d: {
     lotesDia: ultima ? doMes.find(x => x.dia === ultima)?.lotes ?? 0 : 0,
     mediaDia: doMes.length ? doMes.reduce((s, x) => s + x.lotes, 0) / doMes.length : 0,
     parcial: proj.parcial,
+    mesmoPonto: noMesmoPonto(proj),
     lotes,
     lotesComparavel: proj.lotes.realizado,
     lotesMesmoPonto: semGiro ? null : proj.parcial ? proj.lotes.anteriorMesmoPonto : proj.lotes.anteriorTotal,
@@ -78,7 +80,7 @@ export function linhaDaCorretora(d: {
 }
 
 export type TotaisInicio = Pick<LinhaInicio,
-  'parcial' | 'lotes' | 'lotesComparavel' | 'lotesMesmoPonto' | 'lotesPrevisto' | 'lotesAnterior' | 'receita' | 'receitaComparavel' | 'receitaMesmoPonto' | 'receitaPrevista' | 'receitaAnterior'
+  'parcial' | 'mesmoPonto' | 'lotes' | 'lotesComparavel' | 'lotesMesmoPonto' | 'lotesPrevisto' | 'lotesAnterior' | 'receita' | 'receitaComparavel' | 'receitaMesmoPonto' | 'receitaPrevista' | 'receitaAnterior'
   | 'incentivo' | 'ativos' | 'ativosAnterior' | 'contasNovas' | 'emRisco' | 'nuncaGiraram' | 'pendencias'>
 
 // soma o que existe; null só quando nenhuma corretora tem o valor (corretora nova entra como crescimento)
@@ -88,7 +90,7 @@ const somaOuNull = (xs: (number | null)[]) => (xs.some(x => x != null) ? xs.redu
 export function totaisDoEscritorio(linhas: LinhaInicio[]): TotaisInicio {
   const soma = (f: (l: LinhaInicio) => number) => linhas.reduce((s, l) => s + f(l), 0)
   return {
-    parcial: linhas.some(l => l.parcial),
+    parcial: linhas.some(l => l.parcial), mesmoPonto: linhas.some(l => l.mesmoPonto),
     lotes: soma(l => l.lotes), lotesComparavel: soma(l => l.lotesComparavel), lotesMesmoPonto: somaOuNull(linhas.map(l => l.lotesMesmoPonto)), lotesPrevisto: soma(l => l.lotesPrevisto), lotesAnterior: somaOuNull(linhas.map(l => l.lotesAnterior)),
     receita: soma(l => l.receita), receitaComparavel: soma(l => l.receitaComparavel), receitaMesmoPonto: somaOuNull(linhas.map(l => l.receitaMesmoPonto)), receitaPrevista: soma(l => l.receitaPrevista),
     receitaAnterior: somaOuNull(linhas.map(l => l.receitaAnterior)), incentivo: soma(l => l.incentivo),
@@ -126,11 +128,12 @@ export function fraseDoMes(t: TotaisInicio, mes: string): string {
   if (t.lotes <= 0) return `Ainda não há lotes lançados em ${atual}.`
   const vLotes = variacaoPct(t.lotesComparavel, t.lotesMesmoPonto), vReceita = t.receita > 0 ? variacaoPct(t.receitaComparavel, t.receitaMesmoPonto) : null
   // "e" quando lotes e receita andam juntos, "mas" quando um sobe e o outro cai
-  const contra = (receita: string) => (vLotes == null ? '' : vReceita == null ? `${posicao(vLotes, anterior)} em lotes`
-    : `${posicao(vLotes, anterior)} em lotes${sentido(vLotes) * sentido(vReceita) < 0 ? ', mas' : ' e'} ${posicao(vReceita)} em ${receita}`)
+  const de = t.parcial && !t.mesmoPonto ? `${anterior} inteiro` : anterior
+  const contra = (receita: string) => (vLotes == null ? '' : vReceita == null ? `${posicao(vLotes, de)} em lotes`
+    : `${posicao(vLotes, de)} em lotes${sentido(vLotes) * sentido(vReceita) < 0 ? ', mas' : ' e'} ${posicao(vReceita)} em ${receita}`)
   if (!t.parcial) { const c = contra('receita'); return `${maiuscula(atual)} fechou com ${lotesEReceita(t.lotes, t.receita, 'receita do giro')}${c ? `: ${c}` : ''}.` }
   const c = contra('receita do giro')
-  return `${maiuscula(atual)} está ${c ? `${c}, no mesmo ponto do mês` : `com ${lotesEReceita(t.lotes, t.receita, 'receita do giro')} até agora`}.`
+  return `${maiuscula(atual)} está ${c ? `${c}${t.mesmoPonto ? ', no mesmo ponto do mês' : ''}` : `com ${lotesEReceita(t.lotes, t.receita, 'receita do giro')} até agora`}.`
 }
 
 // Onde o mês deve fechar, contra o mês anterior inteiro (só com o mês em andamento)
@@ -149,7 +152,7 @@ export function fraseDoRendimento(t: TotaisInicio, mes: string): string | null {
   if (Math.abs(agora - antes) / antes < 0.05) return null
   const brl = (v: number) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
   const anterior = nomeDoMes(somarMeses(mes, -1))
-  return `Cada lote rendeu em média ${brl(agora)} de receita, contra ${brl(antes)} ${t.parcial ? `no mesmo ponto de ${anterior}` : `em ${anterior}`}.`
+  return `Cada lote rendeu em média ${brl(agora)} de receita, contra ${brl(antes)} ${t.mesmoPonto ? `no mesmo ponto de ${anterior}` : `em ${anterior}`}.`
 }
 
 // Lotes por dia das corretoras nos últimos N dias corridos até `ate`, para o gráfico empilhado: uma linha

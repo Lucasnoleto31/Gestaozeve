@@ -33,9 +33,10 @@ describe('linhaDaCorretora', () => {
     expect(l).toMatchObject({ corretora: 'GENIAL', semDados: false, ultimaData: '2026-11-13', lotesDia: 1500, mediaDia: 1500, parcial: true, lotes: 15000, lotesComparavel: 15000, receita: 3750, receitaComparavel: 3750, incentivo: 800 })
   })
   it('compara com o mês anterior no mesmo ponto e projeta o fechamento na mesma proporção', () => {
-    // 10 de 21 dias úteis de novembro ≈ 48 % → 10 ou 11 dos 22 dias úteis de outubro
-    expect(l.lotesMesmoPonto).toBeGreaterThanOrEqual(10000)
-    expect(l.lotesMesmoPonto).toBeLessThanOrEqual(11000)
+    // 10 dias com giro em novembro contra os 10 primeiros de outubro
+    expect(l.mesmoPonto).toBe(true)
+    expect(l.lotesMesmoPonto).toBe(10000)
+    expect(l.receitaMesmoPonto).toBe(2500)
     expect(l.lotesAnterior).toBe(22000)
     expect(l.receitaAnterior).toBe(5500)
     expect(l.lotesPrevisto).toBeCloseTo(15000 * (21 / 10), -2)     // sem histórico suficiente: ritmo linear dos dias úteis
@@ -46,7 +47,12 @@ describe('linhaDaCorretora', () => {
   })
   it('mês fechado: sem previsão, compara com o mês anterior inteiro', () => {
     const f = linhaDaCorretora({ corretora: 'BTG', mes: '2026-10-01', hoje: '2026-11-16', kpis: kpis({ mes_ref: '2026-10-01', lotes_mes: 22000, receita_mes: 5500, ultima_data: '2026-11-13' }), giro: [...uteis('2026-09', 30, 500, 100), ...GIRO], mensal: [], liquido: 2600 })
-    expect(f).toMatchObject({ parcial: false, lotes: 22000, lotesPrevisto: 22000, lotesMesmoPonto: 11000, lotesAnterior: 11000, liquido: 2600, lotesDia: 0 })
+    expect(f).toMatchObject({ parcial: false, mesmoPonto: false, lotes: 22000, lotesPrevisto: 22000, lotesMesmoPonto: 11000, lotesAnterior: 11000, liquido: 2600, lotesDia: 0 })
+  })
+  it('mês em andamento com mais dias com giro que o anterior: compara com ele inteiro', () => {
+    // outubro com 9 dias com giro e novembro já com 10
+    const m = linhaDaCorretora({ corretora: 'BTG', mes: '2026-11-01', hoje: '2026-11-16', kpis: kpis({ lotes_mes: 15000, receita_mes: 3750 }), giro: [...uteis('2026-10', 13, 1000, 250), ...uteis('2026-11', 13, 1500, 375)], mensal: [] })
+    expect(m).toMatchObject({ parcial: true, mesmoPonto: false, lotesMesmoPonto: 9000, lotesAnterior: 9000 })
   })
   it('corretora sem cadastro nem lotes fica marcada como sem dados', () => {
     const v = linhaDaCorretora({ corretora: 'XP', mes: '2026-11-01', hoje: '2026-11-16', kpis: kpis({ clientes_levados: 0, ultima_data: null, ativos_mes: 0, em_risco: 0, migrados_sem_giro: 0, linhas_nao_cadastradas: 0 }), giro: [], mensal: [] })
@@ -56,7 +62,7 @@ describe('linhaDaCorretora', () => {
 })
 
 const linha = (x: Partial<LinhaInicio>): LinhaInicio => ({
-  corretora: 'GENIAL', semDados: false, ultimaData: '2026-11-13', lotesDia: 0, mediaDia: 0, parcial: true, lotes: 0, lotesComparavel: 0, lotesMesmoPonto: null, lotesPrevisto: 0, lotesAnterior: null,
+  corretora: 'GENIAL', semDados: false, ultimaData: '2026-11-13', lotesDia: 0, mediaDia: 0, parcial: true, mesmoPonto: true, lotes: 0, lotesComparavel: 0, lotesMesmoPonto: null, lotesPrevisto: 0, lotesAnterior: null,
   receita: 0, receitaComparavel: 0, receitaMesmoPonto: null, receitaPrevista: 0, receitaAnterior: null, incentivo: 0, liquido: null, ativos: 0, ativosAnterior: null, contasNovas: 0, emRisco: 0, nuncaGiraram: 0, pendencias: 0, ...x,
 })
 
@@ -69,6 +75,11 @@ describe('totaisDoEscritorio', () => {
     expect(t).toMatchObject({ parcial: true, lotes: 333624, lotesComparavel: 330306, lotesMesmoPonto: 277000, lotesPrevisto: 709867, lotesAnterior: 591830, receita: 65210, receitaMesmoPonto: 85000, receitaPrevista: 141592, receitaAnterior: 156881, incentivo: 15300, ativos: 214, ativosAnterior: 201, contasNovas: 40, emRisco: 181, nuncaGiraram: 1016, pendencias: 3091 })
     expect(totaisDoEscritorio([linha({}), linha({ corretora: 'BTG' })])).toMatchObject({ lotesMesmoPonto: null, lotesAnterior: null, receitaAnterior: null, ativosAnterior: null })
   })
+  it('o mesmo ponto vale enquanto alguma corretora em andamento comparar assim', () => {
+    const inteiro = linha({ corretora: 'BTG', mesmoPonto: false })
+    expect(totaisDoEscritorio([linha({}), inteiro]).mesmoPonto).toBe(true)
+    expect(totaisDoEscritorio([inteiro, linha({ parcial: false, mesmoPonto: false })])).toMatchObject({ parcial: true, mesmoPonto: false })
+  })
   it('lista os valores por corretora, sem as que não têm dados', () => {
     const ls = [linha({ lotes: 261318 }), linha({ corretora: 'BTG', lotes: 72306 }), linha({ corretora: 'XP', semDados: true })]
     expect(rotuloCorretoras(ls, l => l.lotes, n => n.toLocaleString('pt-BR'))).toBe('Genial 261.318 · BTG 72.306')
@@ -77,7 +88,7 @@ describe('totaisDoEscritorio', () => {
 
 describe('fraseDoMes', () => {
   const t = (x: Partial<TotaisInicio>): TotaisInicio => ({
-    parcial: true, lotes: 333624, lotesComparavel: 333624, lotesMesmoPonto: 379000, lotesPrevisto: 709867, lotesAnterior: 682939,
+    parcial: true, mesmoPonto: x.parcial ?? true, lotes: 333624, lotesComparavel: 333624, lotesMesmoPonto: 379000, lotesPrevisto: 709867, lotesAnterior: 682939,
     receita: 65210, receitaComparavel: 65210, receitaMesmoPonto: 89451, receitaPrevista: 141592, receitaAnterior: 179608, incentivo: 0,
     ativos: 0, ativosAnterior: null, contasNovas: 0, emRisco: 0, nuncaGiraram: 0, pendencias: 0, ...x,
   })
@@ -90,6 +101,11 @@ describe('fraseDoMes', () => {
     expect(fraseDoMes(t({ lotesMesmoPonto: 300000 }), '2026-11-01')).toBe('Novembro está 11 % acima de outubro em lotes, mas 27 % abaixo em receita do giro, no mesmo ponto do mês.')
     expect(fraseDoMes(t({ lotesMesmoPonto: 334000 }), '2026-11-01')).toContain('está no mesmo nível de outubro em lotes e 27 % abaixo em receita do giro')
     expect(fraseDoMes(t({ receitaMesmoPonto: 65000 }), '2026-11-01')).toContain('12 % abaixo de outubro em lotes e no mesmo nível em receita do giro')
+  })
+  it('com mais dias com giro que o mês anterior teve, a comparação é com ele inteiro e a frase diz', () => {
+    expect(fraseDoMes(t({ mesmoPonto: false }), '2026-11-01')).toBe('Novembro está 12 % abaixo de outubro inteiro em lotes e 27 % abaixo em receita do giro.')
+    expect(fraseDoMes(t({ mesmoPonto: false, ...semReceita }), '2026-11-01')).toBe('Novembro está 12 % abaixo de outubro inteiro em lotes.')
+    expect(fraseDoRendimento(t({ mesmoPonto: false, lotesMesmoPonto: 300000 }), '2026-11-01')).toBe('Cada lote rendeu em média R$ 0,20 de receita, contra R$ 0,30 em outubro.')
   })
   it('sem mês anterior para comparar diz só quanto girou e onde fecha', () => {
     const semAnterior = t({ lotesMesmoPonto: null, lotesAnterior: null, receitaMesmoPonto: null, receitaAnterior: null })

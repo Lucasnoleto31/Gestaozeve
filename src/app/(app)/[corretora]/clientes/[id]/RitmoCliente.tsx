@@ -117,8 +117,9 @@ function comoSePreve(p: PrevisaoDoMes, mesRef: MesRef): string {
 }
 
 // A célula da previsão, no mesmo desenho das do ritmo: o nome com a Dica e uma linha por janela ("no ritmo de 30 dias:
-// R$ X · ≈ N lotes"). Também é filha direta de um <dl>. Janela com menos de 5 dias úteis: traço.
-export function CelulaDaPrevisao({ previsao, mesRef, className }: { previsao: PrevisaoDoMes; mesRef: MesRef; className?: string }) {
+// R$ X · ≈ N lotes"). Também é filha direta de um <dl>. Janela com menos de 5 dias úteis: traço. Com o grupo de
+// corretagem bloqueado (S74), uma linha diz que a receita prevista depende do desbloqueio.
+export function CelulaDaPrevisao({ previsao, mesRef, bloqueado = false, className }: { previsao: PrevisaoDoMes; mesRef: MesRef; bloqueado?: boolean; className?: string }) {
   return (
     <div className={cn('min-w-0', className)}>
       <dt className="label">Previsão para {mesCurto(previsao.mes)}<Dica className="ml-1" texto={comoSePreve(previsao, mesRef)} /></dt>
@@ -132,6 +133,7 @@ export function CelulaDaPrevisao({ previsao, mesRef, className }: { previsao: Pr
           </dd>
         )
       })}
+      {bloqueado && <dd className="text-micro text-fg-muted">grupo bloqueado: a receita só conta depois do desbloqueio</dd>}
     </div>
   )
 }
@@ -139,13 +141,14 @@ export function CelulaDaPrevisao({ previsao, mesRef, className }: { previsao: Pr
 // No bloco "Agora" da ficha, dentro da grade do atendimento: as células do ritmo e a da previsão. Só no computador: no
 // celular as mesmas células ficam na aba Giro. `extrato` = o extrato que a ficha já leu (sem lançamento nele, nem vai
 // ao banco); `mensal` = o Mês a mês que a ficha já leu (a receita e os lotes do mês fechado, no BTG).
-export async function RitmoNoAgora({ corretora, clienteId, mesRef, extrato, mensal, migracao, hrefGrafico }: {
+export async function RitmoNoAgora({ corretora, clienteId, mesRef, extrato, mensal, migracao, bloqueado, hrefGrafico }: {
   corretora: Corretora
   clienteId: string
   mesRef: MesRef
   extrato: { data: string }[]
   mensal: FechamentoDaPrevisao['mensal']
   migracao: string | null
+  bloqueado: boolean                // o grupo de corretagem está bloqueado agora (S74)
   hrefGrafico: string
 }) {
   const [recente, bov, fechamento] = await Promise.all([
@@ -161,7 +164,7 @@ export async function RitmoNoAgora({ corretora, clienteId, mesRef, extrato, mens
   return (
     <>
       <CelulasDoRitmo ritmo={ritmo} hrefGrafico={hrefGrafico} className="max-md:hidden" />
-      {previsao && <CelulaDaPrevisao previsao={previsao} mesRef={mesRef} className="max-md:hidden" />}
+      {previsao && <CelulaDaPrevisao previsao={previsao} mesRef={mesRef} bloqueado={bloqueado} className="max-md:hidden" />}
     </>
   )
 }

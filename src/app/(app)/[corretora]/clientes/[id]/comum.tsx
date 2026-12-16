@@ -3,8 +3,9 @@ import Link from 'next/link'
 import { AlertTriangle, Check, Info } from 'lucide-react'
 import type { clienteFicha } from '@/lib/gestao/consultas'
 import type { LeadDoCliente } from '@/lib/gestao/consultasFicha'
+import { bloqueioAberto } from '@/lib/gestao/bloqueio'
 import { Panel } from '@/components/ui/Panel'
-import { StatusLeadBadge, TRACO, dataPt } from '@/components/gestao/Celulas'
+import { StatusLeadBadge, TRACO, dataCurta, dataPt } from '@/components/gestao/Celulas'
 import { cn } from '@/lib/utils'
 import { MostrarMais } from '@/components/ui/MostrarMais'
 
@@ -15,8 +16,9 @@ const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb']
 export const diaDaSemana = (iso: string) => DIAS[new Date(iso + 'T12:00:00').getDay()]
 
 // O que está completo e o que falta no cadastro: os avisos (warn) são as pendências de verdade
-export function pendenciasDaFicha({ resumo, cadastro, contas }: Ficha): Pendencia[] {
+export function pendenciasDaFicha({ resumo, cadastro, contas, bloqueios }: Ficha): Pendencia[] {
   if (!cadastro) return []
+  const bloqueio = bloqueioAberto(bloqueios ?? [])
   const assessores = new Set(contas.map(c => c.assessor_nome ?? ''))
   // alertas da lista que já têm uma linha própria aqui
   const jaListados = new Set(['sem CPF/CNPJ', 'sem telefone', 'sem data de entrada', 'migrado sem data', 'fora do grupo de corretagem', 'grupo de corretagem bloqueado'])
@@ -28,7 +30,7 @@ export function pendenciasDaFicha({ resumo, cadastro, contas }: Ficha): Pendenci
     {
       estado: resumo?.grupo_corretagem === 'Vinculado' ? 'ok' : resumo?.grupo_corretagem ? 'warn' : 'info',
       texto: resumo?.grupo_corretagem === 'Vinculado' ? 'Vinculado ao grupo de corretagem'
-        : resumo?.grupo_corretagem === 'Bloqueado' ? 'Grupo de corretagem bloqueado pelo banco: pedir o desbloqueio'
+        : resumo?.grupo_corretagem === 'Bloqueado' ? `Grupo de corretagem bloqueado pelo banco${bloqueio ? `, sem receita desde ${dataCurta(bloqueio.desde)}` : ''}: pedir o desbloqueio`
         : resumo?.grupo_corretagem === 'Não vinculado' ? 'Fora do grupo de corretagem' : 'Grupo de corretagem não informado (campo manual)',
     },
     ...(assessores.size > 1 ? [{ estado: 'info' as const, texto: `Contas com assessores diferentes: ${[...assessores].filter(Boolean).join(', ')}` }] : []),

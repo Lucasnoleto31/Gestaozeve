@@ -34,6 +34,7 @@ import Link from 'next/link'
 import type { Contexto } from '@/lib/gestao/pagina'
 import { CORRETORA_LABEL, temListaPropria } from '@/lib/corretoras'
 import { diasOperadosNoMes, fatias, type Fatia, type GiroPorDia } from '@/lib/gestao/fichaCliente'
+import { bloqueioAberto } from '@/lib/gestao/bloqueio'
 import { ROTULO_DIA_SEM_LOTE, diasSemCorretagem, diasSemLote, fechamentoDaPrevisao, porFamilia, ritmoDoCliente } from '@/lib/gestao/fichaGiro'
 import { assessoresDeZeragemFixa, giroDaFicha } from '@/lib/gestao/consultasFichaGiro'
 import { bovespaDaPrevisao } from '@/lib/gestao/consultasAcoesDaFicha'
@@ -182,7 +183,8 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
   // Os dias com lote e sem corretagem (só com as duas leituras: sem saber quem tem zeragem fixa, nenhum dia é
   // marcado). Pelo cadastro, o destaque leva a Contas e tarifas; por ajuste, a linha diz onde a corretagem foi
   // zerada: no fechamento, quando o mês do dia está fechado, ou à mão.
-  const semCorretagem = recente && zeragemFixa ? diasSemCorretagem(recente.lotes, zeragemFixa) : null
+  // E o dia com o grupo de corretagem bloqueado (S74) diz isso: nele a receita não conta.
+  const semCorretagem = recente && zeragemFixa ? diasSemCorretagem(recente.lotes, zeragemFixa, ficha.bloqueios ?? []) : null
   const qs = new URLSearchParams()
   if (ctx.mesEscolhido) qs.set('mes', mesRef.slice(0, 7))
   qs.set('aba', 'contas')
@@ -234,10 +236,12 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
                   {marca && !d.receita ? null : r0(d.receita)}
                   {marca === 'tarifa' && <Link href={hrefContas} title="Todos os lotes do dia saíram com corretagem zero pelo cadastro. Ver Contas e tarifas." className={cn('link text-label text-warn max-md:hidden', !!d.receita && 'block')}>sem corretagem</Link>}
                   {marca === 'ajuste' && <span title="A corretagem dos lotes deste dia foi zerada por ajuste da operação: não é falta de tarifa no cadastro." className={cn('text-label text-fg-muted max-md:hidden', !!d.receita && 'block')}>zerada {ondeZerou(d.dia)}</span>}
+                  {marca === 'bloqueio' && <span title="O grupo de corretagem do cliente estava bloqueado neste dia: a corretagem e a zeragem não contam." className={cn('text-label text-fg-muted max-md:hidden', !!d.receita && 'block')}>grupo bloqueado</span>}
                 </td>
                 {soFora && <td className="cel-sub md:hidden">{ROTULO_DIA_SEM_LOTE[soFora]}</td>}
                 {marca === 'tarifa' && <td className="cel-sub md:hidden"><span className="font-medium text-warn">sem corretagem</span> <Link href={hrefContas} className="link whitespace-nowrap after:absolute after:-inset-3">ver tarifas</Link></td>}
                 {marca === 'ajuste' && <td className="cel-sub md:hidden">corretagem zerada {ondeZerou(d.dia)}</td>}
+                {marca === 'bloqueio' && <td className="cel-sub md:hidden">grupo bloqueado</td>}
               </tr>
             )
           })}
@@ -343,7 +347,7 @@ export async function AbaGiro({ ctx, ficha, giro, bovespa }: { ctx: Contexto; fi
             subtitle={<span className="max-md:hidden">{`De ${dataCurta(janelaDoGrafico.inicio)} a ${dataCurta(janelaDoGrafico.fim)} · barras = lotes do dia · linha = média móvel de ${MEDIA_MOVEL} dias.`}</span>}>
             <dl className="mb-4 grid grid-cols-2 gap-x-3 text-dense md:hidden">
               <CelulasDoRitmo ritmo={ritmo} />
-              {previsao && <CelulaDaPrevisao previsao={previsao} mesRef={mesRef} className="col-span-2 mt-4" />}
+              {previsao && <CelulaDaPrevisao previsao={previsao} mesRef={mesRef} bloqueado={!!bloqueioAberto(ficha.bloqueios ?? [])} className="col-span-2 mt-4" />}
             </dl>
             <GraficoSeries
               dados={serieDoRitmo.map(d => ({ label: `${d.dia.slice(8, 10)}/${d.dia.slice(5, 7)}`, lotes: d.lotes, mm: Math.round(d.mm) }))}

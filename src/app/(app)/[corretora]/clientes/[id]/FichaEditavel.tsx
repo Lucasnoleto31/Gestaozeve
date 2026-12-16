@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { startTransition, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Pencil, Plus, X } from 'lucide-react'
@@ -17,6 +17,8 @@ import { ParceirosDoCliente, estadoDosParceiros, parceirosMudaram, parceirosPara
 import { salvarCadastroCliente, salvarCamposCliente, salvarContasCliente, unificarClientes } from '@/lib/gestao/acoes'
 import { CORRETORA_LABEL, CORRETORA_SLUG, isCorretora, temListaPropria, termosDaCorretora, type Corretora } from '@/lib/corretoras'
 import { GRUPOS_CORRETAGEM, type ClienteCadastro, type ClienteDuplicado, type GrupoCorretagem } from '@/lib/gestao/tipos'
+import { BLOQUEADO, inicioSugerido, type Bloqueio } from '@/lib/gestao/bloqueio'
+import { dataPt } from '@/components/gestao/Celulas'
 
 type Manuais = { data_entrada: string | null; parceiro: string | null; observacoes: string | null; motivo_recusa: string | null; grupo_corretagem: GrupoCorretagem | null }
 // Status manual (vazio = automático), responsável interno, assessor informado à mão, data de migração manual
@@ -25,8 +27,11 @@ type Manual = { status: string | null; responsavel: string | null; assessor: str
 
 // A lista de parceiros do cliente (S61): o que está gravado, quem pode entrar e o mês corrente (do servidor)
 export type ParceirosDaFicha = { linhas: ParceiroDoCliente[]; opcoes: string[]; disponivel: boolean; mesCorrente: string }
+// Cliente com o grupo de corretagem bloqueado não conta receita (S74): o bloqueio aberto, o primeiro dia que ainda pode
+// ser mexido (mês fechado não muda) e hoje, do servidor
+export type BloqueioDaFicha = { aberto: Bloqueio | null; limite: string | null; hoje: string }
 
-export function FichaEditavel({ corretora, clienteId, admin, cadastro, manuais, manual, contas: contasIniciais, responsaveis, atendentes, assessores, statusAutomatico, temConta, abrirInicial = false, opcoesOrigem = OPCOES_ORIGEM_VAZIAS, parceiros }: {
+export function FichaEditavel({ corretora, clienteId, admin, cadastro, manuais, manual, contas: contasIniciais, responsaveis, atendentes, assessores, statusAutomatico, temConta, abrirInicial = false, opcoesOrigem = OPCOES_ORIGEM_VAZIAS, parceiros, bloqueio }: {
   corretora: Corretora
   clienteId: string
   admin: boolean
@@ -42,6 +47,7 @@ export function FichaEditavel({ corretora, clienteId, admin, cadastro, manuais, 
   abrirInicial?: boolean            // abre já editando (link "editar" da lista, ?editar=1)
   opcoesOrigem?: OpcoesOrigem       // parceiros e origens em uso: o parceiro é escolhido em lista, não digitado
   parceiros?: ParceirosDaFicha      // vários parceiros no mesmo cliente, cada um com o seu percentual
+  bloqueio?: BloqueioDaFicha | null // os dias sem receita por bloqueio do grupo; null = a S74 ainda não rodou
 }) {
   const router = useRouter()
   const { avisar } = useToast()
@@ -55,7 +61,6 @@ export function FichaEditavel({ corretora, clienteId, admin, cadastro, manuais, 
   const [unificando, setUnificando] = useState(false)
   const [m, setM] = useState({
     data_entrada: manuais.data_entrada ?? '', parceiro: manuais.parceiro ?? '', observacoes: manuais.observacoes ?? '', motivo_recusa: manuais.motivo_recusa ?? '',
-    grupo_corretagem: (manuais.grupo_corretagem ?? '') as string,
     status: manual.status ?? '', responsavel: manual.responsavel ?? '', assessor: manual.assessor ?? '', data_migracao: manual.data_migracao ?? '',
     ativador: manual.ativador ?? '',
   })
@@ -63,6 +68,23 @@ export function FichaEditavel({ corretora, clienteId, admin, cadastro, manuais, 
   const [contas, setContas] = useState<string[]>(contasIniciais.map(x => x.conta))
   const [lista, setLista] = useState(() => estadoDosParceiros(parceiros?.linhas ?? []))
   const chaveContas = (xs: string[]) => [...new Set(xs.map(x => x.replace(/\D/g, '')).filter(Boolean))].sort().join(',')
+  // O que a pessoa mudou no grupo de corretagem nesta edição: ele e o dia que vai junto (ao marcar Bloqueado, desde quando
+  // não há receita; ao sair dele, quando ela volta a contar). null = não mexeu: vale o que está gravado. Como o grupo mexe
+  // na receita, ele só é enviado quando muda aqui: salvar outro campo numa ficha aberta há mais tempo não pode desfazer,
+  // sem ninguém ver, o bloqueio que outra pessoa marcou
+  const [troca, setTroca] = useState<{ grupo: string; desde: string | null; volta: string | null } | null>(null)
+  const grupoGravado: string = manuais.grupo_corretagem ?? ''
+  const grupo = troca?.grupo ?? grupoGravado
+  const mudarGrupo = (x: { grupo?: string; desde?: string; volta?: string }) => setTroca(t => ({ grupo, desde: null, volta: null, ...t, ...x }))
+  const bloqueado = grupo === BLOQUEADO
+  // sem data escolhida, vale a gravada ou a sugestão (que acompanha a data de migração)
+  const semReceitaDesde = bloqueio ? troca?.desde ?? bloqueio.aberto?.desde ?? inicioSugerido(m.data_migracao || null, bloqueio.limite, bloqueio.hoje) : ''
+  const voltaEm = troca?.volta ?? bloqueio?.hoje ?? ''
+  const saindo = !!bloqueio?.aberto && !bloqueado
+  // bloqueio que começou num mês já fechado: o primeiro dia não muda mais
+  const diaFixo = !!bloqueio?.aberto && !!bloqueio.limite && bloqueio.aberto.desde < bloqueio.limite
+  // quem já está Bloqueado sem o dia gravado ganha o dia ao salvar a ficha
+  const mudouGrupo = grupo !== grupoGravado || (!!bloqueio && bloqueado && semReceitaDesde !== bloqueio.aberto?.desde)
   const opcoesResponsavel = [...new Set([...responsaveis, ...(manual.responsavel ? [manual.responsavel] : [])])]
   const opcoesAssessor = [...new Set([...assessores, ...(manual.assessor ? [manual.assessor] : [])])]
   const opcoesAtendente = [...new Set([...atendentes, ...(manual.ativador ? [manual.ativador] : [])])]
@@ -71,6 +93,13 @@ export function FichaEditavel({ corretora, clienteId, admin, cadastro, manuais, 
   const fechar = () => {
     setAberto(false)
     if (abrirInicial) router.replace(window.location.pathname)
+  }
+  // cancelar não deixa um grupo trocado à espera do próximo Salvar
+  const cancelar = () => { setTroca(null); setErro(null); fechar() }
+  // a troca do grupo sai junto com a chegada da página nova: até lá, reabrir o formulário mostra o que foi salvo
+  const concluir = () => {
+    fechar()
+    startTransition(() => { setTroca(null); router.refresh() })
   }
 
   const cadastro_ = () => ({ nome: c.nome, documento: c.documento || null, telefone: c.telefone || null, email: c.email || null })
@@ -85,15 +114,14 @@ export function FichaEditavel({ corretora, clienteId, admin, cadastro, manuais, 
     const r2 = await salvarCadastroCliente(clienteId, cadastro_())
     setUnificando(false)
     if (!r2.ok) { setErro(r2.erro); return }
-    fechar()
-    router.refresh()
+    concluir()
   }
 
   const salvar = async () => {
     setSalvando(true); setErro(null); setDuplicado(null)
     const r1 = await salvarCamposCliente(corretora, clienteId, {
       data_entrada: m.data_entrada || null, parceiro: m.parceiro, observacoes: m.observacoes, motivo_recusa: m.motivo_recusa,
-      grupo_corretagem: m.grupo_corretagem || null,
+      ...(mudouGrupo ? { grupo_corretagem: grupo || null, grupo_dia: bloqueio ? (bloqueado ? semReceitaDesde : saindo ? voltaEm : null) : null } : {}),
       status: m.status || null, responsavel: m.responsavel || null, data_migracao: m.data_migracao || null,
       ativador: m.ativador || null,
       ...(listaPropria ? {} : { assessor: m.assessor || null }),
@@ -112,15 +140,14 @@ export function FichaEditavel({ corretora, clienteId, admin, cadastro, manuais, 
       if (!r2.ok) { setErro(r2.erro); setDuplicado('duplicado' in r2 ? r2.duplicado : null); setSalvando(false); return }
     }
     setSalvando(false)
-    fechar()
-    router.refresh()
+    concluir()
   }
 
   return (
     <>
       <Button variant="secondary" size="sm" className="max-md:h-11" onClick={() => setAberto(true)}><Pencil className="h-3.5 w-3.5" />Editar</Button>
-      <Modal open={aberto} onClose={fechar} title="Editar cliente" subtitle="Status, responsável e campos manuais do controle (e, para o administrador, o cadastro básico)." size="lg"
-        footer={<><Button variant="secondary" onClick={fechar}>Cancelar</Button><Button onClick={salvar} loading={salvando}>Salvar</Button></>}>
+      <Modal open={aberto} onClose={cancelar} title="Editar cliente" subtitle="Status, responsável e campos manuais do controle (e, para o administrador, o cadastro básico)." size="lg"
+        footer={<><Button variant="secondary" onClick={cancelar}>Cancelar</Button><Button onClick={salvar} loading={salvando}>Salvar</Button></>}>
         <div className="space-y-4">
           {erro && (
             <Alert tone="danger">
@@ -161,11 +188,21 @@ export function FichaEditavel({ corretora, clienteId, admin, cadastro, manuais, 
             <Input label="Data de migração" type="date" value={m.data_migracao} onChange={e => setM({ ...m, data_migracao: e.target.value })} hint="Só conta com status Migrado" />
             <Input label="Data de entrada" type="date" value={m.data_entrada} onChange={e => setM({ ...m, data_entrada: e.target.value })} hint="Quando o cliente foi levado para a corretora" />
             <SelectOrigem label="Parceiro / origem" valor={m.parceiro} onChange={v => setM(x => ({ ...x, parceiro: v }))} opcoes={opcoesOrigem} vazio="Sem parceiro" />
-            <Select label="Grupo de corretagem" value={m.grupo_corretagem} onChange={e => setM({ ...m, grupo_corretagem: e.target.value })}
-              hint={m.grupo_corretagem === 'Bloqueado' ? 'O banco travou a alteração do grupo por um período: pedir o desbloqueio para colocar no grupo certo' : `O cliente está no grupo de corretagem certo na ${CORRETORA_LABEL[corretora]}?`}>
+            <Select label="Grupo de corretagem" value={grupo} onChange={e => mudarGrupo({ grupo: e.target.value })}
+              hint={bloqueado ? 'O banco travou a alteração do grupo por um período: pedir o desbloqueio para colocar no grupo certo' : `O cliente está no grupo de corretagem certo na ${CORRETORA_LABEL[corretora]}?`}>
               <option value="">Não informado</option>
               {GRUPOS_CORRETAGEM.map(g => <option key={g} value={g}>{g}</option>)}
             </Select>
+            {bloqueio && bloqueado && (
+              <Input label="Sem receita desde" type="date" value={semReceitaDesde} min={bloqueio.limite ?? undefined} max={bloqueio.hoje} disabled={diaFixo}
+                onChange={e => mudarGrupo({ desde: e.target.value })}
+                hint={diaFixo ? 'Começou num mês já fechado: este dia não muda mais' : 'Deste dia em diante a corretagem e a zeragem dele não contam; os lotes contam'} />
+            )}
+            {bloqueio?.aberto && saindo && (
+              <Input label="Receita volta a contar em" type="date" value={voltaEm} min={bloqueio.limite ?? undefined}
+                onChange={e => mudarGrupo({ volta: e.target.value })}
+                hint={`De ${dataPt(bloqueio.aberto.desde)} até a véspera segue sem receita. Se o bloqueio foi engano, use ${dataPt(bloqueio.aberto.desde)}`} />
+            )}
             <Input label="Motivo da recusa" value={m.motivo_recusa} onChange={e => setM({ ...m, motivo_recusa: e.target.value })} />
             <Field label="Observações" className="sm:col-span-2">
               <textarea rows={3} value={m.observacoes} onChange={e => setM({ ...m, observacoes: e.target.value })} />

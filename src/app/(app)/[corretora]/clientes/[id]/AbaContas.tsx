@@ -6,6 +6,7 @@ import type { CSSProperties } from 'react'
 import { ChevronRight } from 'lucide-react'
 import type { Contexto } from '@/lib/gestao/pagina'
 import { mesCurto } from '@/lib/gestao/meses'
+import { bloqueioAberto } from '@/lib/gestao/bloqueio'
 import { fmtNum } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Panel } from '@/components/ui/Panel'
@@ -22,6 +23,7 @@ const CONTA_PRINCIPAL = 'A conta principal representa o cliente nas contagens; l
 export function AbaContas({ ctx, id, ficha, admin }: { ctx: Contexto; id: string; ficha: Ficha; admin: boolean }) {
   const { corretora, mesRef } = ctx
   const { resumo, contas, tarifas } = ficha
+  const bloqueado = !!bloqueioAberto(ficha.bloqueios ?? [])
   const mes = mesCurto(mesRef)
   // quanto o cliente pagou por lote no mês, com a zeragem dentro (vinha no cartão "Tarifa vigente" do Resumo)
   const zeragemMes = resumo?.receita_zeragem_mes ?? 0
@@ -94,7 +96,10 @@ export function AbaContas({ ctx, id, ficha, admin }: { ctx: Contexto; id: string
 
       <div className="min-w-0">
         <TarifasCliente corretora={corretora} clienteId={id} tarifas={tarifas} admin={admin} tarifaAtual={resumo?.tarifa ?? 0}
-          nota={efetiva != null && zeragemMes > 0 ? `Em ${mes}, com a zeragem, pagou R$ ${n2(efetiva)} por lote.` : null} />
+          nota={[
+            bloqueado ? 'Com o grupo de corretagem bloqueado, ela só volta a contar no desbloqueio.' : null,
+            efetiva != null && zeragemMes > 0 ? `Em ${mes}, com a zeragem, pagou R$ ${n2(efetiva)} por lote.` : null,
+          ].filter(Boolean).join(' ') || null} />
       </div>
     </div>
   )

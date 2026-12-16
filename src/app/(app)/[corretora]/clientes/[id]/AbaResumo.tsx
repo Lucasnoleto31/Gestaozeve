@@ -13,6 +13,7 @@ import type { LeadDoCliente } from '@/lib/gestao/consultasFicha'
 import type { GiroPorDia } from '@/lib/gestao/fichaCliente'
 import type { BovespaDaFicha } from '@/lib/gestao/receitaBovespa'
 import { variacaoMensal } from '@/lib/gestao/projecao'
+import { bloqueioNoMes } from '@/lib/gestao/bloqueio'
 import { janelaMeses, mesAtual, mesCurto, somarMeses } from '@/lib/gestao/meses'
 import type { ClienteContato, ClienteContexto } from '@/lib/gestao/tipos'
 import { fmtNum, fmtPct } from '@/lib/format'
@@ -78,6 +79,7 @@ export function AbaResumo({ ctx, id, ficha, contexto360, leads, contatos, giro, 
   const receitaAnt = receitaAntLotes == null && !(bovAnt > 0) ? null : (receitaAntLotes ?? 0) + bovAnt
   const apoioLotes = [resumo?.lotes_media_3m ? `média de 3 meses ${n0(Math.round(resumo.lotes_media_3m))}` : null, resumo?.zerados_mes ? `${n0(resumo.zerados_mes)} zerados` : null].filter(Boolean).join(' · ')
   const apoioReceita = [
+    bloqueioNoMes(ficha.bloqueios ?? [], mesRef),
     receitaTotalMes && resumo?.receita_mes ? `${fmtPct((resumo.receita_mes / receitaTotalMes) * 100)} da receita do mês` : null,
     bovMes > 0 ? `${rCurto(bovMes)} de Bovespa` : null,
     zeragemMes ? `${rCurto(zeragemMes)} de zeragem` : null,

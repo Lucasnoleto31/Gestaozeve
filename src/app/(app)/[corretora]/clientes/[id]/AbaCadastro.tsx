@@ -11,6 +11,7 @@ import { fmtNum } from '@/lib/format'
 import { Panel } from '@/components/ui/Panel'
 import { Dica } from '@/components/ui/Dica'
 import { TRACO, dataPt, rCurto } from '@/components/gestao/Celulas'
+import { bloqueioAberto } from '@/lib/gestao/bloqueio'
 import { ExcluirClienteButton } from '../ExcluirClienteButton'
 import { Copiar } from './Copiar'
 import { EtapasDaFicha } from './EtapasDaFicha'
@@ -33,6 +34,7 @@ export function AbaCadastro({ ctx, id, ficha, pendencias, divisao = '', admin, h
 }) {
   const { corretora, base } = ctx
   const { resumo, cadastro, contas } = ficha
+  const bloqueio = bloqueioAberto(ficha.bloqueios ?? [])
   if (!cadastro) return null
   const avisos = pendencias.filter(p => p.estado === 'warn').length
 
@@ -76,7 +78,7 @@ export function AbaCadastro({ ctx, id, ficha, pendencias, divisao = '', admin, h
           {resumo?.ativador && (
             <SoNoCelular rotulo={<span className="flex items-center gap-1.5">Campanha de ativação<Dica texto="Atendente da campanha de ativação; não mexe no responsável nem na comissão" /></span>}>{resumo.ativador}</SoNoCelular>
           )}
-          <dt className="text-fg-subtle">Grupo de corretagem</dt><dd className={resumo?.grupo_corretagem === 'Bloqueado' ? 'text-loss' : resumo?.grupo_corretagem === 'Não vinculado' ? 'text-warn' : undefined}>{resumo?.grupo_corretagem ?? 'Não informado'}</dd>
+          <dt className="text-fg-subtle">Grupo de corretagem</dt><dd className={resumo?.grupo_corretagem === 'Bloqueado' ? 'text-loss' : resumo?.grupo_corretagem === 'Não vinculado' ? 'text-warn' : undefined}>{resumo?.grupo_corretagem ?? 'Não informado'}{bloqueio && <span className="text-fg-subtle"> · sem receita desde {dataPt(bloqueio.desde)}</span>}</dd>
         </dl>
         {(resumo?.observacoes || resumo?.motivo_recusa) && (
           <div className="mt-4 space-y-2 border-t border-line pt-3 text-dense">

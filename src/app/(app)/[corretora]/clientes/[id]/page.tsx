@@ -28,6 +28,8 @@ import { FichaEditavel } from './FichaEditavel'
 import { opcoesOrigem as lerOpcoesOrigem } from '@/lib/gestao/consultasOrigens'
 import { parceirosDeParticipacao, parceirosDoCliente } from '@/lib/gestao/consultasParceirosCliente'
 import { resumoDaLista } from '@/lib/gestao/parceirosCliente'
+import { fechamentoDoCliente } from '@/lib/gestao/consultasFechamento'
+import { bloqueioAberto, primeiroDiaAberto } from '@/lib/gestao/bloqueio'
 import { Copiar } from './Copiar'
 import { RitmoNoAgora } from './RitmoCliente'
 import { AbaResumo } from './AbaResumo'
@@ -74,7 +76,7 @@ export default async function ConsultaClientePage({ params, searchParams }: { pa
   if (!id) notFound()
   const { corretora, mesRef, base } = ctx
   const aba = ABAS.some(a => a.valor === ctx.q.aba) ? ctx.q.aba : 'resumo'
-  const [profile, ficha, responsaveis, assessoresTodos, contatos, opcoesOrigem, listaParceiros, opcoesParceiros, outras, contexto360, leads, bov] = await Promise.all([
+  const [profile, ficha, responsaveis, assessoresTodos, contatos, opcoesOrigem, listaParceiros, opcoesParceiros, outras, contexto360, leads, bov, fechamento] = await Promise.all([
     getProfile(), clienteFicha(corretora, id, mesRef), responsaveisAtivos(), assessoresPorCorretora(), clienteContatos(corretora, id), lerOpcoesOrigem(),
     // vários parceiros no mesmo cliente, cada um com o seu percentual (S61)
     parceirosDoCliente(corretora, id), parceirosDeParticipacao(corretora),
@@ -84,6 +86,8 @@ export default async function ConsultaClientePage({ params, searchParams }: { pa
     aba === 'resumo' ? leadsDoCliente(id) : null,
     // Bovespa (S67), só nas abas Resumo e Giro (a aba Contas continua com a receita dos lotes de cada conta)
     aba === 'resumo' || aba === 'giro' ? bovespaDaCorretora(corretora) : null,
+    // os meses fechados: no Editar, o dia do bloqueio do grupo de corretagem não entra neles (S74)
+    fechamentoDoCliente(corretora, id),
   ])
   const { resumo, cadastro, contas, extrato } = ficha
   if (!cadastro) notFound()
@@ -213,6 +217,7 @@ export default async function ConsultaClientePage({ params, searchParams }: { pa
                   temConta={(resumo?.n_contas ?? 0) > 0}
                   opcoesOrigem={opcoesOrigem}
                   parceiros={{ linhas: listaParceiros.linhas, opcoes: opcoesParceiros, disponivel: listaParceiros.disponivel, mesCorrente: mesAtual() }}
+                  bloqueio={ficha.bloqueios && { aberto: bloqueioAberto(ficha.bloqueios), limite: primeiroDiaAberto(fechamento?.fechados ?? []), hoje }}
                   contas={contas.filter(x => (x.status as string) !== 'Não cadastrada').map(x => ({ id: x.conta_id, conta: x.conta }))}
                   abrirInicial={ctx.q.editar === '1'}
                 />
@@ -269,7 +274,7 @@ export default async function ConsultaClientePage({ params, searchParams }: { pa
                     </p>
                   </div>
                   {/* só no computador: lotes por dia útil em 30 e 90 dias (no celular ficam na aba Giro, com o gráfico) */}
-                  <RitmoNoAgora corretora={corretora} clienteId={id} mesRef={mesRef} extrato={extrato} mensal={ficha.mensal} migracao={resumo?.data_migracao ?? null} hrefGrafico={`${hrefAba('giro')}#ritmo`} />
+                  <RitmoNoAgora corretora={corretora} clienteId={id} mesRef={mesRef} extrato={extrato} mensal={ficha.mensal} migracao={resumo?.data_migracao ?? null} bloqueado={!!bloqueioAberto(ficha.bloqueios ?? [])} hrefGrafico={`${hrefAba('giro')}#ritmo`} />
                 </dl>
               </div>
               {/* celular: uma linha por corretora, inteira como link para a ficha de lá (os lotes e o último giro estão nela) */}

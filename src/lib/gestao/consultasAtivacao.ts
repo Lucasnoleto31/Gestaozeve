@@ -416,12 +416,11 @@ async function lerEventosDeComissao(db: Admin, pessoa: string, corretora: Corret
 
 // Todos os eventos (abertura, ativação e reativação) da pessoa na corretora, em toda a história. Também é
 // da trava da troca: leitura sem tolerância, como pessoasDaComissao.
-// S75: sem os clientes tirados da comissão da pessoa (Comissões › Extrato), que já não rendem nada a ela; a trava
-// não os protege. Sem a S75, nenhum sai; se a lista não puder ser lida, o erro sobe e a troca não acontece.
+// S75: a trava protege também os clientes tirados da comissão da pessoa: a troca apagaria os eventos da campanha
+// dela, e "Volta a contar" não os traria de volta.
 export async function eventosDeComissaoDe(pessoa: string, corretora: Corretora): Promise<EventoDeComissao[]> {
   const { db } = await equipe()
-  const [eventos, naoConta] = await Promise.all([lerEventosDeComissao(db, pessoa, corretora, true), lerNaoContam(db)])
-  return separarNaoContam(eventos, naoConta.marcas).contam
+  return lerEventosDeComissao(db, pessoa, corretora, true)
 }
 
 // Desde quando quem está no campo "Campanha de ativação" do cliente está nele (cliente_corretora.ativador_desde);
@@ -440,12 +439,12 @@ export async function entradaDoResponsavel(corretora: Corretora, clienteId: stri
 async function ativadosDoMes(db: Admin, corretora: Corretora, mes: MesRef, mesPadrao: MesRef, completo: boolean): Promise<{ linhas: LinhaAtivado[]; semS64: boolean; pessoas: string[]; ateOGiro: DiasDosAtivados }> {
   const fim = somarMeses(mes, 1)
   // S75: a conta tirada da comissão de uma pessoa deixa de mostrar o evento dela na coluna Comissão (e no filtro
-  // "Com evento de comissão"); a de outra pessoa no mesmo cliente continua
+  // "Com evento de comissão") nos meses do modelo dela; a de outra pessoa no mesmo cliente continua
   const comissoesDoMes = async (): Promise<{ pessoas: string[]; eventos: EventoDeComissao[] }> => {
     const [pessoas, naoConta] = await Promise.all([lerPessoasDaComissao(db), lerNaoContam(db)])
     const porPessoa = await Promise.all(pessoas.map(p => lerEventosDeComissao(db, p, corretora)))
     const doMes = porPessoa.flat().filter(e => (e.tipo === 'ativacao' || e.tipo === 'reativacao') && e.data >= mes && e.data < fim)
-    return { pessoas, eventos: separarNaoContam(doMes, naoConta.marcas).contam }
+    return { pessoas, eventos: separarNaoContam(doMes, naoConta.marcas, e => e.data).contam }
   }
   const [clientes, giroAntes, lotes, acoes, dias, diasParado, vinculos, historico, contatos, comissoes, inicio, primeiros] = await Promise.all([
     listaAtual(corretora, mesPadrao), giroAntesDoMes(db, corretora, mes), lotesDoMes(db, corretora, mes),

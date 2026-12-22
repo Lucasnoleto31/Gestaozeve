@@ -200,11 +200,9 @@ export async function AbaExtratoNivel({ parceiro, corretora, mesRef, podeMarcar 
   const clientesFora = new Set([...foraEventos.map(e => e.cliente_id), ...foraBase.map(b => b.cliente_id)])
   const motivoDe = new Map(r.naoConta.marcas.filter(m => normTexto(m.pessoa) === normTexto(pessoa.nome)).map(m => [m.cliente_id, m.motivo]))
   const acoes = (id: string, nome: string, marcado: boolean) => (podeMarcar
-    ? <td className="text-right cel-acoes"><BotaoNaoConta clienteId={id} cliente={nome} pessoa={pessoa.nome} marcado={marcado} instalado={r.naoConta.instalado} /></td>
+    ? <td className="text-right cel-acoes acoes-embaixo"><BotaoNaoConta clienteId={id} cliente={nome} pessoa={pessoa.nome} marcado={marcado} instalado={r.naoConta.instalado} /></td>
     : null)
   const colunasAcoes = podeMarcar ? 1 : 0
-  // no celular o valor recua para dar lugar ao botão (a base põe número e botões no mesmo canto)
-  const valorComBotao = podeMarcar ? 'max-md:right-[4.35rem]!' : undefined
   const naoConta = <span className="text-label font-normal text-fg-muted max-md:text-[13px]">não conta</span>
   const liquido = base.reduce((s, b) => s + b.liquido, 0)
   const bonus = base.reduce((s, b) => s + b.liquido * (b.cheio ? v.bonus1Ano : v.bonusDepois), 0)
@@ -255,7 +253,7 @@ export async function AbaExtratoNivel({ parceiro, corretora, mesRef, podeMarcar 
       <Panel title={`Contas de ${mesLongo(mesRef)}`} subtitle={<span className="max-md:hidden">Os eventos do motor de comissões (inclusive a campanha de ativação), pelo valor do nível.{foraEventos.length > 0 && ' Em cinza, as contas que não contam na comissão.'}</span>}>
         <MostrarMais total={linhaEventos.length + foraEventos.length}>
         <div className="tbl-wrap max-h-[60vh]">
-          <table className="tbl tbl-dense tbl-lista lista-abre" style={podeMarcar ? listaDireita('9.75rem') : undefined}>
+          <table className="tbl tbl-dense tbl-lista lista-abre">
             <thead><tr><th scope="col">Cliente</th><th scope="col" className="col-p2">Corretora</th><th scope="col" className="col-p2">Evento</th><th scope="col" className="num col-p2">Data</th><th scope="col" className="num col-p3">Pontos</th><th scope="col" className="num">Valor</th>{podeMarcar && <th scope="col"><span className="sr-only">Ações</span></th>}</tr></thead>
             <tbody>
               {linhaEventos.length === 0 && foraEventos.length === 0 && <LinhaVazia colunas={6 + colunasAcoes}>Nenhuma conta aberta, ativada ou reativada em {mesLongo(mesRef)}{naCorretora(corretora)}.</LinhaVazia>}
@@ -266,7 +264,7 @@ export async function AbaExtratoNivel({ parceiro, corretora, mesRef, podeMarcar 
                   <td className="col-p2 cel-sub"><SeloLista variante={e.variante}>{e.rotulo}</SeloLista></td>
                   <td className="num col-p2 cel-sub">{dataCurta(e.data)}</td>
                   <td className={cn('num col-p3 cel-sub', !e.pontos && 'subtle vazio')}>{e.pontos ? <>{fmtNum(e.pontos)}<span className="md:hidden"> {e.pontos === 1 ? 'ponto' : 'pontos'}</span></> : TRACO}</td>
-                  <td className={cn('num cel-valor', !e.valor && 'subtle', valorComBotao)}>{r0(e.valor)}</td>
+                  <td className={cn('num cel-valor', !e.valor && 'subtle')}>{r0(e.valor)}</td>
                   {acoes(e.cliente_id, e.nome, false)}
                 </tr>
               ))}
@@ -277,7 +275,7 @@ export async function AbaExtratoNivel({ parceiro, corretora, mesRef, podeMarcar 
                   <td className="col-p2 cel-sub" title={podeMarcar ? motivoDe.get(e.cliente_id) : undefined}><SeloLista variante="neutral">{TIPO[e.tipo].label}</SeloLista></td>
                   <td className="num col-p2 cel-sub muted">{dataCurta(e.data)}</td>
                   <td className="num col-p3 cel-sub subtle vazio">{TRACO}</td>
-                  <td className={cn('num cel-valor', valorComBotao)}>{naoConta}</td>
+                  <td className={cn('num cel-valor')}>{naoConta}</td>
                   {acoes(e.cliente_id, e.nome, true)}
                 </tr>
               ))}
@@ -301,7 +299,7 @@ export async function AbaExtratoNivel({ parceiro, corretora, mesRef, podeMarcar 
         subtitle={<>Os clientes em que a pessoa fez o último movimento (abriu, ativou ou reativou) e que giraram no mês<span className="max-md:hidden">: o líquido de cada um paga o bônus e dá 1 ponto a cada R$ 1.000</span>.</>}>
         <MostrarMais total={base.length + foraBase.length}>
         <div className="tbl-wrap max-h-[60vh]">
-          <table className="tbl tbl-dense tbl-lista lista-abre" style={listaDireita(podeMarcar ? '10.25rem' : '6.5rem')}>
+          <table className="tbl tbl-dense tbl-lista lista-abre" style={listaDireita('6.5rem')}>
             <thead><tr><th scope="col">Cliente</th><th scope="col" className="col-p2">Corretora</th><th scope="col" className="col-p3">Último movimento</th><th scope="col" className="num col-p2">Líquido no mês</th><th scope="col" className="num col-p3">Bônus</th><th scope="col" className="num">Valor</th>{podeMarcar && <th scope="col"><span className="sr-only">Ações</span></th>}</tr></thead>
             <tbody>
               {base.length === 0 && foraBase.length === 0 && <LinhaVazia colunas={6 + colunasAcoes}>Nenhum cliente da base girou em {mesLongo(mesRef)}{naCorretora(corretora)}.</LinhaVazia>}
@@ -314,7 +312,7 @@ export async function AbaExtratoNivel({ parceiro, corretora, mesRef, podeMarcar 
                     <td className="muted col-p3 cel-sub">{TIPO[b.tipoMovimento].label} em {dataCurta(b.ultimoMovimento)}</td>
                     <td className={cn('num col-p2 cel-sub', b.liquido < 0 && 'text-loss')} data-rotulo={'líquido\u00a0de'}>{r0(b.liquido)}</td>
                     <td className="num col-p3 muted cel-sub" data-rotulo={'bônus\u00a0de'}>{pctTxt(pct)}</td>
-                    <td className={cn('num cel-valor', !b.liquido && 'subtle', valorComBotao)}>{r0(b.liquido * pct)}</td>
+                    <td className={cn('num cel-valor', !b.liquido && 'subtle')}>{r0(b.liquido * pct)}</td>
                     {acoes(b.cliente_id, b.nome, false)}
                   </tr>
                 )
@@ -327,7 +325,7 @@ export async function AbaExtratoNivel({ parceiro, corretora, mesRef, podeMarcar 
                   <td className="muted col-p3 cel-sub" title={podeMarcar ? motivoDe.get(b.cliente_id) : undefined}>{TIPO[b.tipoMovimento].label} em {dataCurta(b.ultimoMovimento)}{podeMarcar && b.ficaCom ? ` · fica com ${b.ficaCom}` : ''}</td>
                   <td className="num col-p2 cel-sub muted" data-rotulo={'líquido\u00a0de'}>{r0(b.liquido)}</td>
                   <td className="num col-p3 cel-sub subtle vazio">{TRACO}</td>
-                  <td className={cn('num cel-valor', valorComBotao)}>{naoConta}</td>
+                  <td className={cn('num cel-valor')}>{naoConta}</td>
                   {acoes(b.cliente_id, b.nome, true)}
                 </tr>
               ))}

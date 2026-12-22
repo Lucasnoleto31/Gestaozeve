@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { CircleSlash, Undo2 } from 'lucide-react'
 import { Button, IconButton } from '@/components/ui/Button'
@@ -12,6 +13,7 @@ import { naoContarNaComissao, voltarAContarNaComissao } from '@/lib/gestao/acoes
 
 // O botão da linha no Extrato de quem está na remuneração por níveis (S75). Só aparece para o admin e nunca na
 // página da própria pessoa (a ação confere de novo). "Não conta" pede o motivo; "Volta a contar" só confirma.
+// A janela vai para o body: dentro da célula da tabela ela herdaria o alinhamento à direita e o estilo da linha.
 export function BotaoNaoConta({ clienteId, cliente, pessoa, marcado, instalado }: { clienteId: string; cliente: string; pessoa: string; marcado: boolean; instalado: boolean }) {
   const router = useRouter()
   const { avisar } = useToast()
@@ -49,7 +51,7 @@ export function BotaoNaoConta({ clienteId, cliente, pessoa, marcado, instalado }
       <IconButton title="Não conta na comissão" aria-label={`Não conta na comissão de ${pessoa}`} onClick={() => { setErro(null); setAberto(true) }}>
         <CircleSlash className="h-4 w-4" aria-hidden />
       </IconButton>
-      <Modal open={aberto} onClose={() => setAberto(false)} size="sm" title={`Tirar da comissão de ${pessoa}`} subtitle={cliente}
+      {aberto && createPortal(<Modal open={aberto} onClose={() => setAberto(false)} size="sm" title={`Tirar da comissão de ${pessoa}`} subtitle={cliente}
         footer={
           <>
             <Button variant="secondary" onClick={() => setAberto(false)}>Cancelar</Button>
@@ -65,7 +67,7 @@ export function BotaoNaoConta({ clienteId, cliente, pessoa, marcado, instalado }
           <Input id={`motivo-${clienteId}`} label="Motivo (só o admin vê)" value={motivo} maxLength={300} onChange={e => setMotivo(e.target.value)} />
         </div>
         {erro && <Alert tone="loss" className="mt-4">{erro}</Alert>}
-      </Modal>
+      </Modal>, document.body)}
     </>
   )
 }

@@ -1114,6 +1114,23 @@ html {
     transform: none;
   }
 
+  /* acoes-embaixo: o número sobe para a altura do nome e o botão fica embaixo dele, na mesma coluna. Lado a lado,
+     os dois tomam a largura que a linha de apoio precisa, e a dela não quebra entre "líquido de" e o valor */
+  .tbl-lista > :is(tbody, tfoot) > tr:has(> td.cel-acoes.acoes-embaixo) {
+    min-height: 84px;
+  }
+
+  .tbl-lista > :is(tbody, tfoot) > tr:has(> td.cel-acoes.acoes-embaixo) > td.cel-valor {
+    top: 12px;
+    transform: none;
+  }
+
+  .tbl-lista > :is(tbody, tfoot) > tr > td.cel-acoes.acoes-embaixo {
+    top: auto;
+    bottom: 4px;
+    transform: none;
+  }
+
   /* cel-marca: a caixa de marcar a linha, à esquerda */
   .tbl-lista > :is(tbody, tfoot) > tr:has(> td.cel-marca) {
     padding-left: 2.5rem;

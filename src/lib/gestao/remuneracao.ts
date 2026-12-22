@@ -13,6 +13,9 @@
 //    os meses trabalhados). Sobe na revisão em que a média passa do limite; desce só depois de duas revisões
 //    seguidas abaixo;
 //  · valor: fixo do nível + cada evento pelo valor do nível + bônus. Antes do modelo vale a comissão por conta.
+//  · contas que não contam (S75): o admin tira um cliente da comissão de uma pessoa; os eventos dela nesse cliente
+//    saem de tudo acima (separarNaoContam).
+import { normTexto } from '@/lib/texto'
 import { somarMeses } from './meses'
 
 export type TipoEvento = 'abertura' | 'ativacao' | 'reativacao'
@@ -49,6 +52,24 @@ export type PessoaModelo = { nome: string; nivelDesde: string; trabalhaDesde: st
 
 // Um evento do motor de comissões (comissao_eventos), com o valor pela regra por conta
 export type EventoComissao = { pessoa: string; cliente_id: string; nome: string; corretora: string; tipo: TipoEvento; data: string; mes_ref: string; valor: number }
+
+// ── Contas que não contam (S75) ────────────────────────────────────────────────
+// Lucas, 22/12/2026, sobre três contas abertas pela Milena: "não contam pois são amigas dela e nem em ativações".
+// O admin marca o cliente para uma pessoa. A marca vale para ela, em todas as corretoras e em todos os meses: saem
+// os eventos dela nesse cliente (abertura, ativação e reativação) e, com eles, os pontos, a reativação que segue
+// girando e o cliente da base ativa dela (bônus). Os eventos de outra pessoa no mesmo cliente continuam contando.
+export type ContaQueNaoConta = { cliente_id: string; pessoa: string; motivo: string; marcadoEm: string; marcadoPorNome: string | null }
+const chaveDaMarca = (cliente_id: string, pessoa: string) => `${cliente_id}|${normTexto(pessoa)}`
+export function separarNaoContam<T extends { pessoa: string; cliente_id: string }>(eventos: T[], marcas: readonly { cliente_id: string; pessoa: string }[]): { contam: T[]; naoContam: T[] } {
+  if (!marcas.length) return { contam: eventos, naoContam: [] }
+  const fora = new Set(marcas.map(m => chaveDaMarca(m.cliente_id, m.pessoa)))
+  const contam: T[] = [], naoContam: T[] = []
+  for (const e of eventos) (fora.has(chaveDaMarca(e.cliente_id, e.pessoa)) ? naoContam : contam).push(e)
+  return { contam, naoContam }
+}
+// Os clientes marcados para a pessoa (ids)
+export const marcadosDe = (marcas: readonly { cliente_id: string; pessoa: string }[], pessoa: string): Set<string> =>
+  new Set(marcas.filter(m => normTexto(m.pessoa) === normTexto(pessoa)).map(m => m.cliente_id))
 
 // A tabela que o Lucas fechou em 18/11/2026 (a mesma que a S62 grava): usada quando o banco ainda não tem a S62
 // no ambiente de desenvolvimento e como referência dos testes
@@ -255,6 +276,10 @@ export function permanenciasDoMes(eventos: EventoComissao[], pessoa: string, mes
 }
 
 // ── A conta de uma pessoa, mês a mês ───────────────────────────────────────────
+// Cliente que estaria na base ativa da pessoa sem as marcas dela (S75): só para mostrar, não soma. ficaCom = quem
+// ficou com o cliente na base (outra pessoa com movimento nele), ou null
+export type ItemBaseNaoConta = ItemBase & { ficaCom: string | null }
+
 export type ContaMes = {
   pessoa: string
   mes: string
@@ -266,15 +291,18 @@ export type ContaMes = {
   permanencias: EventoComissao[]
   base: ItemBase[]
   valor: ValorMes
+  naoContam: EventoComissao[]       // eventos do mês nos clientes marcados para a pessoa (S75): só para mostrar
+  baseNaoConta: ItemBaseNaoConta[]
 }
 
 export type DadosRemuneracao = {
   pessoas: PessoaModelo[]
   tabelas: TabelaNiveis[]
   reguas: Regua[]
-  eventos: EventoComissao[]                // de todas as pessoas, toda a história
+  eventos: EventoComissao[]                // de todas as pessoas, toda a história (sem os que não contam)
   liquido: ReadonlyMap<string, number>     // chaveMes → líquido do escritório (só quem girou)
   girou: ReadonlySet<string>               // chaveMes de quem girou (lotes > 0 ou, S66, negócio em ações)
+  naoContam?: EventoComissao[]             // os eventos que as marcas da S75 tiraram (de todas as pessoas)
 }
 
 const ultimoDia = (mes: string) => { const prox = somarMeses(mes, 1); const d = new Date(`${prox}T12:00:00Z`); d.setUTCDate(0); return d.toISOString().slice(0, 10) }
@@ -295,23 +323,37 @@ export function contaDaPessoa(nome: string, meses: string[], d: DadosRemuneracao
   }
   const ate = [...meses].sort().at(-1) ?? ''
   const niveis = pessoa ? niveisDaPessoa(pessoa, m => pontosDe(m).total, d.tabelas, d.reguas, ate) : new Map<string, InfoNivel>()
+  // S75: o que as marcas da pessoa tiraram, só para mostrar. A base "sem as marcas" é a dos eventos de todos mais os
+  // dela que saíram; dela ficam os clientes marcados que a conta de verdade não tem.
+  const fora = (d.naoContam ?? []).filter(e => e.pessoa === nome)
+  const marcados = new Set(fora.map(e => e.cliente_id))
+  const cacheSemMarcas = new Map<string, Map<string, Dono>>()
+  const donosSemMarcasAte = (mes: string) => { let x = cacheSemMarcas.get(mes); if (!x) { x = donosDaBase([...d.eventos, ...fora], ultimoDia(mes)); cacheSemMarcas.set(mes, x) } return x }
+  const baseNaoContaDoMes = (mes: string, regua: Regua): ItemBaseNaoConta[] => (marcados.size === 0 ? [] : baseDoMes(nome, mes, donosSemMarcasAte(mes), d.liquido, regua)
+    .filter(b => marcados.has(b.cliente_id))
+    .map(b => {
+      const dono = donosAte(mes).get(chaveConta(b.cliente_id, b.corretora))?.pessoa ?? null
+      return { ...b, ficaCom: dono && dono !== nome ? dono : null }
+    }))
   return meses.map(mes => {
     const regua = reguaDe(mes)
     const eventos = doMes(mes)
     const base = baseDoMes(nome, mes, donosAte(mes), d.liquido, regua)
     const pontos = pontosDe(mes)
     const nivel = niveis.get(mes) ?? null
+    const naoContam = fora.filter(e => e.mes_ref === mes)
+    const baseNaoConta = baseNaoContaDoMes(mes, regua)
     if (!pessoa || !nivel || mes < pessoa.nivelDesde) {
       // antes do modelo: a comissão por conta de sempre
       const total = round2(eventos.reduce((s, e) => s + e.valor, 0))
       const porCorretora: Record<string, ValorCorretora> = {}
       for (const e of eventos) { const c = (porCorretora[e.corretora] ??= { fixo: 0, variavel: 0, total: 0, pontos: 0 }); c.variavel = round2(c.variavel + e.valor); c.total = c.variavel }
-      return { pessoa: nome, mes, noModelo: false, nivel: null, valores: null, pontos, eventos, permanencias: [], base, valor: { linhas: [{ tipo: 'regraPorConta', quantidade: eventos.length, unitario: 0, total }], fixo: 0, variavel: total, total, porCorretora } }
+      return { pessoa: nome, mes, noModelo: false, nivel: null, valores: null, pontos, eventos, permanencias: [], base, valor: { linhas: [{ tipo: 'regraPorConta', quantidade: eventos.length, unitario: 0, total }], fixo: 0, variavel: total, total, porCorretora }, naoContam, baseNaoConta }
     }
     const valores = nivelDaTabela(vigente(d.tabelas, mes) ?? NIVEIS_PADRAO, nivel.nivel)
     const permanencias = permanenciasDoMes(d.eventos, nome, mes, pessoa.nivelDesde, d.girou, regua)
     const eventosNoNivel = eventos.map(e => ({ ...e, valor: e.tipo === 'abertura' ? valores.abertura : e.tipo === 'ativacao' ? valores.ativacao : valores.reativacaoVolta }))
-    return { pessoa: nome, mes, noModelo: true, nivel, valores, pontos, eventos: eventosNoNivel, permanencias, base, valor: valorDoMes(valores, eventos, permanencias, base, pontos.porCorretora) }
+    return { pessoa: nome, mes, noModelo: true, nivel, valores, pontos, eventos: eventosNoNivel, permanencias, base, valor: valorDoMes(valores, eventos, permanencias, base, pontos.porCorretora), naoContam, baseNaoConta }
   })
 }
 

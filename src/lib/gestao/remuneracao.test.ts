@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   NIVEIS_PADRAO, REGUA_PADRAO, baseDoMes, chaveMes, contaDaPessoa, donosDaBase, fatorGenial, fatoresBtg, faltaParaSubir, liquidoGenial,
-  nivelDaMedia, niveisDaPessoa, permanenciasDoMes, pontosDoMes, valorDoMes, vigente,
+  marcadosDe, nivelDaMedia, niveisDaPessoa, permanenciasDoMes, pontosDoMes, separarNaoContam, valorDoMes, vigente,
   type DadosRemuneracao, type EventoComissao, type TabelaNiveis,
 } from './remuneracao'
 
@@ -138,5 +138,42 @@ describe('a conta da pessoa', () => {
     // Nível 1: fixo 1.000 + abertura 10 + ativação 20 + 2,5 % de 16.000 (a, b, c, d giraram em nov)
     expect(nov.valor.total).toBeCloseTo(1000 + 10 + 20 + 400)
     expect(nov.eventos.map(e => e.valor)).toEqual([20, 10])
+    expect(nov.naoContam).toEqual([])
+    expect(nov.baseNaoConta).toEqual([])
+  })
+})
+
+describe('contas que não contam (S75)', () => {
+  it('tira só os eventos da pessoa no cliente marcado; o nome casa sem acento nem caixa', () => {
+    const eventos = [ev('Milena', 'a', 'abertura', '2026-12-01'), ev('Milena', 'b', 'ativacao', '2026-12-07'), ev('Aikon', 'b', 'ativacao', '2026-11-20')]
+    const { contam, naoContam } = separarNaoContam(eventos, [{ cliente_id: 'b', pessoa: 'MILENA ' }])
+    expect(contam.map(e => `${e.pessoa}:${e.cliente_id}`)).toEqual(['Milena:a', 'Aikon:b'])
+    expect(naoContam.map(e => `${e.pessoa}:${e.cliente_id}`)).toEqual(['Milena:b'])
+    expect(separarNaoContam(eventos, []).contam).toBe(eventos)
+    expect([...marcadosDe([{ cliente_id: 'b', pessoa: 'Milena' }, { cliente_id: 'c', pessoa: 'Aikon' }], 'milena')]).toEqual(['b'])
+  })
+  it('a conta marcada sai dos eventos, dos pontos e da base; a base fica com quem tem o movimento anterior', () => {
+    const lidos = [
+      ev('Milena', 'a', 'abertura', '2026-12-01', 'BTG'), ev('Milena', 'a', 'ativacao', '2026-12-01', 'BTG'),
+      ev('Milena', 'b', 'abertura', '2026-12-04', 'BTG'), ev('Milena', 'b', 'ativacao', '2026-12-07', 'BTG'),
+      ev('Aikon', 'b', 'ativacao', '2026-11-20', 'BTG'),
+    ]
+    const { contam, naoContam } = separarNaoContam(lidos, [{ cliente_id: 'b', pessoa: 'Milena' }])
+    const liquido = new Map([[chaveMes('a', 'BTG', '2026-12-01'), 500], [chaveMes('b', 'BTG', '2026-12-01'), 1000]])
+    const d: DadosRemuneracao = {
+      pessoas: [{ nome: 'Aikon', nivelDesde: '2026-11-01', trabalhaDesde: null }, { nome: 'Milena', nivelDesde: '2026-11-01', trabalhaDesde: null }],
+      tabelas: [NIVEIS_PADRAO], reguas: [REGUA_PADRAO], eventos: contam, liquido, girou: new Set(liquido.keys()), naoContam,
+    }
+    const [dez] = contaDaPessoa('Milena', ['2026-12-01'], d)
+    expect(dez.eventos.map(e => `${e.cliente_id}:${e.tipo}`)).toEqual(['a:abertura', 'a:ativacao'])
+    expect(dez.pontos.ativacoes).toBe(1)
+    expect(dez.base.map(b => b.cliente_id)).toEqual(['a'])
+    // Nível 1: fixo 1.000 + abertura 10 + ativação 20 + 2,5 % de 500 (sem a marca seriam 1.097,50)
+    expect(dez.valor.total).toBeCloseTo(1042.5)
+    expect(dez.naoContam.map(e => `${e.cliente_id}:${e.tipo}`)).toEqual(['b:abertura', 'b:ativacao'])
+    expect(dez.baseNaoConta.map(b => [b.cliente_id, b.liquido, b.ficaCom])).toEqual([['b', 1000, 'Aikon']])
+    const [dezAikon] = contaDaPessoa('Aikon', ['2026-12-01'], d)
+    expect(dezAikon.base.map(b => b.cliente_id)).toEqual(['b'])
+    expect(dezAikon.naoContam).toEqual([])
   })
 })

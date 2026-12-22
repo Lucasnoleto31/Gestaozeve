@@ -8,10 +8,11 @@ import { equipe, equipeLeads, falha, num, responsavelDoUsuario, str, type Admin 
 import { calcularRepasse, configBtg } from './btg'
 import { funcaoAusente } from './consultas'
 import { diasDeAcoes } from './consultasGiroAcoes'
+import { lerNaoContam, type MarcasNaoConta } from './consultasNaoConta'
 import { participacaoReceita, regrasReceita } from './consultasParticipacao'
 import { mesAtual, somarDias, somarMeses } from './meses'
 import {
-  NIVEIS_PADRAO, REGUA_PADRAO, chaveMes, contaDaPessoa, fatoresBtg, liquidoGenial, vigente,
+  NIVEIS_PADRAO, REGUA_PADRAO, chaveMes, contaDaPessoa, fatoresBtg, liquidoGenial, separarNaoContam, vigente,
   type ContaMes, type DadosRemuneracao, type EventoComissao, type FatoresBtg, type PessoaModelo, type Regua, type TabelaNiveis,
 } from './remuneracao'
 import type { Parametro } from './tipos'
@@ -196,6 +197,7 @@ export type Remuneracao = {
   dados: DadosRemuneracao
   mesIni: string        // primeiro mês com o giro da base carregado (3 meses antes da entrada mais antiga no modelo)
   mesFim: string        // o mês corrente
+  naoConta: MarcasNaoConta   // as contas que não contam na comissão de cada pessoa (S75)
 }
 
 // Tudo o que a conta precisa, de mesIni até o mês corrente. `comParceirosGenial` = descontar a parte de parceiro
@@ -207,8 +209,11 @@ async function carregar(db: Admin, comParceirosGenial: boolean, configLida?: Con
   const mesIni = entradas.length ? somarMeses(entradas[0], -3) : mesFim
   // a base de cada um depende dos movimentos de todos os comissionados (o cliente é de quem mexeu por último)
   const nomes = [...new Set([...config.comissionados, ...config.pessoas.map(p => p.nome)])]
-  const eventos = config.pessoas.length ? await lerEventos(db, nomes) : []
-  const ids = [...new Set(eventos.map(e => e.cliente_id))]
+  const [lidos, naoConta] = await Promise.all([config.pessoas.length ? lerEventos(db, nomes) : Promise.resolve([]), lerNaoContam(db)])
+  // S75: os eventos da pessoa nos clientes marcados para ela saem antes de tudo (contagem, valor, pontos, dono da base,
+  // bônus, nível e saldo). O giro é lido também desses clientes, para o Extrato mostrar a base que deixou de contar.
+  const { contam: eventos, naoContam } = separarNaoContam(lidos, naoConta.marcas)
+  const ids = [...new Set(lidos.map(e => e.cliente_id))]
   const meses: string[] = []
   for (let m = mesIni; m <= mesFim; m = somarMeses(m, 1)) meses.push(m)
   const [giro, incentivo, partes, btg, parceiroBtg, mesesDeAcoes] = await Promise.all([
@@ -238,7 +243,7 @@ async function carregar(db: Admin, comParceirosGenial: boolean, configLida?: Con
     }
     // XP: sem cadeia ainda, o cliente não entra na base
   }
-  return { config, dados: { pessoas: config.pessoas, tabelas: config.tabelas, reguas: config.reguas, eventos, liquido, girou }, mesIni, mesFim }
+  return { config, dados: { pessoas: config.pessoas, tabelas: config.tabelas, reguas: config.reguas, eventos, liquido, girou, naoContam }, mesIni, mesFim, naoConta }
 }
 
 // Comissões (admin e vendedor): a remuneração de toda a equipe, uma vez por requisição

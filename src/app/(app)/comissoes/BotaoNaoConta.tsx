@@ -32,7 +32,7 @@ export function BotaoNaoConta({ clienteId, cliente, pessoa, marcado, instalado }
     router.refresh()
   }
   const devolver = async () => {
-    if (!confirm(`${cliente} volta a contar na comissão de ${pessoa}, em todos os meses?`)) return
+    if (!confirm(`${cliente} volta a contar na comissão de ${pessoa}, em todos os meses do modelo de níveis?`)) return
     const r = await voltarAContarNaComissao(clienteId, pessoa)
     if (!r.ok) { avisar({ titulo: 'A conta não voltou a contar', detalhe: r.erro, tom: 'loss' }); return }
     avisar({ titulo: 'A conta voltou a contar', detalhe: `${cliente} conta de novo para ${pessoa}`, tom: 'gain' })
@@ -60,7 +60,7 @@ export function BotaoNaoConta({ clienteId, cliente, pessoa, marcado, instalado }
         }>
         {!instalado && <Alert tone="warn" className="mb-4">A lista ainda não existe no banco: rode a S75 (supabase-s75-comissao-nao-conta.sql) no Supabase.</Alert>}
         <p className="text-dense text-fg">
-          A conta sai da comissão de {pessoa} em todos os meses e nas duas corretoras: abertura, ativação, reativação, pontos e base ativa (bônus).
+          A conta sai da comissão de {pessoa} nos meses do modelo de níveis e nas duas corretoras: abertura, ativação, reativação, pontos e base ativa (bônus). Antes do modelo fica a comissão por conta que foi paga.
         </p>
         <p className="mt-1 text-label text-fg-muted">As contas novas e os ativados do escritório continuam contando. Outra pessoa da equipe com movimento nesta conta continua recebendo.</p>
         <div className="mt-4">

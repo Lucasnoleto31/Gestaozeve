@@ -133,7 +133,9 @@ export default async function ComissoesPage({ searchParams }: { searchParams: Pr
   const inicioReceita = inicioDasRegras(receitaTodas.flatMap(r => r.regras))
   const blocoBtg = mostraBtg ? <ParticipacaoBtg parceiro={parceiro} mesRef={mesRef} desde={inicioReceita} /> : null
   // S75: quem tira ou devolve uma conta da comissão da pessoa é o admin, nunca ela mesma (a Milena também é admin)
-  const podeMarcar = admin && !mesmaPessoa(profile.nome, pessoaModelo?.nome ?? parceiro)
+  // S75: só o admin que não está na remuneração por níveis tira e devolve contas (e vê o motivo); quem está no modelo,
+  // mesmo admin, não mexe nas próprias nem nas de outra pessoa. A ação confere de novo.
+  const podeMarcar = admin && !!rem && !rem.config.pessoas.some(p => mesmaPessoa(profile.nome, p.nome))
   // no celular o Resumo abre por uma frase só: com a participação na tela (AbaReceita ou AbaRepasseBtg, que
   // trazem a frase dela), a frase da comissão por conta ou do nível não entra
   const fraseDaComissao = !(receita.length > 0 || mostraBtg)

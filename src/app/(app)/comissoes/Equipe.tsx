@@ -217,7 +217,7 @@ export async function AbaExtratoNivel({ parceiro, corretora, mesRef, podeMarcar 
     ...permanencias.map(e => ({ chave: `p:${e.cliente_id}:${e.corretora}:${e.data}`, cliente_id: e.cliente_id, nome: e.nome, corretora: e.corretora, rotulo: 'Segue girando', variante: 'neutral' as const, data: e.data, pontos: 0, valor: v.reativacao3Meses })),
   ]
   const frase = `Em ${nomeMes(mesRef)}${naCorretora(corretora)}, ${pessoa.nome} teve ${plural(conta_('abertura'), 'conta aberta', 'contas abertas')}, ${plural(conta_('ativacao'), 'ativação', 'ativações')} e ${plural(conta_('reativacao'), 'reativação', 'reativações')}${permanencias.length ? `, mais ${plural(permanencias.length, 'reativação que segue girando', 'reativações que seguem girando')}` : ''}; ${base.length === 1 ? '1 cliente da base girou e deixou' : `${fmtNum(base.length)} clientes da base giraram e deixaram`} ${reais(liquido)} para o escritório.${
-    clientesFora.size ? ` ${clientesFora.size === 1 ? '1 conta não conta' : `${fmtNum(clientesFora.size)} contas não contam`} na comissão: ficam em cinza e não somam.` : ''}`
+    clientesFora.size ? (clientesFora.size === 1 ? ' 1 conta não conta na comissão: fica em cinza e não soma.' : ` ${fmtNum(clientesFora.size)} contas não contam na comissão: ficam em cinza e não somam.`) : ''}`
   // no computador o nome é cortado na largura da coluna; no celular a linha é um item e o nome aparece inteiro.
   // apagado = a linha da conta que não conta (S75): o nome em cinza, ainda levando à ficha
   const link = (id: string, c: string, nome: string, apagado = false) => (
@@ -317,15 +317,19 @@ export async function AbaExtratoNivel({ parceiro, corretora, mesRef, podeMarcar 
                   </tr>
                 )
               })}
-              {/* S75: estaria na base sem a marca; para o admin, com quem a conta ficou */}
+              {/* S75: estaria na base sem a marca; para o admin, com quem a conta ficou (embaixo do nome, que aparece em
+                  toda largura de tela) e o motivo ao passar o mouse no "não conta" */}
               {foraBase.map((b, i) => (
                 <tr key={`x:${b.cliente_id}:${b.corretora}`} className={alemDoLimite(base.length + i)}>
-                  <td className="cel-titulo">{link(b.cliente_id, b.corretora, b.nome, true)}</td>
+                  <td className="cel-titulo">
+                    {link(b.cliente_id, b.corretora, b.nome, true)}
+                    {podeMarcar && b.ficaCom && <span className="block text-xs font-normal text-fg-muted">fica com {b.ficaCom}</span>}
+                  </td>
                   <td className={cn('muted col-p2', celCorretora)}>{corretoraNome(b.corretora)}</td>
-                  <td className="muted col-p3 cel-sub" title={podeMarcar ? motivoDe.get(b.cliente_id) : undefined}>{TIPO[b.tipoMovimento].label} em {dataCurta(b.ultimoMovimento)}{podeMarcar && b.ficaCom ? ` · fica com ${b.ficaCom}` : ''}</td>
+                  <td className="muted col-p3 cel-sub">{TIPO[b.tipoMovimento].label} em {dataCurta(b.ultimoMovimento)}</td>
                   <td className="num col-p2 cel-sub muted" data-rotulo={'líquido\u00a0de'}>{r0(b.liquido)}</td>
                   <td className="num col-p3 cel-sub subtle vazio">{TRACO}</td>
-                  <td className={cn('num cel-valor')}>{naoConta}</td>
+                  <td className={cn('num cel-valor')} title={podeMarcar ? motivoDe.get(b.cliente_id) : undefined}>{naoConta}</td>
                   {acoes(b.cliente_id, b.nome, true)}
                 </tr>
               ))}
@@ -347,7 +351,7 @@ export async function AbaExtratoNivel({ parceiro, corretora, mesRef, podeMarcar 
 export async function AbaPagamentosNivel({ parceiro, admin, podeMarcar = false }: { parceiro: string; admin: boolean; podeMarcar?: boolean }) {
   const [r, pagamentos] = await Promise.all([remuneracaoDaEquipe(), comissaoPagamentos(parceiro)])
   const pessoa = pessoaNoModelo(r, parceiro)
-  // S75: as contas tiradas da comissão da pessoa, de todos os meses (no Extrato ficam só as do mês)
+  // S75: as contas tiradas da comissão da pessoa, de todos os meses do modelo (no Extrato ficam só as do mês)
   const marcas = pessoa ? await marcasDaPessoa(pessoa.nome) : []
   const corretoraDe = new Map((r.dados.naoContam ?? []).filter(e => e.pessoa === pessoa?.nome).map(e => [e.cliente_id, e.corretora]))
   return (
@@ -366,13 +370,13 @@ export async function AbaPagamentosNivel({ parceiro, admin, podeMarcar = false }
             <li><span className="text-fg">Valor do mês</span>: fixo do nível + cada evento pelo valor do nível + a segunda metade da reativação que segue girando 3 meses depois (só a feita no modelo) + o bônus da base.</li>
             <li><span className="text-fg">Por corretora</span>: eventos e bônus contam onde aconteceram; o fixo se divide pelos pontos do mês em cada corretora (sem pontos, fica na Genial).</li>
             <li>Os pagamentos lançados abatem do saldo, que soma a comissão por conta de antes do modelo e a conta do nível depois.</li>
-            <li><span className="text-fg">Contas que não contam</span>: o admin pode tirar a conta de um cliente da comissão de uma pessoa (pelo Extrato dela). Saem os eventos dela nesse cliente, os pontos e o cliente da base ativa, em todos os meses e nas duas corretoras. A própria pessoa não tira nem devolve as dela.</li>
+            <li><span className="text-fg">Contas que não contam</span>: o admin pode tirar a conta de um cliente da comissão de uma pessoa (pelo Extrato dela). Saem os eventos dela nesse cliente, os pontos e o cliente da base ativa, nos meses do modelo de níveis e nas duas corretoras; antes do modelo fica a comissão por conta que foi paga. Quem tira e devolve é um admin que não está no modelo.</li>
           </ul>
         </Panel>
         </RecolheNoCelular>
       </div>
       {pessoa && marcas.length > 0 && (
-        <Panel variant="card" title="Contas que não contam" subtitle={`${marcas.length === 1 ? '1 conta tirada' : `${fmtNum(marcas.length)} contas tiradas`} da comissão de ${pessoa.nome}, em todos os meses. As contas e os ativados do escritório continuam contando.`}>
+        <Panel variant="card" title="Contas que não contam" subtitle={`${marcas.length === 1 ? '1 conta tirada' : `${fmtNum(marcas.length)} contas tiradas`} da comissão de ${pessoa.nome}, nos meses do modelo de níveis. As contas e os ativados do escritório continuam contando.`}>
           <ul className="divide-y divide-line">
             {marcas.map(m => {
               const c = corretoraDe.get(m.cliente_id)
@@ -382,7 +386,7 @@ export async function AbaPagamentosNivel({ parceiro, admin, podeMarcar = false }
                   <div className="min-w-0">
                     <p className="text-dense text-fg">{c && isCorretora(c) ? <Link href={`/${CORRETORA_SLUG[c]}/clientes/${m.cliente_id}`} className="link">{nome}</Link> : nome}</p>
                     <p className="text-label text-fg-muted">
-                      {`desde ${dataCurta(m.marcadoEm)}${m.marcadoPorNome ? `, por ${m.marcadoPorNome.split(' ')[0]}` : ''}`}{podeMarcar && m.motivo ? ` · ${m.motivo}` : ''}
+                      {`marcada em ${dataCurta(m.marcadoEm)}${m.marcadoPorNome ? `, por ${m.marcadoPorNome.split(' ')[0]}` : ''}`}{podeMarcar && m.motivo ? ` · ${m.motivo}` : ''}
                     </p>
                   </div>
                   {podeMarcar && <BotaoNaoConta clienteId={m.cliente_id} cliente={nome} pessoa={pessoa.nome} marcado instalado={r.naoConta.instalado} />}

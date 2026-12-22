@@ -108,7 +108,11 @@ export function FichaEditavel({ corretora, clienteId, admin, cadastro, manuais, 
     setUnificando(true); setErro(null)
     const r = await unificarClientes(clienteId, duplicado.id)
     if (!r.ok) { setErro(r.erro); setUnificando(false); return }
-    avisar({ titulo: 'Cadastros unificados', detalhe: `${duplicado.nome} foi juntado a este cliente: ${r.dados.contas} conta(s), ${r.dados.lotes} lançamento(s) e ${r.dados.leads} lead(s).`, tom: 'gain' })
+    // S75: a marca de "não conta" do cadastro removido passa para este; se não passar, a unificação vale e o aviso diz
+    // quem marcar de novo
+    const naoConta = r.dados.naoConta.length ? ` A conta segue sem contar na comissão de ${r.dados.naoConta.join(' e ')}.` : ''
+    avisar({ titulo: 'Cadastros unificados', detalhe: `${duplicado.nome} foi juntado a este cliente: ${r.dados.contas} conta(s), ${r.dados.lotes} lançamento(s) e ${r.dados.leads} lead(s).${naoConta}`, tom: 'gain' })
+    if (r.dados.aviso) avisar({ titulo: 'Marque de novo a conta que não conta', detalhe: r.dados.aviso, tom: 'loss' })
     setDuplicado(null)
     // agora o CPF está livre: salva o cadastro que tinha ficado pendente
     const r2 = await salvarCadastroCliente(clienteId, cadastro_())

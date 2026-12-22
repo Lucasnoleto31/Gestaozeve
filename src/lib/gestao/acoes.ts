@@ -530,10 +530,11 @@ export async function salvarContasCliente(corretoraIn: string, clienteId: string
   })
 }
 
-// As marcas de "não conta" em vigor de um cliente (S75, Comissões › Extrato); null = sem a S75
+// As marcas de "não conta" de um cliente (S75, Comissões › Extrato), as que valem e as desfeitas; null = sem a S75
 async function marcasNaoContaDe(db: Admin, clienteId: string): Promise<Row[] | null> {
   const { data, error } = await db.from('comissao_nao_conta')
-    .select('pessoa, motivo, marcado_em, marcado_por, marcado_por_nome').eq('cliente_id', clienteId).is('desfeito_em', null)
+    .select('pessoa, motivo, marcado_em, marcado_por, marcado_por_nome, desfeito_em, desfeito_por, desfeito_por_nome, created_at')
+    .eq('cliente_id', clienteId)
   if (error) {
     if (relacaoAusente(error)) return null
     falha(error, 'comissao_nao_conta')
@@ -543,13 +544,22 @@ async function marcasNaoContaDe(db: Admin, clienteId: string): Promise<Row[] | n
 
 // Junta dois cadastros da mesma pessoa (CPF/CNPJ repetido): mantém `manterId` e passa para ele
 // contas, lotes, leads, campos por corretora e tarifas do outro cadastro, que é apagado (S29).
-// S75: a S29 apaga o cadastro e, com ele, as marcas de "não conta"; elas são lidas antes e passam para o cadastro
-// que fica, sem trocar a marca que ele já tem para a mesma pessoa.
+// S75: a S29 apaga o cadastro e, com ele, as marcas de "não conta". As dos dois cadastros são lidas antes; passam para
+// o que fica a marca que vale (se ele ainda não tem uma para a mesma pessoa: a conta segue sem contar) e as desfeitas,
+// como histórico. Depois da unificação só falta gravar: se isso falhar, a unificação vale e o aviso diz quem marcar.
 export async function unificarClientes(manterId: string, removerId: string) {
   return tentar(async () => {
     const { db } = await somenteAdmin()
     if (!manterId || !removerId || manterId === removerId) throw new Error('Escolha dois cadastros diferentes')
-    const marcas = await marcasNaoContaDe(db, removerId)
+    const [marcas, doQueFica] = await Promise.all([marcasNaoContaDe(db, removerId), marcasNaoContaDe(db, manterId)])
+    const vigentes = (linhas: Row[] | null) => (linhas ?? []).filter(m => m.desfeito_em == null)
+    const jaTem = new Set(vigentes(doQueFica).map(m => normTexto(String(m.pessoa ?? ''))))
+    const passam = (marcas ?? []).filter(m => m.desfeito_em != null || !jaTem.has(normTexto(String(m.pessoa ?? '')))).map(m => ({
+      cliente_id: manterId, pessoa: m.pessoa, motivo: m.motivo, marcado_em: m.marcado_em, marcado_por: m.marcado_por ?? null,
+      marcado_por_nome: m.marcado_por_nome ?? null, desfeito_em: m.desfeito_em ?? null, desfeito_por: m.desfeito_por ?? null,
+      desfeito_por_nome: m.desfeito_por_nome ?? null, created_at: m.created_at ?? undefined,
+    }))
+    const quemPassa = [...new Set(passam.filter(m => m.desfeito_em == null).map(m => String(m.pessoa)))]
     const { data, error } = await db.rpc('unificar_clientes', { p_manter: manterId, p_remover: removerId })
     if (error) {
       if (funcaoAusente(error)) throw new Error('Rode o script S29 no Supabase para liberar a unificação de cadastros')
@@ -557,21 +567,14 @@ export async function unificarClientes(manterId: string, removerId: string) {
     }
     for (const c of ['GENIAL', 'XP', 'BTG'] as Corretora[]) revalidarCorretora(c)
     revalidatePath('/leads', 'layout'); revalidatePath('/funil')
-    if (marcas?.length) {
-      const jaTem = new Set((await marcasNaoContaDe(db, manterId) ?? []).map(m => normTexto(String(m.pessoa ?? ''))))
-      const agora = new Date().toISOString()
-      const novas = marcas.filter(m => !jaTem.has(normTexto(String(m.pessoa ?? '')))).map(m => ({
-        cliente_id: manterId, pessoa: m.pessoa, motivo: m.motivo, marcado_em: m.marcado_em, marcado_por: m.marcado_por ?? null,
-        marcado_por_nome: m.marcado_por_nome ?? null, desfeito_em: null, desfeito_por_nome: null, updated_at: agora,
-      }))
-      if (novas.length) {
-        const { error: e } = await db.from('comissao_nao_conta').upsert(novas, { onConflict: 'cliente_id,pessoa' })
-        revalidatePath('/comissoes')
-        if (e) throw new Error(`Os cadastros foram unificados, mas ${novas.length === 1 ? 'a conta que não contava na comissão voltou a contar' : 'as contas que não contavam na comissão voltaram a contar'} (${e.message}). Marque de novo em Comissões › Extrato.`)
-      }
+    let aviso: string | null = null
+    if (passam.length) {
+      const { error: e } = await db.from('comissao_nao_conta').insert(passam)
+      revalidatePath('/comissoes')
+      if (e && quemPassa.length) aviso = `A conta que não contava na comissão de ${quemPassa.join(' e ')} voltou a contar (${e.message}). Marque de novo em Comissões › Extrato.`
     }
     const j = (data ?? {}) as Row
-    return { contas: num(j.contas), lotes: num(j.lotes), leads: num(j.leads) }
+    return { contas: num(j.contas), lotes: num(j.lotes), leads: num(j.leads), naoConta: aviso ? [] : quemPassa, aviso }
   })
 }
 

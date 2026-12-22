@@ -6,6 +6,7 @@ import type { RegrasCorretora } from '@/lib/gestao/consultasParticipacao'
 import type { ParceiroRepasse } from '@/lib/gestao/btg'
 import { textoDaRegraCom } from '@/lib/gestao/participacao'
 import { listaDaCorretora } from '@/lib/gestao/consultasParceirosCliente'
+import { marcasDaPessoa } from '@/lib/gestao/consultasNaoConta'
 import { emVigor } from '@/lib/gestao/parceirosCliente'
 import { getProfile } from '@/lib/auth/getProfile'
 import { normTexto } from '@/lib/texto'
@@ -159,21 +160,26 @@ export async function AbaPagamentos({ parceiro, admin, comissionado = true, rece
 
 // ── Carteira ─────────────────────────────────────────────────────────────────
 export async function AbaCarteira({ parceiro, corretora }: FiltroAba) {
-  const itens = await comissaoItens(parceiro, corretora)
+  const [itens, marcas] = await Promise.all([comissaoItens(parceiro, corretora), marcasDaPessoa(parceiro)])
   const filtroCorretora = corretora ? ` na ${CORRETORA_LABEL[corretora]}` : ''
-  const abertas = itens.filter(i => i.data_abertura).length
-  const reativacoes = itens.reduce((s, i) => s + i.reativacoes, 0)
-  const ativacoes = itens.filter(i => i.ativou_no_prazo).length + reativacoes
-  const noPrazo = itens.filter(i => i.situacao === 'Aberto, no prazo').length
-  const totalAbertura = itens.reduce((s, i) => s + i.valor_abertura, 0)
-  const totalAtivacao = itens.reduce((s, i) => s + i.valor_ativacao, 0)
+  // S75: a conta tirada da comissão da pessoa fica na carteira com o selo "Não conta" e sai dos totais
+  const marcados = new Set(marcas.map(m => m.cliente_id))
+  const contam = itens.filter(i => !marcados.has(i.cliente_id))
+  const fora = itens.length - contam.length
+  const abertas = contam.filter(i => i.data_abertura).length
+  const reativacoes = contam.reduce((s, i) => s + i.reativacoes, 0)
+  const ativacoes = contam.filter(i => i.ativou_no_prazo).length + reativacoes
+  const noPrazo = contam.filter(i => i.situacao === 'Aberto, no prazo').length
+  const totalAbertura = contam.reduce((s, i) => s + i.valor_abertura, 0)
+  const totalAtivacao = contam.reduce((s, i) => s + i.valor_ativacao, 0)
+  const textoFora = fora ? `${fora === 1 ? '1 não conta' : `${fmtNum(fora)} não contam`} na comissão` : ''
   const entram = 'Entram: lead que virou cliente, cliente com o parceiro na ficha, cliente de um assessor ligado ao parceiro, cliente cujo responsável interno é o parceiro e conta atribuída a ele na campanha de ativação.'
   return (
     <>
       {/* Celular (DESIGN.md §8): a frase com as contagens e os dois totais, que no computador são a linha de total */}
       {itens.length > 0 && (
         <div className="md:hidden">
-          <Resumo frase={`A carteira de ${parceiro}${filtroCorretora} tem ${fmtNum(itens.length)} ${itens.length === 1 ? 'conta' : 'contas'}: ${fmtNum(abertas)} abertas, ${fmtNum(ativacoes)} ativações e ${fmtNum(noPrazo)} ainda no prazo.`}
+          <Resumo frase={`A carteira de ${parceiro}${filtroCorretora} tem ${fmtNum(itens.length)} ${itens.length === 1 ? 'conta' : 'contas'}: ${fmtNum(abertas)} abertas, ${fmtNum(ativacoes)} ativações e ${fmtNum(noPrazo)} ainda no prazo.${textoFora ? ` ${textoFora.charAt(0).toUpperCase()}${textoFora.slice(1)}.` : ''}`}
             apoio={`Somam ${totalAbertura ? r0(totalAbertura) : 'R$ 0'} de abertura e ${totalAtivacao ? r0(totalAtivacao) : 'R$ 0'} de ativação.`} />
         </div>
       )}
@@ -194,27 +200,30 @@ export async function AbaCarteira({ parceiro, corretora }: FiltroAba) {
               {itens.length === 0 && <LinhaVazia colunas={10}>Nenhuma conta atribuída a {parceiro}{filtroCorretora}.</LinhaVazia>}
               {itens.map((i, n) => {
                 const slug = isCorretora(i.corretora) ? CORRETORA_SLUG[i.corretora] : null
+                const naoConta = marcados.has(i.cliente_id)
                 const apoio = [
                   corretora ? null : corretoraNome(i.corretora),
                   i.data_abertura ? `aberta em ${dataCurta(i.data_abertura)}` : null,
                   i.data_ativacao ? `ativada em ${dataCurta(i.data_ativacao)}` : i.data_abertura && i.situacao === 'Aberto, no prazo' ? `prazo até ${dataCurta(i.limite_ativacao)}` : null,
                   i.reativacoes ? `${fmtNum(i.reativacoes)} ${i.reativacoes === 1 ? 'reativação' : 'reativações'}, última em ${dataCurta(i.ultima_reativacao)}` : null,
-                  i.valor_abertura ? `abertura ${r0(i.valor_abertura)}` : null,
-                  i.valor_ativacao ? `ativação ${r0(i.valor_ativacao)}` : null,
+                  !naoConta && i.valor_abertura ? `abertura ${r0(i.valor_abertura)}` : null,
+                  !naoConta && i.valor_ativacao ? `ativação ${r0(i.valor_ativacao)}` : null,
                 ].filter(Boolean)
                 return (
                   <tr key={`${i.cliente_id}:${i.corretora}`} className={alemDoLimite(n)}>
-                    <td className="cel-titulo max-w-[240px] truncate font-medium">{slug ? <Link href={`/${slug}/clientes/${i.cliente_id}`} className="link">{i.nome}</Link> : i.nome}</td>
-                    <td className="cel-sub md:hidden"><SeloLista variante={SITUACAO[i.situacao] ?? 'neutral'}>{i.situacao}</SeloLista>{apoio.map(a => ` · ${a}`).join('')}</td>
+                    <td className={cn('cel-titulo max-w-[240px] truncate', naoConta ? 'font-normal text-fg-muted' : 'font-medium')}>{slug ? <Link href={`/${slug}/clientes/${i.cliente_id}`} className={naoConta ? 'hover:underline' : 'link'}>{i.nome}</Link> : i.nome}</td>
+                    <td className="cel-sub md:hidden">{naoConta && <><SeloLista variante="neutral">Não conta</SeloLista> · </>}<SeloLista variante={naoConta ? 'neutral' : SITUACAO[i.situacao] ?? 'neutral'}>{i.situacao}</SeloLista>{apoio.map(a => ` · ${a}`).join('')}</td>
                     <td className="muted col-p2">{corretoraNome(i.corretora)}</td>
                     <td className="muted col-p3">{origemTexto(i.origem, i.data_lead, i.assessor_nome)}</td>
                     <td className="num col-p2">{dataCurta(i.data_abertura)}</td>
                     <td className="num col-p2">{dataCurta(i.data_ativacao)}</td>
                     <td className="num col-p3">{i.data_abertura ? dataCurta(i.limite_ativacao) : TRACO}</td>
-                    <td><Badge variant={SITUACAO[i.situacao] ?? 'neutral'}>{i.situacao}</Badge></td>
+                    <td>{naoConta
+                      ? <span className="inline-flex flex-wrap items-center gap-1.5"><Badge variant="neutral">Não conta</Badge><span className="text-label text-fg-muted">{i.situacao}</span></span>
+                      : <Badge variant={SITUACAO[i.situacao] ?? 'neutral'}>{i.situacao}</Badge>}</td>
                     <td className={cn('col-p2', !i.reativacoes && 'subtle')}>{i.reativacoes ? `${fmtNum(i.reativacoes)} · última ${dataCurta(i.ultima_reativacao)}` : TRACO}</td>
-                    <td className={cn('num', !i.valor_abertura && 'subtle')}>{r0(i.valor_abertura)}</td>
-                    <td className={cn('num', !i.valor_ativacao && 'subtle')}>{r0(i.valor_ativacao)}</td>
+                    <td className={cn('num', (naoConta || !i.valor_abertura) && 'subtle')}>{naoConta ? TRACO : r0(i.valor_abertura)}</td>
+                    <td className={cn('num', (naoConta || !i.valor_ativacao) && 'subtle')}>{naoConta ? TRACO : r0(i.valor_ativacao)}</td>
                   </tr>
                 )
               })}
@@ -222,7 +231,7 @@ export async function AbaCarteira({ parceiro, corretora }: FiltroAba) {
             {itens.length > 0 && (
               <tfoot>
                 <tr className="total">
-                  <td colSpan={6} className="cel-titulo">{fmtNum(abertas)} abertas · {fmtNum(ativacoes)} ativações</td>
+                  <td colSpan={6} className="cel-titulo">{fmtNum(abertas)} abertas · {fmtNum(ativacoes)} ativações{textoFora ? ` · ${textoFora}` : ''}</td>
                   <td className={cn('cel-sub', !noPrazo && 'vazio')}>{n0(noPrazo)} no prazo</td>
                   <td className={cn('col-p2 cel-sub', !reativacoes && 'vazio')}>{n0(reativacoes)} reativações</td>
                   <td className={cn('num cel-sub', !totalAbertura && 'vazio')} data-rotulo="abertura">{r0(totalAbertura)}</td>

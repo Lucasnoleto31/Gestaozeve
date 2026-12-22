@@ -6,7 +6,8 @@ import type { RegrasCorretora } from '@/lib/gestao/consultasParticipacao'
 import type { ParceiroRepasse } from '@/lib/gestao/btg'
 import { textoDaRegraCom } from '@/lib/gestao/participacao'
 import { listaDaCorretora } from '@/lib/gestao/consultasParceirosCliente'
-import { marcasDaPessoa } from '@/lib/gestao/consultasNaoConta'
+import { marcasDaPessoa, partesQueNaoContam } from '@/lib/gestao/consultasNaoConta'
+import type { ComissaoItem } from '@/lib/gestao/tipos'
 import { emVigor } from '@/lib/gestao/parceirosCliente'
 import { getProfile } from '@/lib/auth/getProfile'
 import { normTexto } from '@/lib/texto'
@@ -161,32 +162,50 @@ export async function AbaPagamentos({ parceiro, admin, comissionado = true, rece
 // ── Carteira ─────────────────────────────────────────────────────────────────
 export async function AbaCarteira({ parceiro, corretora }: FiltroAba) {
   const [itens, marcas] = await Promise.all([comissaoItens(parceiro, corretora), marcasDaPessoa(parceiro)])
+  const partes = await partesQueNaoContam(parceiro, corretora, marcas)
   const filtroCorretora = corretora ? ` na ${CORRETORA_LABEL[corretora]}` : ''
-  // S75: a conta tirada da comissão da pessoa fica na carteira com o selo "Não conta" e sai dos totais
-  const marcados = new Set(marcas.map(m => m.cliente_id))
-  const contam = itens.filter(i => !marcados.has(i.cliente_id))
-  const fora = itens.length - contam.length
-  const abertas = contam.filter(i => i.data_abertura).length
-  const reativacoes = contam.reduce((s, i) => s + i.reativacoes, 0)
-  const ativacoes = contam.filter(i => i.ativou_no_prazo).length + reativacoes
-  const noPrazo = contam.filter(i => i.situacao === 'Aberto, no prazo').length
-  const totalAbertura = contam.reduce((s, i) => s + i.valor_abertura, 0)
-  const totalAtivacao = contam.reduce((s, i) => s + i.valor_ativacao, 0)
+  // S75: cada marca vale do mês dela em diante. A conta em que nada mais conta fica com o selo "Não conta" e sai dos
+  // totais; a que tem uma parte de antes da marca soma só essa parte (como foi paga) e leva o aviso "não conta desde".
+  const desdeDe = new Map(marcas.map(m => [m.cliente_id, m.desde]))
+  const centavos = (x: number) => Math.round(x * 100) / 100
+  const contaDe = (i: ComissaoItem) => {
+    const desde = desdeDe.get(i.cliente_id) ?? null
+    if (!desde) return { desde, abertura: !!i.data_abertura, ativacao: i.ativou_no_prazo, reativacoes: i.reativacoes, valorAbertura: i.valor_abertura, valorAtivacao: i.valor_ativacao, nada: false }
+    const p = partes.get(`${i.cliente_id}:${i.corretora}`)
+    const abertura = !!i.data_abertura && (i.mes_abertura ?? i.data_abertura) < desde
+    const ativacao = i.ativou_no_prazo && !!i.data_ativacao && (i.mes_ativacao ?? i.data_ativacao) < desde
+    const reativacoes = Math.max(0, i.reativacoes - (p?.reativacoes ?? 0))
+    const valorAbertura = Math.max(0, centavos(i.valor_abertura - (p?.valorAbertura ?? 0)))
+    const valorAtivacao = Math.max(0, centavos(i.valor_ativacao - (p?.valorAtivacao ?? 0)))
+    return { desde, abertura, ativacao, reativacoes, valorAbertura, valorAtivacao, nada: !abertura && !ativacao && !reativacoes && !valorAbertura && !valorAtivacao }
+  }
+  const linhas = itens.map(i => ({ i, c: contaDe(i) }))
+  const fora = linhas.filter(l => l.c.nada).length
+  const abertas = linhas.filter(l => l.c.abertura).length
+  const reativacoes = linhas.reduce((s, l) => s + l.c.reativacoes, 0)
+  const ativacoes = linhas.filter(l => l.c.ativacao).length + reativacoes
+  // "no prazo" conta só a conta cuja ativação ainda pode contar: a marcada fica fora (a ativação dela cairia no mês da
+  // marca ou depois, que nunca é depois do mês atual) e mostra o selo em cinza
+  const noPrazo = linhas.filter(l => l.i.situacao === 'Aberto, no prazo' && !l.c.desde).length
+  const totalAbertura = centavos(linhas.reduce((s, l) => s + l.c.valorAbertura, 0))
+  const totalAtivacao = centavos(linhas.reduce((s, l) => s + l.c.valorAtivacao, 0))
   const textoFora = fora ? `${fora === 1 ? '1 não conta' : `${fmtNum(fora)} não contam`} na comissão` : ''
+  const txtAbertas = `${fmtNum(abertas)} ${abertas === 1 ? 'aberta' : 'abertas'}`
+  const txtAtivacoes = `${fmtNum(ativacoes)} ${ativacoes === 1 ? 'ativação' : 'ativações'}`
   const entram = 'Entram: lead que virou cliente, cliente com o parceiro na ficha, cliente de um assessor ligado ao parceiro, cliente cujo responsável interno é o parceiro e conta atribuída a ele na campanha de ativação.'
   return (
     <>
       {/* Celular (DESIGN.md §8): a frase com as contagens e os dois totais, que no computador são a linha de total */}
       {itens.length > 0 && (
         <div className="md:hidden">
-          <Resumo frase={`A carteira de ${parceiro}${filtroCorretora} tem ${fmtNum(itens.length)} ${itens.length === 1 ? 'conta' : 'contas'}: ${fmtNum(abertas)} abertas, ${fmtNum(ativacoes)} ativações e ${fmtNum(noPrazo)} ainda no prazo.${textoFora ? ` ${textoFora.charAt(0).toUpperCase()}${textoFora.slice(1)}.` : ''}`}
+          <Resumo frase={`A carteira de ${parceiro}${filtroCorretora} tem ${fmtNum(itens.length)} ${itens.length === 1 ? 'conta' : 'contas'}: ${txtAbertas}, ${txtAtivacoes} e ${fmtNum(noPrazo)} ainda no prazo.${textoFora ? ` ${textoFora.charAt(0).toUpperCase()}${textoFora.slice(1)}.` : ''}`}
             apoio={`Somam ${totalAbertura ? r0(totalAbertura) : 'R$ 0'} de abertura e ${totalAtivacao ? r0(totalAtivacao) : 'R$ 0'} de ativação.`} />
         </div>
       )}
       {/* No celular quem entra na carteira fica atrás do "i" ao lado do título; cada conta é uma linha que abre a
           ficha (tbl-lista): a situação primeiro, depois as datas e o que rendeu de abertura e de ativação (só o que
           tem valor). A linha de apoio é uma célula só de celular, para a situação vir na frente. */}
-      <Panel title={<>Carteira · {fmtNum(itens.length)} contas<Dica className="ml-1.5 md:hidden" texto={entram} /></>} subtitle={<span className="max-md:hidden">{entram}</span>}>
+      <Panel title={<>Carteira · {fmtNum(itens.length)} {itens.length === 1 ? 'conta' : 'contas'}<Dica className="ml-1.5 md:hidden" texto={entram} /></>} subtitle={<span className="max-md:hidden">{entram}</span>}>
         <MostrarMais total={itens.length}>
         <div className="tbl-wrap max-h-[75vh]">
           <table className="tbl tbl-dense tbl-lista lista-abre">
@@ -198,21 +217,34 @@ export async function AbaCarteira({ parceiro, corretora }: FiltroAba) {
             </thead>
             <tbody>
               {itens.length === 0 && <LinhaVazia colunas={10}>Nenhuma conta atribuída a {parceiro}{filtroCorretora}.</LinhaVazia>}
-              {itens.map((i, n) => {
+              {linhas.map(({ i, c }, n) => {
                 const slug = isCorretora(i.corretora) ? CORRETORA_SLUG[i.corretora] : null
-                const naoConta = marcados.has(i.cliente_id)
+                const naoConta = c.nada
+                const aviso = c.desde && !c.nada ? `não conta desde ${mesCurto(c.desde)}` : null
+                // cinza quando a situação já não rende nada: a conta que não conta e a marcada ainda no prazo (a
+                // ativação que vier não conta); "Ativado" de antes da marca segue com a cor, porque contou
+                const corDoSelo = naoConta || (c.desde && i.situacao === 'Aberto, no prazo') ? 'neutral' : SITUACAO[i.situacao] ?? 'neutral'
+                // na conta que ainda conta em parte, as reativações do mês da marca em diante aparecem à parte (o total
+                // soma só as de antes); a que não conta mais mostra a história, já com o selo
+                const reatFora = c.nada ? 0 : i.reativacoes - c.reativacoes
+                const reatTexto = reatFora > 0
+                  ? `${c.reativacoes ? `${fmtNum(c.reativacoes)} · ` : ''}${fmtNum(reatFora)} não ${reatFora === 1 ? 'conta' : 'contam'}`
+                  : i.reativacoes ? `${fmtNum(i.reativacoes)} · última ${dataCurta(i.ultima_reativacao)}` : null
+                const reatApoio = reatFora > 0
+                  ? `${c.reativacoes ? `${fmtNum(c.reativacoes)} ${c.reativacoes === 1 ? 'reativação' : 'reativações'} e ` : ''}${fmtNum(reatFora)} ${reatFora === 1 ? 'reativação que não conta' : 'reativações que não contam'}`
+                  : i.reativacoes ? `${fmtNum(i.reativacoes)} ${i.reativacoes === 1 ? 'reativação' : 'reativações'}, última em ${dataCurta(i.ultima_reativacao)}` : null
                 const apoio = [
                   corretora ? null : corretoraNome(i.corretora),
                   i.data_abertura ? `aberta em ${dataCurta(i.data_abertura)}` : null,
                   i.data_ativacao ? `ativada em ${dataCurta(i.data_ativacao)}` : i.data_abertura && i.situacao === 'Aberto, no prazo' ? `prazo até ${dataCurta(i.limite_ativacao)}` : null,
-                  i.reativacoes ? `${fmtNum(i.reativacoes)} ${i.reativacoes === 1 ? 'reativação' : 'reativações'}, última em ${dataCurta(i.ultima_reativacao)}` : null,
-                  !naoConta && i.valor_abertura ? `abertura ${r0(i.valor_abertura)}` : null,
-                  !naoConta && i.valor_ativacao ? `ativação ${r0(i.valor_ativacao)}` : null,
+                  reatApoio,
+                  !naoConta && c.valorAbertura ? `abertura ${r0(c.valorAbertura)}` : null,
+                  !naoConta && c.valorAtivacao ? `ativação ${r0(c.valorAtivacao)}` : null,
                 ].filter(Boolean)
                 return (
                   <tr key={`${i.cliente_id}:${i.corretora}`} className={alemDoLimite(n)}>
-                    <td className={cn('cel-titulo max-w-[240px] truncate', naoConta ? 'font-normal text-fg-muted' : 'font-medium')}>{slug ? <Link href={`/${slug}/clientes/${i.cliente_id}`} className={naoConta ? 'hover:underline' : 'link'}>{i.nome}</Link> : i.nome}</td>
-                    <td className="cel-sub md:hidden">{naoConta && <><SeloLista variante="neutral">Não conta</SeloLista> · </>}<SeloLista variante={naoConta ? 'neutral' : SITUACAO[i.situacao] ?? 'neutral'}>{i.situacao}</SeloLista>{apoio.map(a => ` · ${a}`).join('')}</td>
+                    <td className={cn('cel-titulo max-w-[240px] truncate', naoConta ? 'font-normal text-fg-muted' : 'font-medium')}>{slug ? <Link href={`/${slug}/clientes/${i.cliente_id}`} className={naoConta ? 'hover:underline' : 'link'}>{i.nome}</Link> : i.nome}{aviso && <span className="block text-xs font-normal text-fg-muted">{aviso}</span>}</td>
+                    <td className="cel-sub md:hidden">{naoConta && <><SeloLista variante="neutral">Não conta</SeloLista> · </>}<SeloLista variante={corDoSelo}>{i.situacao}</SeloLista>{apoio.map(a => ` · ${a}`).join('')}</td>
                     <td className="muted col-p2">{corretoraNome(i.corretora)}</td>
                     <td className="muted col-p3">{origemTexto(i.origem, i.data_lead, i.assessor_nome)}</td>
                     <td className="num col-p2">{dataCurta(i.data_abertura)}</td>
@@ -220,10 +252,10 @@ export async function AbaCarteira({ parceiro, corretora }: FiltroAba) {
                     <td className="num col-p3">{i.data_abertura ? dataCurta(i.limite_ativacao) : TRACO}</td>
                     <td>{naoConta
                       ? <span className="inline-flex flex-wrap items-center gap-1.5"><Badge variant="neutral">Não conta</Badge><span className="text-label text-fg-muted">{i.situacao}</span></span>
-                      : <Badge variant={SITUACAO[i.situacao] ?? 'neutral'}>{i.situacao}</Badge>}</td>
-                    <td className={cn('col-p2', !i.reativacoes && 'subtle')}>{i.reativacoes ? `${fmtNum(i.reativacoes)} · última ${dataCurta(i.ultima_reativacao)}` : TRACO}</td>
-                    <td className={cn('num', (naoConta || !i.valor_abertura) && 'subtle')}>{naoConta ? TRACO : r0(i.valor_abertura)}</td>
-                    <td className={cn('num', (naoConta || !i.valor_ativacao) && 'subtle')}>{naoConta ? TRACO : r0(i.valor_ativacao)}</td>
+                      : <Badge variant={corDoSelo}>{i.situacao}</Badge>}</td>
+                    <td className={cn('col-p2', !reatTexto && 'subtle')}>{reatTexto ?? TRACO}</td>
+                    <td className={cn('num', (naoConta || !c.valorAbertura) && 'subtle')}>{naoConta ? TRACO : r0(c.valorAbertura)}</td>
+                    <td className={cn('num', (naoConta || !c.valorAtivacao) && 'subtle')}>{naoConta ? TRACO : r0(c.valorAtivacao)}</td>
                   </tr>
                 )
               })}
@@ -231,9 +263,9 @@ export async function AbaCarteira({ parceiro, corretora }: FiltroAba) {
             {itens.length > 0 && (
               <tfoot>
                 <tr className="total">
-                  <td colSpan={6} className="cel-titulo">{fmtNum(abertas)} abertas · {fmtNum(ativacoes)} ativações{textoFora ? ` · ${textoFora}` : ''}</td>
+                  <td colSpan={6} className="cel-titulo">{txtAbertas} · {txtAtivacoes}{textoFora ? ` · ${textoFora}` : ''}</td>
                   <td className={cn('cel-sub', !noPrazo && 'vazio')}>{n0(noPrazo)} no prazo</td>
-                  <td className={cn('col-p2 cel-sub', !reativacoes && 'vazio')}>{n0(reativacoes)} reativações</td>
+                  <td className={cn('col-p2 cel-sub', !reativacoes && 'vazio')}>{n0(reativacoes)} {reativacoes === 1 ? 'reativação' : 'reativações'}</td>
                   <td className={cn('num cel-sub', !totalAbertura && 'vazio')} data-rotulo="abertura">{r0(totalAbertura)}</td>
                   <td className={cn('num cel-sub', !totalAtivacao && 'vazio')} data-rotulo="ativação">{r0(totalAtivacao)}</td>
                 </tr>

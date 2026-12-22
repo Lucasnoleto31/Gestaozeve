@@ -1,6 +1,6 @@
 // Contas que não contam na comissão de uma pessoa (S75, comissao_nao_conta). A regra fica em remuneracao.ts
 // (separarNaoContam); aqui só a leitura, usada pela remuneração por níveis, pela Carteira de Comissões e pela coluna
-// Comissão de Ativação › Ativados. Só servidor.
+// Comissão de Ativação › Ativados e pela trava da troca de responsável. Só servidor.
 import { equipe, falha, str, type Admin } from './guard'
 import { relacaoAusente } from './ativacao'
 import type { ContaQueNaoConta } from './remuneracao'

@@ -7,7 +7,7 @@ import { mesmaPessoa } from '@/lib/texto'
 import { fmtDate, hojeBrasil } from '@/lib/periodo'
 import { relacaoAusente } from './ativacao'
 import { falha, somenteAdmin } from './guard'
-import { parseMes } from './meses'
+import { mesAtual, mesCurto, parseMes } from './meses'
 import type { Resultado } from './tipos'
 
 const SEM_S62 = 'A tabela de níveis ainda não existe no banco: rode a S62 (supabase-s62-remuneracao-niveis.sql) no Supabase.'
@@ -104,7 +104,7 @@ export async function salvarPessoaNoModelo(nome: string, nivelDesdeIn: string, t
 // está na remuneração por níveis: quem está no modelo não mexe nem nas próprias contas nem nas de outra pessoa (tirar
 // a conta de alguém pode passar o cliente para a base de quem marcou). A conferência é pelo nome do usuário, como no
 // resto do sistema; por isso cada marca e cada "Volta a contar" grava também o usuário, e a desfeita fica como histórico.
-async function pessoaDaLista(db: Awaited<ReturnType<typeof somenteAdmin>>['db'], pessoa: string, quem: string | null | undefined): Promise<string> {
+async function pessoaDaLista(db: Awaited<ReturnType<typeof somenteAdmin>>['db'], pessoa: string, quem: string | null | undefined): Promise<{ nome: string; entrada: string }> {
   const { data, error } = await db.from('responsaveis').select('nome, nivel_desde')
   if (error) { if (semTabela(error)) throw new Error(SEM_S62); falha(error, 'responsaveis') }
   const todos = (data ?? []) as { nome: string; nivel_desde: string | null }[]
@@ -112,20 +112,28 @@ async function pessoaDaLista(db: Awaited<ReturnType<typeof somenteAdmin>>['db'],
   if (!r) throw new Error(`${pessoa} não está em Parâmetros › Responsáveis.`)
   if (!r.nivel_desde) throw new Error(`${r.nome} não está na remuneração por níveis: a lista vale só para quem está no modelo.`)
   if (todos.some(x => x.nivel_desde && mesmaPessoa(quem, x.nome))) throw new Error('Só um admin que não está na remuneração por níveis pode tirar ou devolver contas da comissão.')
-  return r.nome
+  const entrada = parseMes(r.nivel_desde)
+  if (!entrada) throw new Error(`A entrada de ${r.nome} no modelo de níveis está sem mês: confira em Parâmetros › Responsáveis.`)
+  return { nome: r.nome, entrada }
 }
 
-export async function naoContarNaComissao(clienteId: string, pessoaIn: string, motivoIn: string): Promise<Resultado<null>> {
+// desdeIn = o 1º mês em que a conta não conta ('YYYY-MM-01'): da entrada da pessoa no modelo até o mês atual; os
+// meses de antes ficam como foram pagos (Lucas, 22/12/2026: "Só de dezembro em diante")
+export async function naoContarNaComissao(clienteId: string, pessoaIn: string, motivoIn: string, desdeIn: string): Promise<Resultado<null>> {
   try {
     const { db, profile } = await somenteAdmin()
     if (!UUID.test(clienteId)) throw new Error('Cliente inválido.')
     const motivo = motivoIn.trim().replace(/\s+/g, ' ')
     if (motivo.length < 3) throw new Error('Escreva o motivo (só o admin vê).')
     if (motivo.length > 300) throw new Error('O motivo pode ter até 300 letras.')
-    const pessoa = await pessoaDaLista(db, pessoaIn, profile.nome)
+    const { nome: pessoa, entrada } = await pessoaDaLista(db, pessoaIn, profile.nome)
+    const desde = parseMes(desdeIn)
+    if (!desde || !/^\d{4}-\d{2}-01$/.test(desdeIn)) throw new Error('Escolha o mês a partir do qual a conta não conta.')
+    if (desde < entrada) throw new Error(`O mês não pode ser antes da entrada de ${pessoa} no modelo de níveis (${mesCurto(entrada)}).`)
+    if (desde > mesAtual()) throw new Error('O mês não pode ser depois do mês atual.')
     // uma linha nova a cada marca: a desfeita antes fica como histórico (o banco aceita uma só que vale por vez)
     const { error } = await db.from('comissao_nao_conta').insert({
-      cliente_id: clienteId, pessoa, motivo, marcado_em: fmtDate(hojeBrasil()), marcado_por: profile.user_id, marcado_por_nome: profile.nome,
+      cliente_id: clienteId, pessoa, motivo, desde, marcado_em: fmtDate(hojeBrasil()), marcado_por: profile.user_id, marcado_por_nome: profile.nome,
     })
     if (error) {
       if (relacaoAusente(error)) throw new Error(SEM_S75)
@@ -145,7 +153,7 @@ export async function voltarAContarNaComissao(clienteId: string, pessoaIn: strin
   try {
     const { db, profile } = await somenteAdmin()
     if (!UUID.test(clienteId)) throw new Error('Cliente inválido.')
-    const pessoa = await pessoaDaLista(db, pessoaIn, profile.nome)
+    const { nome: pessoa } = await pessoaDaLista(db, pessoaIn, profile.nome)
     const agora = new Date().toISOString()
     const { data, error } = await db.from('comissao_nao_conta')
       .update({ desfeito_em: agora, desfeito_por: profile.user_id, desfeito_por_nome: profile.nome, updated_at: agora })

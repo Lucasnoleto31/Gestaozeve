@@ -198,10 +198,19 @@ export async function AbaExtratoNivel({ parceiro, corretora, mesRef, podeMarcar 
   const foraEventos = conta.naoContam.filter(e => doFiltro(e.corretora))
   const foraBase = conta.baseNaoConta.filter(b => doFiltro(b.corretora))
   const clientesFora = new Set([...foraEventos.map(e => e.cliente_id), ...foraBase.map(b => b.cliente_id)])
-  const motivoDe = new Map(r.naoConta.marcas.filter(m => normTexto(m.pessoa) === normTexto(pessoa.nome)).map(m => [m.cliente_id, m.motivo]))
-  const acoes = (id: string, nome: string, marcado: boolean) => (podeMarcar
-    ? <td className="text-right cel-acoes acoes-embaixo"><BotaoNaoConta clienteId={id} cliente={nome} pessoa={pessoa.nome} marcado={marcado} instalado={r.naoConta.instalado} /></td>
-    : null)
+  // cada marca vale do mês dela em diante: num mês de antes, a conta marcada conta (como foi paga) e leva o aviso
+  const marcaDe = new Map(r.naoConta.marcas.filter(m => normTexto(m.pessoa) === normTexto(pessoa.nome)).map(m => [m.cliente_id, m]))
+  const mesesDaMarca: string[] = []
+  for (let m = pessoa.nivelDesde; m <= r.mesFim; m = somarMeses(m, 1)) mesesDaMarca.push(m)
+  const acoes = (id: string, nome: string) => {
+    if (!podeMarcar) return null
+    const m = marcaDe.get(id)
+    return <td className="text-right cel-acoes acoes-embaixo"><BotaoNaoConta clienteId={id} cliente={nome} pessoa={pessoa.nome} marcado={!!m} desde={m?.desde} meses={mesesDaMarca} instalado={r.naoConta.instalado} /></td>
+  }
+  const avisoDesde = (id: string) => {
+    const m = marcaDe.get(id)
+    return m ? <span className="block text-xs font-normal text-fg-muted">não conta desde {mesCurto(m.desde)}</span> : null
+  }
   const colunasAcoes = podeMarcar ? 1 : 0
   const naoConta = <span className="text-label font-normal text-fg-muted max-md:text-[13px]">não conta</span>
   const liquido = base.reduce((s, b) => s + b.liquido, 0)
@@ -259,24 +268,24 @@ export async function AbaExtratoNivel({ parceiro, corretora, mesRef, podeMarcar 
               {linhaEventos.length === 0 && foraEventos.length === 0 && <LinhaVazia colunas={6 + colunasAcoes}>Nenhuma conta aberta, ativada ou reativada em {mesLongo(mesRef)}{naCorretora(corretora)}.</LinhaVazia>}
               {linhaEventos.map((e, i) => (
                 <tr key={e.chave} className={alemDoLimite(i)}>
-                  <td className="cel-titulo font-medium">{link(e.cliente_id, e.corretora, e.nome)}</td>
+                  <td className="cel-titulo font-medium">{link(e.cliente_id, e.corretora, e.nome)}{avisoDesde(e.cliente_id)}</td>
                   <td className={cn('muted col-p2', celCorretora)}>{corretoraNome(e.corretora)}</td>
                   <td className="col-p2 cel-sub"><SeloLista variante={e.variante}>{e.rotulo}</SeloLista></td>
                   <td className="num col-p2 cel-sub">{dataCurta(e.data)}</td>
                   <td className={cn('num col-p3 cel-sub', !e.pontos && 'subtle vazio')}>{e.pontos ? <>{fmtNum(e.pontos)}<span className="md:hidden"> {e.pontos === 1 ? 'ponto' : 'pontos'}</span></> : TRACO}</td>
                   <td className={cn('num cel-valor', !e.valor && 'subtle')}>{r0(e.valor)}</td>
-                  {acoes(e.cliente_id, e.nome, false)}
+                  {acoes(e.cliente_id, e.nome)}
                 </tr>
               ))}
               {foraEventos.map((e, i) => (
                 <tr key={`x:${e.cliente_id}:${e.corretora}:${e.tipo}:${e.data}`} className={alemDoLimite(linhaEventos.length + i)}>
                   <td className="cel-titulo">{link(e.cliente_id, e.corretora, e.nome, true)}</td>
                   <td className={cn('muted col-p2', celCorretora)}>{corretoraNome(e.corretora)}</td>
-                  <td className="col-p2 cel-sub" title={podeMarcar ? motivoDe.get(e.cliente_id) : undefined}><SeloLista variante="neutral">{TIPO[e.tipo].label}</SeloLista></td>
+                  <td className="col-p2 cel-sub" title={podeMarcar ? marcaDe.get(e.cliente_id)?.motivo : undefined}><SeloLista variante="neutral">{TIPO[e.tipo].label}</SeloLista></td>
                   <td className="num col-p2 cel-sub muted">{dataCurta(e.data)}</td>
                   <td className="num col-p3 cel-sub subtle vazio">{TRACO}</td>
                   <td className={cn('num cel-valor')}>{naoConta}</td>
-                  {acoes(e.cliente_id, e.nome, true)}
+                  {acoes(e.cliente_id, e.nome)}
                 </tr>
               ))}
             </tbody>
@@ -307,13 +316,13 @@ export async function AbaExtratoNivel({ parceiro, corretora, mesRef, podeMarcar 
                 const pct = b.cheio ? v.bonus1Ano : v.bonusDepois
                 return (
                   <tr key={`${b.cliente_id}:${b.corretora}`} className={alemDoLimite(i)}>
-                    <td className="cel-titulo font-medium">{link(b.cliente_id, b.corretora, b.nome)}</td>
+                    <td className="cel-titulo font-medium">{link(b.cliente_id, b.corretora, b.nome)}{avisoDesde(b.cliente_id)}</td>
                     <td className={cn('muted col-p2', celCorretora)}>{corretoraNome(b.corretora)}</td>
                     <td className="muted col-p3 cel-sub">{TIPO[b.tipoMovimento].label} em {dataCurta(b.ultimoMovimento)}</td>
                     <td className={cn('num col-p2 cel-sub', b.liquido < 0 && 'text-loss')} data-rotulo={'líquido\u00a0de'}>{r0(b.liquido)}</td>
                     <td className="num col-p3 muted cel-sub" data-rotulo={'bônus\u00a0de'}>{pctTxt(pct)}</td>
                     <td className={cn('num cel-valor', !b.liquido && 'subtle')}>{r0(b.liquido * pct)}</td>
-                    {acoes(b.cliente_id, b.nome, false)}
+                    {acoes(b.cliente_id, b.nome)}
                   </tr>
                 )
               })}
@@ -329,8 +338,8 @@ export async function AbaExtratoNivel({ parceiro, corretora, mesRef, podeMarcar 
                   <td className="muted col-p3 cel-sub">{TIPO[b.tipoMovimento].label} em {dataCurta(b.ultimoMovimento)}</td>
                   <td className="num col-p2 cel-sub muted" data-rotulo={'líquido\u00a0de'}>{r0(b.liquido)}</td>
                   <td className="num col-p3 cel-sub subtle vazio">{TRACO}</td>
-                  <td className={cn('num cel-valor')} title={podeMarcar ? motivoDe.get(b.cliente_id) : undefined}>{naoConta}</td>
-                  {acoes(b.cliente_id, b.nome, true)}
+                  <td className={cn('num cel-valor')} title={podeMarcar ? marcaDe.get(b.cliente_id)?.motivo : undefined}>{naoConta}</td>
+                  {acoes(b.cliente_id, b.nome)}
                 </tr>
               ))}
             </tbody>
@@ -370,13 +379,13 @@ export async function AbaPagamentosNivel({ parceiro, admin, podeMarcar = false }
             <li><span className="text-fg">Valor do mês</span>: fixo do nível + cada evento pelo valor do nível + a segunda metade da reativação que segue girando 3 meses depois (só a feita no modelo) + o bônus da base.</li>
             <li><span className="text-fg">Por corretora</span>: eventos e bônus contam onde aconteceram; o fixo se divide pelos pontos do mês em cada corretora (sem pontos, fica na Genial).</li>
             <li>Os pagamentos lançados abatem do saldo, que soma a comissão por conta de antes do modelo e a conta do nível depois.</li>
-            <li><span className="text-fg">Contas que não contam</span>: o admin pode tirar a conta de um cliente da comissão de uma pessoa (pelo Extrato dela). Saem os eventos dela nesse cliente, os pontos e o cliente da base ativa, nos meses do modelo de níveis e nas duas corretoras; antes do modelo fica a comissão por conta que foi paga. Quem tira e devolve é um admin que não está no modelo.</li>
+            <li><span className="text-fg">Contas que não contam</span>: o admin pode tirar a conta de um cliente da comissão de uma pessoa (pelo Extrato dela). Saem os eventos dela nesse cliente, os pontos e o cliente da base ativa, do mês escolhido em diante e nas duas corretoras; os meses de antes ficam como foram pagos. Quem tira e devolve é um admin que não está no modelo.</li>
           </ul>
         </Panel>
         </RecolheNoCelular>
       </div>
       {pessoa && marcas.length > 0 && (
-        <Panel variant="card" title="Contas que não contam" subtitle={`${marcas.length === 1 ? '1 conta tirada' : `${fmtNum(marcas.length)} contas tiradas`} da comissão de ${pessoa.nome}, nos meses do modelo de níveis. As contas e os ativados do escritório continuam contando.`}>
+        <Panel variant="card" title="Contas que não contam" subtitle={`${marcas.length === 1 ? '1 conta tirada' : `${fmtNum(marcas.length)} contas tiradas`} da comissão de ${pessoa.nome}, ${marcas.length === 1 ? 'do mês indicado' : 'cada uma do mês indicado'} em diante; os meses de antes ficam como foram pagos. As contas e os ativados do escritório continuam contando.`}>
           <ul className="divide-y divide-line">
             {marcas.map(m => {
               const c = corretoraDe.get(m.cliente_id)
@@ -386,10 +395,10 @@ export async function AbaPagamentosNivel({ parceiro, admin, podeMarcar = false }
                   <div className="min-w-0">
                     <p className="text-dense text-fg">{c && isCorretora(c) ? <Link href={`/${CORRETORA_SLUG[c]}/clientes/${m.cliente_id}`} className="link">{nome}</Link> : nome}</p>
                     <p className="text-label text-fg-muted">
-                      {`marcada em ${dataCurta(m.marcadoEm)}${m.marcadoPorNome ? `, por ${m.marcadoPorNome.split(' ')[0]}` : ''}`}{podeMarcar && m.motivo ? ` · ${m.motivo}` : ''}
+                      {`não conta desde ${mesCurto(m.desde)} · marcada em ${dataCurta(m.marcadoEm)}${m.marcadoPorNome ? `, por ${m.marcadoPorNome.split(' ')[0]}` : ''}`}{podeMarcar && m.motivo ? ` · ${m.motivo}` : ''}
                     </p>
                   </div>
-                  {podeMarcar && <BotaoNaoConta clienteId={m.cliente_id} cliente={nome} pessoa={pessoa.nome} marcado instalado={r.naoConta.instalado} />}
+                  {podeMarcar && <BotaoNaoConta clienteId={m.cliente_id} cliente={nome} pessoa={pessoa.nome} marcado desde={m.desde} instalado={r.naoConta.instalado} />}
                 </li>
               )
             })}

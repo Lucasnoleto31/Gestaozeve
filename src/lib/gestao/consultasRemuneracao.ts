@@ -210,8 +210,8 @@ async function carregar(db: Admin, comParceirosGenial: boolean, configLida?: Con
   // a base de cada um depende dos movimentos de todos os comissionados (o cliente é de quem mexeu por último)
   const nomes = [...new Set([...config.comissionados, ...config.pessoas.map(p => p.nome)])]
   const [lidos, naoConta] = await Promise.all([config.pessoas.length ? lerEventos(db, nomes) : Promise.resolve([]), lerNaoContam(db)])
-  // S75: os eventos da pessoa nos clientes marcados para ela saem antes de tudo (contagem, valor, pontos, dono da base,
-  // bônus, nível e saldo) nos meses do modelo dela; contaDaPessoa devolve os de antes do modelo. O giro é lido também
+  // S75: os eventos da pessoa nos clientes marcados para ela ficam à parte (naoContam); contaDaPessoa os tira de tudo
+  // (contagem, valor, pontos, dono da base, bônus, nível e saldo) do mês de cada marca em diante. O giro é lido também
   // desses clientes, para o Extrato mostrar a base que deixou de contar.
   const { contam: eventos, naoContam } = separarNaoContam(lidos, naoConta.marcas)
   const ids = [...new Set(lidos.map(e => e.cliente_id))]
@@ -244,7 +244,7 @@ async function carregar(db: Admin, comParceirosGenial: boolean, configLida?: Con
     }
     // XP: sem cadeia ainda, o cliente não entra na base
   }
-  return { config, dados: { pessoas: config.pessoas, tabelas: config.tabelas, reguas: config.reguas, eventos, liquido, girou, naoContam }, mesIni, mesFim, naoConta }
+  return { config, dados: { pessoas: config.pessoas, tabelas: config.tabelas, reguas: config.reguas, eventos, liquido, girou, naoContam, marcas: naoConta.marcas }, mesIni, mesFim, naoConta }
 }
 
 // Comissões (admin e vendedor): a remuneração de toda a equipe, uma vez por requisição

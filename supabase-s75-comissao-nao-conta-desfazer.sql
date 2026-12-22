@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS public.comissao_nao_conta_s75 (
   cliente_id uuid NOT NULL,
   pessoa text NOT NULL,
   motivo text,
+  desde date,
   marcado_em date,
   marcado_por uuid,
   marcado_por_nome text,
@@ -42,12 +43,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.comissao_nao_conta_s75 TO service
 DO $$
 BEGIN
   IF to_regclass('public.comissao_nao_conta') IS NOT NULL THEN
-    EXECUTE 'INSERT INTO public.comissao_nao_conta_s75 (id, cliente_id, pessoa, motivo, marcado_em, marcado_por,
+    EXECUTE 'INSERT INTO public.comissao_nao_conta_s75 (id, cliente_id, pessoa, motivo, desde, marcado_em, marcado_por,
                marcado_por_nome, desfeito_em, desfeito_por, desfeito_por_nome, created_at, updated_at)
-             SELECT id, cliente_id, pessoa, motivo, marcado_em, marcado_por, marcado_por_nome, desfeito_em, desfeito_por,
-               desfeito_por_nome, created_at, updated_at
+             SELECT id, cliente_id, pessoa, motivo, desde, marcado_em, marcado_por, marcado_por_nome, desfeito_em,
+               desfeito_por, desfeito_por_nome, created_at, updated_at
              FROM public.comissao_nao_conta
-             ON CONFLICT (id) DO UPDATE SET motivo = EXCLUDED.motivo, desfeito_em = EXCLUDED.desfeito_em,
+             ON CONFLICT (id) DO UPDATE SET motivo = EXCLUDED.motivo, desde = EXCLUDED.desde, desfeito_em = EXCLUDED.desfeito_em,
                desfeito_por = EXCLUDED.desfeito_por, desfeito_por_nome = EXCLUDED.desfeito_por_nome,
                updated_at = EXCLUDED.updated_at, guardado_em = now()';
   END IF;

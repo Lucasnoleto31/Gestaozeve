@@ -205,6 +205,41 @@ describe('contas que não contam (S75)', () => {
     expect(dez.base.map(b => b.cliente_id)).toEqual(['z'])
     expect(dez.baseNaoConta.map(b => [b.cliente_id, b.ficaCom])).toEqual([['x', null]])
   })
+  it('cada marca vale do mês dela em diante: o mês de antes fica como foi pago', () => {
+    // Lucas, 22/12/2026: "Só de dezembro em diante". g foi aberto e ativado em nov (já pago); b só em dez; u e v
+    // contam sempre. Na ordem do motor: o mais novo primeiro
+    const lidos = [
+      ev('Aikon', 'g', 'ativacao', '2026-10-10'),
+      ev('Milena', 'b', 'ativacao', '2026-12-07', 'BTG'), ev('Milena', 'b', 'abertura', '2026-12-04', 'BTG'),
+      ev('Milena', 'g', 'ativacao', '2026-11-23'), ev('Milena', 'g', 'abertura', '2026-11-18'),
+      ev('Milena', 'u', 'ativacao', '2026-11-10'), ev('Milena', 'v', 'abertura', '2026-11-05'),
+    ]
+    const marcas = [{ cliente_id: 'g', pessoa: 'Milena', desde: '2026-12-01' }, { cliente_id: 'b', pessoa: 'Milena', desde: '2026-12-01' }]
+    const { contam, naoContam } = separarNaoContam(lidos, marcas)
+    const liquido = new Map([[chaveMes('g', 'GENIAL', '2026-11-01'), 500], [chaveMes('g', 'GENIAL', '2026-12-01'), 1000]])
+    const d: DadosRemuneracao = {
+      pessoas: [{ nome: 'Milena', nivelDesde: '2026-11-01', trabalhaDesde: null }], tabelas: [NIVEIS_PADRAO], reguas: [REGUA_PADRAO],
+      eventos: contam, liquido, girou: new Set(liquido.keys()), naoContam, marcas,
+    }
+    const [nov, dez] = contaDaPessoa('Milena', ['2026-11-01', '2026-12-01'], d)
+    // novembro: g conta inteiro (eventos, pontos e base), sem cinza, na ordem das datas
+    expect(nov.eventos.map(e => `${e.cliente_id}:${e.tipo}`)).toEqual(['g:ativacao', 'g:abertura', 'u:ativacao', 'v:abertura'])
+    expect(nov.base.map(b => b.cliente_id)).toEqual(['g'])
+    expect(nov.naoContam).toEqual([])
+    expect(nov.baseNaoConta).toEqual([])
+    // Nível 1: fixo 1.000 + 2 aberturas de 10 + 2 ativações de 20 + 2,5 % de 500
+    expect(nov.valor.total).toBeCloseTo(1072.5)
+    // dezembro: b sai e aparece em cinza; g sai da base e fica com quem tem o movimento anterior
+    expect(dez.eventos).toEqual([])
+    expect(dez.naoContam.map(e => `${e.cliente_id}:${e.tipo}`)).toEqual(['b:ativacao', 'b:abertura'])
+    expect(dez.base).toEqual([])
+    expect(dez.baseNaoConta.map(b => [b.cliente_id, b.ficaCom])).toEqual([['g', 'Aikon']])
+    expect(dez.valor.total).toBeCloseTo(1000)
+    // sem as datas das marcas, cada uma vale em todos os meses do modelo (novembro também perde g)
+    const [novSem] = contaDaPessoa('Milena', ['2026-11-01'], { ...d, marcas: undefined })
+    expect(novSem.eventos.map(e => e.cliente_id)).toEqual(['u', 'v'])
+    expect(novSem.naoContam.map(e => `${e.cliente_id}:${e.tipo}`)).toEqual(['g:ativacao', 'g:abertura'])
+  })
   it('quem não está no modelo fica com todos os eventos (comissão por conta)', () => {
     const lidos = [ev('Karen', 'x', 'abertura', '2026-12-05', 'BTG', 15)]
     const { contam, naoContam } = separarNaoContam(lidos, [{ cliente_id: 'x', pessoa: 'Karen', desde: '2026-11-01' }])

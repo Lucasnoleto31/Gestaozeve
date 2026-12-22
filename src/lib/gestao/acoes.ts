@@ -530,12 +530,26 @@ export async function salvarContasCliente(corretoraIn: string, clienteId: string
   })
 }
 
+// As marcas de "não conta" em vigor de um cliente (S75, Comissões › Extrato); null = sem a S75
+async function marcasNaoContaDe(db: Admin, clienteId: string): Promise<Row[] | null> {
+  const { data, error } = await db.from('comissao_nao_conta')
+    .select('pessoa, motivo, marcado_em, marcado_por, marcado_por_nome').eq('cliente_id', clienteId).is('desfeito_em', null)
+  if (error) {
+    if (relacaoAusente(error)) return null
+    falha(error, 'comissao_nao_conta')
+  }
+  return (data ?? []) as Row[]
+}
+
 // Junta dois cadastros da mesma pessoa (CPF/CNPJ repetido): mantém `manterId` e passa para ele
 // contas, lotes, leads, campos por corretora e tarifas do outro cadastro, que é apagado (S29).
+// S75: a S29 apaga o cadastro e, com ele, as marcas de "não conta"; elas são lidas antes e passam para o cadastro
+// que fica, sem trocar a marca que ele já tem para a mesma pessoa.
 export async function unificarClientes(manterId: string, removerId: string) {
   return tentar(async () => {
     const { db } = await somenteAdmin()
     if (!manterId || !removerId || manterId === removerId) throw new Error('Escolha dois cadastros diferentes')
+    const marcas = await marcasNaoContaDe(db, removerId)
     const { data, error } = await db.rpc('unificar_clientes', { p_manter: manterId, p_remover: removerId })
     if (error) {
       if (funcaoAusente(error)) throw new Error('Rode o script S29 no Supabase para liberar a unificação de cadastros')
@@ -543,6 +557,19 @@ export async function unificarClientes(manterId: string, removerId: string) {
     }
     for (const c of ['GENIAL', 'XP', 'BTG'] as Corretora[]) revalidarCorretora(c)
     revalidatePath('/leads', 'layout'); revalidatePath('/funil')
+    if (marcas?.length) {
+      const jaTem = new Set((await marcasNaoContaDe(db, manterId) ?? []).map(m => normTexto(String(m.pessoa ?? ''))))
+      const agora = new Date().toISOString()
+      const novas = marcas.filter(m => !jaTem.has(normTexto(String(m.pessoa ?? '')))).map(m => ({
+        cliente_id: manterId, pessoa: m.pessoa, motivo: m.motivo, marcado_em: m.marcado_em, marcado_por: m.marcado_por ?? null,
+        marcado_por_nome: m.marcado_por_nome ?? null, desfeito_em: null, desfeito_por_nome: null, updated_at: agora,
+      }))
+      if (novas.length) {
+        const { error: e } = await db.from('comissao_nao_conta').upsert(novas, { onConflict: 'cliente_id,pessoa' })
+        revalidatePath('/comissoes')
+        if (e) throw new Error(`Os cadastros foram unificados, mas ${novas.length === 1 ? 'a conta que não contava na comissão voltou a contar' : 'as contas que não contavam na comissão voltaram a contar'} (${e.message}). Marque de novo em Comissões › Extrato.`)
+      }
+    }
     const j = (data ?? {}) as Row
     return { contas: num(j.contas), lotes: num(j.lotes), leads: num(j.leads) }
   })

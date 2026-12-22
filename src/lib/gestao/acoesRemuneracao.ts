@@ -3,11 +3,16 @@
 // Grava a tabela de níveis, a régua de pontos e quem está no modelo de remuneração por níveis (S62), editados em
 // Comissões › Pagamentos e regras. Só o admin. A conta fica em remuneracao.ts; as leituras, em consultasRemuneracao.ts.
 import { revalidatePath } from 'next/cache'
+import { mesmaPessoa } from '@/lib/texto'
+import { fmtDate, hojeBrasil } from '@/lib/periodo'
+import { relacaoAusente } from './ativacao'
 import { falha, somenteAdmin } from './guard'
 import { parseMes } from './meses'
 import type { Resultado } from './tipos'
 
 const SEM_S62 = 'A tabela de níveis ainda não existe no banco: rode a S62 (supabase-s62-remuneracao-niveis.sql) no Supabase.'
+const SEM_S75 = 'A lista de contas que não contam ainda não existe no banco: rode a S75 (supabase-s75-comissao-nao-conta.sql) no Supabase.'
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const semTabela = (e: { code?: string; message: string } | null) => !!e && (['PGRST205', 'PGRST204', '42P01', '42703'].includes(e.code ?? '') || /does not exist|could not find/i.test(e.message))
 
 export type NivelForm = {
@@ -88,6 +93,63 @@ export async function salvarPessoaNoModelo(nome: string, nivelDesdeIn: string, t
     if (error) { if (semTabela(error)) throw new Error(SEM_S62); falha(error, 'responsaveis') }
     if (!data?.length) throw new Error(`${nome} não está em Parâmetros › Responsáveis.`)
     revalidatePath('/comissoes')
+    return { ok: true, dados: null }
+  } catch (e) {
+    return { ok: false, erro: e instanceof Error ? e.message : 'Erro inesperado' }
+  }
+}
+
+// ── Contas que não contam (S75) ──────────────────────────────────────────────
+// O admin tira um cliente da comissão de uma pessoa da equipe (e devolve com "Volta a contar"). A própria pessoa
+// não mexe nas dela, mesmo sendo admin: a ação confere quem está logado, não só o papel.
+async function pessoaDaLista(db: Awaited<ReturnType<typeof somenteAdmin>>['db'], pessoa: string, quem: string | null | undefined): Promise<string> {
+  const { data, error } = await db.from('responsaveis').select('nome, nivel_desde').eq('nome', pessoa).maybeSingle()
+  if (error) { if (semTabela(error)) throw new Error(SEM_S62); falha(error, 'responsaveis') }
+  const r = data as { nome: string; nivel_desde: string | null } | null
+  if (!r) throw new Error(`${pessoa} não está em Parâmetros › Responsáveis.`)
+  if (!r.nivel_desde) throw new Error(`${r.nome} não está na remuneração por níveis: a lista vale só para quem está no modelo.`)
+  if (mesmaPessoa(quem, r.nome)) throw new Error(`Só outro admin pode tirar ou devolver contas da comissão de ${r.nome}.`)
+  return r.nome
+}
+
+export async function naoContarNaComissao(clienteId: string, pessoaIn: string, motivoIn: string): Promise<Resultado<null>> {
+  try {
+    const { db, profile } = await somenteAdmin()
+    if (!UUID.test(clienteId)) throw new Error('Cliente inválido.')
+    const motivo = motivoIn.trim().replace(/\s+/g, ' ')
+    if (motivo.length < 3) throw new Error('Escreva o motivo (só o admin vê).')
+    if (motivo.length > 300) throw new Error('O motivo pode ter até 300 letras.')
+    const pessoa = await pessoaDaLista(db, pessoaIn, profile.nome)
+    const agora = new Date().toISOString()
+    const { error } = await db.from('comissao_nao_conta').upsert({
+      cliente_id: clienteId, pessoa, motivo, marcado_em: fmtDate(hojeBrasil()), marcado_por: profile.user_id, marcado_por_nome: profile.nome,
+      desfeito_em: null, desfeito_por_nome: null, updated_at: agora,
+    }, { onConflict: 'cliente_id,pessoa' })
+    if (error) {
+      if (relacaoAusente(error)) throw new Error(SEM_S75)
+      if (error.code === '23503') throw new Error('Cliente não encontrado.')
+      falha(error, 'comissao_nao_conta')
+    }
+    revalidatePath('/', 'layout')
+    return { ok: true, dados: null }
+  } catch (e) {
+    return { ok: false, erro: e instanceof Error ? e.message : 'Erro inesperado' }
+  }
+}
+
+// A linha fica na tabela, com quem desfez e quando
+export async function voltarAContarNaComissao(clienteId: string, pessoaIn: string): Promise<Resultado<null>> {
+  try {
+    const { db, profile } = await somenteAdmin()
+    if (!UUID.test(clienteId)) throw new Error('Cliente inválido.')
+    const pessoa = await pessoaDaLista(db, pessoaIn, profile.nome)
+    const agora = new Date().toISOString()
+    const { data, error } = await db.from('comissao_nao_conta')
+      .update({ desfeito_em: agora, desfeito_por_nome: profile.nome, updated_at: agora })
+      .eq('cliente_id', clienteId).eq('pessoa', pessoa).is('desfeito_em', null).select('cliente_id')
+    if (error) { if (relacaoAusente(error)) throw new Error(SEM_S75); falha(error, 'comissao_nao_conta') }
+    if (!data?.length) throw new Error(`Esta conta já conta para ${pessoa}.`)
+    revalidatePath('/', 'layout')
     return { ok: true, dados: null }
   } catch (e) {
     return { ok: false, erro: e instanceof Error ? e.message : 'Erro inesperado' }

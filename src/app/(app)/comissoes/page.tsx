@@ -132,6 +132,8 @@ export default async function ComissoesPage({ searchParams }: { searchParams: Pr
   // quem também tem regra de participação na receita (a do parâmetro) só conta o BTG a partir do início dela
   const inicioReceita = inicioDasRegras(receitaTodas.flatMap(r => r.regras))
   const blocoBtg = mostraBtg ? <ParticipacaoBtg parceiro={parceiro} mesRef={mesRef} desde={inicioReceita} /> : null
+  // S75: quem tira ou devolve uma conta da comissão da pessoa é o admin, nunca ela mesma (a Milena também é admin)
+  const podeMarcar = admin && !mesmaPessoa(profile.nome, pessoaModelo?.nome ?? parceiro)
   // no celular o Resumo abre por uma frase só: com a participação na tela (AbaReceita ou AbaRepasseBtg, que
   // trazem a frase dela), a frase da comissão por conta ou do nível não entra
   const fraseDaComissao = !(receita.length > 0 || mostraBtg)
@@ -179,9 +181,9 @@ export default async function ComissoesPage({ searchParams }: { searchParams: Pr
         )}
         {aba === 'resumo' && parceiroSel.comissionado && !noModelo && <AbaResumo {...filtro} comissionado participacao={parceiroSel.participacao} admin={admin} fraseNoCelular={fraseDaComissao} />}
         {aba === 'resumo' && noModelo && <AbaResumoNivel {...filtro} fraseNoCelular={fraseDaComissao} />}
-        {aba === 'extrato' && (noModelo ? <AbaExtratoNivel {...filtro} /> : <AbaExtrato {...filtro} />)}
+        {aba === 'extrato' && (noModelo ? <AbaExtratoNivel {...filtro} podeMarcar={podeMarcar} /> : <AbaExtrato {...filtro} />)}
         {aba === 'pagamentos' && (pessoaModelo
-          ? <AbaPagamentosNivel parceiro={parceiro} admin={admin} />
+          ? <AbaPagamentosNivel parceiro={parceiro} admin={admin} podeMarcar={podeMarcar} />
           : <AbaPagamentos parceiro={parceiro} admin={admin} comissionado={parceiroSel.comissionado} receita={receitaTodas} btg={regraBtg} />)}
         {aba === 'carteira' && <AbaCarteira {...filtro} />}
         {aba === 'retorno' && <AbaRetorno {...filtro} />}

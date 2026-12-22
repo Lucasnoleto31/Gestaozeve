@@ -1,12 +1,12 @@
 'use client'
 
 // Avisos curtos de resultado de ação (salvo, importado, erro). Sem lib.
-// useToast().avisar({ titulo, detalhe?, tom? }) — some sozinho em 4 s.
+// useToast().avisar({ titulo, detalhe?, tom?, fixo? }) — some sozinho em 4 s (7 s se for erro); com fixo, só fecha no X.
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-export type Toast = { id: number; titulo: string; detalhe?: string; tom?: 'gain' | 'loss' | 'neutral' }
+export type Toast = { id: number; titulo: string; detalhe?: string; tom?: 'gain' | 'loss' | 'neutral'; fixo?: boolean }
 type Ctx = { avisar: (t: Omit<Toast, 'id'>) => void; fechar: (id: number) => void }
 
 const ToastContext = createContext<Ctx>({ avisar: () => {}, fechar: () => {} })
@@ -23,7 +23,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const avisar = useCallback((t: Omit<Toast, 'id'>) => {
     const id = ++seq.current
     setItens(x => [...x.slice(-3), { ...t, id }])
-    window.setTimeout(() => fechar(id), t.tom === 'loss' ? 7000 : 4000)
+    if (!t.fixo) window.setTimeout(() => fechar(id), t.tom === 'loss' ? 7000 : 4000)
   }, [fechar])
 
   const value = useMemo(() => ({ avisar, fechar }), [avisar, fechar])

@@ -211,7 +211,8 @@ async function carregar(db: Admin, comParceirosGenial: boolean, configLida?: Con
   const nomes = [...new Set([...config.comissionados, ...config.pessoas.map(p => p.nome)])]
   const [lidos, naoConta] = await Promise.all([config.pessoas.length ? lerEventos(db, nomes) : Promise.resolve([]), lerNaoContam(db)])
   // S75: os eventos da pessoa nos clientes marcados para ela saem antes de tudo (contagem, valor, pontos, dono da base,
-  // bônus, nível e saldo). O giro é lido também desses clientes, para o Extrato mostrar a base que deixou de contar.
+  // bônus, nível e saldo) nos meses do modelo dela; contaDaPessoa devolve os de antes do modelo. O giro é lido também
+  // desses clientes, para o Extrato mostrar a base que deixou de contar.
   const { contam: eventos, naoContam } = separarNaoContam(lidos, naoConta.marcas)
   const ids = [...new Set(lidos.map(e => e.cliente_id))]
   const meses: string[] = []
@@ -263,7 +264,9 @@ export function geradoAteHoje(r: Remuneracao, nome: string, corretora: Corretora
   const pessoa = r.config.pessoas.find(p => p.nome === nome)
   const doFiltro = (c: string) => !corretora || c === corretora
   const desde = pessoa?.nivelDesde ?? '9999-12-01'
-  const antes = r.dados.eventos.filter(e => e.pessoa === nome && e.mes_ref < desde && doFiltro(e.corretora)).reduce((s, e) => s + e.valor, 0)
+  // antes do modelo, a comissão por conta com todos os eventos (as marcas da S75 valem só nos meses do modelo)
+  const todos = [...r.dados.eventos, ...(r.dados.naoContam ?? [])]
+  const antes = todos.filter(e => e.pessoa === nome && e.mes_ref < desde && doFiltro(e.corretora)).reduce((s, e) => s + e.valor, 0)
   if (!pessoa) return Math.round(antes * 100) / 100
   const meses: string[] = []
   for (let m = pessoa.nivelDesde; m <= r.mesFim; m = somarMeses(m, 1)) meses.push(m)

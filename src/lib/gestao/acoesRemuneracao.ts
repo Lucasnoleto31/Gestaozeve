@@ -100,15 +100,18 @@ export async function salvarPessoaNoModelo(nome: string, nivelDesdeIn: string, t
 }
 
 // ── Contas que não contam (S75) ──────────────────────────────────────────────
-// O admin tira um cliente da comissão de uma pessoa da equipe (e devolve com "Volta a contar"). A própria pessoa
-// não mexe nas dela, mesmo sendo admin: a ação confere quem está logado, não só o papel.
+// O admin tira um cliente da comissão de uma pessoa da equipe (e devolve com "Volta a contar"). Só o admin que não
+// está na remuneração por níveis: quem está no modelo não mexe nem nas próprias contas nem nas de outra pessoa (tirar
+// a conta de alguém pode passar o cliente para a base de quem marcou). A conferência é pelo nome do usuário, como no
+// resto do sistema; por isso cada marca e cada "Volta a contar" grava também o usuário, e a desfeita fica como histórico.
 async function pessoaDaLista(db: Awaited<ReturnType<typeof somenteAdmin>>['db'], pessoa: string, quem: string | null | undefined): Promise<string> {
-  const { data, error } = await db.from('responsaveis').select('nome, nivel_desde').eq('nome', pessoa).maybeSingle()
+  const { data, error } = await db.from('responsaveis').select('nome, nivel_desde')
   if (error) { if (semTabela(error)) throw new Error(SEM_S62); falha(error, 'responsaveis') }
-  const r = data as { nome: string; nivel_desde: string | null } | null
+  const todos = (data ?? []) as { nome: string; nivel_desde: string | null }[]
+  const r = todos.find(x => x.nome === pessoa)
   if (!r) throw new Error(`${pessoa} não está em Parâmetros › Responsáveis.`)
   if (!r.nivel_desde) throw new Error(`${r.nome} não está na remuneração por níveis: a lista vale só para quem está no modelo.`)
-  if (mesmaPessoa(quem, r.nome)) throw new Error(`Só outro admin pode tirar ou devolver contas da comissão de ${r.nome}.`)
+  if (todos.some(x => x.nivel_desde && mesmaPessoa(quem, x.nome))) throw new Error('Só um admin que não está na remuneração por níveis pode tirar ou devolver contas da comissão.')
   return r.nome
 }
 
@@ -120,14 +123,14 @@ export async function naoContarNaComissao(clienteId: string, pessoaIn: string, m
     if (motivo.length < 3) throw new Error('Escreva o motivo (só o admin vê).')
     if (motivo.length > 300) throw new Error('O motivo pode ter até 300 letras.')
     const pessoa = await pessoaDaLista(db, pessoaIn, profile.nome)
-    const agora = new Date().toISOString()
-    const { error } = await db.from('comissao_nao_conta').upsert({
+    // uma linha nova a cada marca: a desfeita antes fica como histórico (o banco aceita uma só que vale por vez)
+    const { error } = await db.from('comissao_nao_conta').insert({
       cliente_id: clienteId, pessoa, motivo, marcado_em: fmtDate(hojeBrasil()), marcado_por: profile.user_id, marcado_por_nome: profile.nome,
-      desfeito_em: null, desfeito_por_nome: null, updated_at: agora,
-    }, { onConflict: 'cliente_id,pessoa' })
+    })
     if (error) {
       if (relacaoAusente(error)) throw new Error(SEM_S75)
       if (error.code === '23503') throw new Error('Cliente não encontrado.')
+      if (error.code === '23505') throw new Error(`Esta conta já não conta para ${pessoa}.`)
       falha(error, 'comissao_nao_conta')
     }
     revalidatePath('/', 'layout')
@@ -137,7 +140,7 @@ export async function naoContarNaComissao(clienteId: string, pessoaIn: string, m
   }
 }
 
-// A linha fica na tabela, com quem desfez e quando
+// A linha fica na tabela, com quem desfez (o usuário) e quando
 export async function voltarAContarNaComissao(clienteId: string, pessoaIn: string): Promise<Resultado<null>> {
   try {
     const { db, profile } = await somenteAdmin()
@@ -145,7 +148,7 @@ export async function voltarAContarNaComissao(clienteId: string, pessoaIn: strin
     const pessoa = await pessoaDaLista(db, pessoaIn, profile.nome)
     const agora = new Date().toISOString()
     const { data, error } = await db.from('comissao_nao_conta')
-      .update({ desfeito_em: agora, desfeito_por_nome: profile.nome, updated_at: agora })
+      .update({ desfeito_em: agora, desfeito_por: profile.user_id, desfeito_por_nome: profile.nome, updated_at: agora })
       .eq('cliente_id', clienteId).eq('pessoa', pessoa).is('desfeito_em', null).select('cliente_id')
     if (error) { if (relacaoAusente(error)) throw new Error(SEM_S75); falha(error, 'comissao_nao_conta') }
     if (!data?.length) throw new Error(`Esta conta já conta para ${pessoa}.`)

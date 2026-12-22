@@ -13,8 +13,8 @@
 //    os meses trabalhados). Sobe na revisão em que a média passa do limite; desce só depois de duas revisões
 //    seguidas abaixo;
 //  · valor: fixo do nível + cada evento pelo valor do nível + bônus. Antes do modelo vale a comissão por conta.
-//  · contas que não contam (S75): o admin tira um cliente da comissão de uma pessoa; os eventos dela nesse cliente
-//    saem de tudo acima (separarNaoContam).
+//  · contas que não contam (S75): o admin tira um cliente da comissão de uma pessoa; nos meses do modelo dela, os
+//    eventos dela nesse cliente saem de tudo acima (separarNaoContam e contaDaPessoa).
 import { normTexto } from '@/lib/texto'
 import { somarMeses } from './meses'
 
@@ -55,16 +55,23 @@ export type EventoComissao = { pessoa: string; cliente_id: string; nome: string;
 
 // ── Contas que não contam (S75) ────────────────────────────────────────────────
 // Lucas, 22/12/2026, sobre três contas abertas pela Milena: "não contam pois são amigas dela e nem em ativações".
-// O admin marca o cliente para uma pessoa. A marca vale para ela, em todas as corretoras e em todos os meses: saem
-// os eventos dela nesse cliente (abertura, ativação e reativação) e, com eles, os pontos, a reativação que segue
-// girando e o cliente da base ativa dela (bônus). Os eventos de outra pessoa no mesmo cliente continuam contando.
-export type ContaQueNaoConta = { cliente_id: string; pessoa: string; motivo: string; marcadoEm: string; marcadoPorNome: string | null }
+// O admin marca o cliente para uma pessoa. A marca vale para ela, em todas as corretoras, nos meses do modelo de
+// níveis dela (desde = a entrada no modelo): saem os eventos dela nesse cliente (abertura, ativação e reativação) e,
+// com eles, os pontos, a reativação que segue girando e o cliente da base ativa dela (bônus). Antes do modelo fica a
+// comissão por conta que foi paga, como o motor mostra. Os eventos de outra pessoa no mesmo cliente continuam
+// contando. Quem sai do modelo fica sem marcas (a leitura só traz as de quem está nele).
+export type ContaQueNaoConta = { cliente_id: string; pessoa: string; motivo: string; marcadoEm: string; marcadoPorNome: string | null; desde: string }
 const chaveDaMarca = (cliente_id: string, pessoa: string) => `${cliente_id}|${normTexto(pessoa)}`
-export function separarNaoContam<T extends { pessoa: string; cliente_id: string }>(eventos: T[], marcas: readonly { cliente_id: string; pessoa: string }[]): { contam: T[]; naoContam: T[] } {
+// Sem `mesDe`, saem os eventos do par em qualquer mês (a remuneração devolve os de antes do modelo em contaDaPessoa);
+// com `mesDe`, só os do mês `desde` da marca em diante (a coluna Comissão de Ativação › Ativados).
+export function separarNaoContam<T extends { pessoa: string; cliente_id: string }>(eventos: T[], marcas: readonly Pick<ContaQueNaoConta, 'cliente_id' | 'pessoa' | 'desde'>[], mesDe?: (e: T) => string): { contam: T[]; naoContam: T[] } {
   if (!marcas.length) return { contam: eventos, naoContam: [] }
-  const fora = new Set(marcas.map(m => chaveDaMarca(m.cliente_id, m.pessoa)))
+  const desdeDe = new Map(marcas.map(m => [chaveDaMarca(m.cliente_id, m.pessoa), m.desde]))
   const contam: T[] = [], naoContam: T[] = []
-  for (const e of eventos) (fora.has(chaveDaMarca(e.cliente_id, e.pessoa)) ? naoContam : contam).push(e)
+  for (const e of eventos) {
+    const desde = desdeDe.get(chaveDaMarca(e.cliente_id, e.pessoa))
+    ;(desde != null && (!mesDe || mesDe(e) >= desde) ? naoContam : contam).push(e)
+  }
   return { contam, naoContam }
 }
 // Os clientes marcados para a pessoa (ids)
@@ -299,10 +306,10 @@ export type DadosRemuneracao = {
   pessoas: PessoaModelo[]
   tabelas: TabelaNiveis[]
   reguas: Regua[]
-  eventos: EventoComissao[]                // de todas as pessoas, toda a história (sem os que não contam)
+  eventos: EventoComissao[]                // de todas as pessoas, toda a história (sem os dos clientes marcados, S75)
   liquido: ReadonlyMap<string, number>     // chaveMes → líquido do escritório (só quem girou)
   girou: ReadonlySet<string>               // chaveMes de quem girou (lotes > 0 ou, S66, negócio em ações)
-  naoContam?: EventoComissao[]             // os eventos que as marcas da S75 tiraram (de todas as pessoas)
+  naoContam?: EventoComissao[]             // os eventos que as marcas da S75 tiraram (de todas as pessoas, todos os meses)
 }
 
 const ultimoDia = (mes: string) => { const prox = somarMeses(mes, 1); const d = new Date(`${prox}T12:00:00Z`); d.setUTCDate(0); return d.toISOString().slice(0, 10) }
@@ -311,9 +318,14 @@ const ultimoDia = (mes: string) => { const prox = somarMeses(mes, 1); const d = 
 // são calculados do mesmo jeito, mesmo antes do modelo.
 export function contaDaPessoa(nome: string, meses: string[], d: DadosRemuneracao): ContaMes[] {
   const pessoa = d.pessoas.find(p => p.nome === nome) ?? null
+  // S75: as marcas valem só nos meses do modelo. Antes dele (e para quem não está no modelo) a conta usa todos os
+  // eventos, como a comissão por conta que foi paga e os pontos da primeira revisão.
+  const todos = d.naoContam?.length ? [...d.eventos, ...d.naoContam] : d.eventos
+  const antesDoModelo = (mes: string) => !pessoa || mes < pessoa.nivelDesde
+  const eventosDe = (mes: string) => (antesDoModelo(mes) ? todos : d.eventos)
   const cacheDonos = new Map<string, Map<string, Dono>>()
-  const donosAte = (mes: string) => { let x = cacheDonos.get(mes); if (!x) { x = donosDaBase(d.eventos, ultimoDia(mes)); cacheDonos.set(mes, x) } return x }
-  const doMes = (mes: string) => d.eventos.filter(e => e.pessoa === nome && e.mes_ref === mes)
+  const donosAte = (mes: string) => { let x = cacheDonos.get(mes); if (!x) { x = donosDaBase(eventosDe(mes), ultimoDia(mes)); cacheDonos.set(mes, x) } return x }
+  const doMes = (mes: string) => eventosDe(mes).filter(e => e.pessoa === nome && e.mes_ref === mes)
   const reguaDe = (mes: string) => vigente(d.reguas, mes) ?? REGUA_PADRAO
   const cachePontos = new Map<string, PontosMes>()
   const pontosDe = (mes: string) => {
@@ -341,8 +353,8 @@ export function contaDaPessoa(nome: string, meses: string[], d: DadosRemuneracao
     const base = baseDoMes(nome, mes, donosAte(mes), d.liquido, regua)
     const pontos = pontosDe(mes)
     const nivel = niveis.get(mes) ?? null
-    const naoContam = fora.filter(e => e.mes_ref === mes)
-    const baseNaoConta = baseNaoContaDoMes(mes, regua)
+    const naoContam = antesDoModelo(mes) ? [] : fora.filter(e => e.mes_ref === mes)
+    const baseNaoConta = antesDoModelo(mes) ? [] : baseNaoContaDoMes(mes, regua)
     if (!pessoa || !nivel || mes < pessoa.nivelDesde) {
       // antes do modelo: a comissão por conta de sempre
       const total = round2(eventos.reduce((s, e) => s + e.valor, 0))
